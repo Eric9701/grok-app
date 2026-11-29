@@ -63,22 +63,29 @@ echo "building Tabularis web UI"
 )
 
 echo "building headless Tabularis (${CARGO_TARGET:-host})"
-(
-  cd "$SRC/src-tauri"
-  args=(--release --locked --no-default-features --features embed-web-ui)
-  out="target/release/$NAME"
-  if [[ -n "${CARGO_TARGET:-}" ]]; then
-    rustup target add "$CARGO_TARGET"
-    args+=(--target "$CARGO_TARGET")
-    out="target/${CARGO_TARGET}/release/$NAME"
-  fi
-  cargo build "${args[@]}"
-  if [[ ! -f "$out" ]]; then
-    echo "error: Tabularis binary missing at $PWD/$out" >&2
-    exit 1
-  fi
-  cp -f "$out" "$DEST/$NAME"
-)
+if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+  # cargo must be a Windows process. From Git Bash, "perl" is /usr/bin/perl.
+  powershell.exe -NoProfile -ExecutionPolicy Bypass \
+    -File "$ROOT/scripts/build-tabularis-windows.ps1" \
+    -Src "$SRC" -Dest "$DEST"
+else
+  (
+    cd "$SRC/src-tauri"
+    args=(--release --locked --no-default-features --features embed-web-ui)
+    out="target/release/$NAME"
+    if [[ -n "${CARGO_TARGET:-}" ]]; then
+      rustup target add "$CARGO_TARGET"
+      args+=(--target "$CARGO_TARGET")
+      out="target/${CARGO_TARGET}/release/$NAME"
+    fi
+    cargo build "${args[@]}"
+    if [[ ! -f "$out" ]]; then
+      echo "error: Tabularis binary missing at $PWD/$out" >&2
+      exit 1
+    fi
+    cp -f "$out" "$DEST/$NAME"
+  )
+fi
 
 bytes="$(wc -c < "$DEST/$NAME" | tr -d ' ')"
 if [[ "$bytes" -lt 1000000 ]]; then
