@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildWikiGraph } from "./graph";
+import {
+  buildWikiGraph,
+  collectNeighborhood,
+  findWikiGraphRelations,
+  searchWikiGraph,
+} from "./graph";
 
 function page(path: string, content: string) {
   return { path, content };
@@ -21,8 +26,16 @@ describe("wiki graph", () => {
       "entities/pipe",
     ]);
     expect(graph.edges).toEqual([
-      expect.objectContaining({ source: "concepts/pump", target: "concepts/valve" }),
-      expect.objectContaining({ source: "concepts/pump", target: "entities/pipe" }),
+      expect.objectContaining({
+        source: "concepts/pump",
+        target: "concepts/valve",
+        direction: "forward",
+      }),
+      expect.objectContaining({
+        source: "concepts/pump",
+        target: "entities/pipe",
+        direction: "forward",
+      }),
     ]);
   });
 
@@ -46,13 +59,14 @@ describe("wiki graph", () => {
     expect(graph.edges).toEqual([]);
   });
 
-  it("keeps one undirected edge when both pages link each other", () => {
+  it("keeps one undirected edge marked mutual when both pages link each other", () => {
     const graph = buildWikiGraph([
       page("wiki/concepts/pump.md", "[[concepts/valve]]\n"),
       page("wiki/concepts/valve.md", "[[concepts/pump]]\n"),
     ]);
     expect(graph.edges).toHaveLength(1);
     expect(graph.edges[0]?.weight).toBeGreaterThan(3);
+    expect(graph.edges[0]?.direction).toBe("mutual");
   });
 
   it("does not connect pages that only share a source", () => {
@@ -91,5 +105,117 @@ describe("wiki graph", () => {
     const colors = graph.nodes.map((node) => node.color);
     expect(new Set(colors).size).toBe(5);
     expect(colors).toEqual(["accent", "warning", "success", "muted", "danger"]);
+  });
+
+  it("searches nodes by title, path, and body excerpt with filters", () => {
+    const graph = buildWikiGraph([
+      page(
+        "wiki/concepts/cache.md",
+        "---\ntitle: 分布式缓存\ntype: concept\n---\n\n# 分布式缓存\n用于降低数据库读取延迟，配合 [[entities/redis]] 使用。\n",
+      ),
+      page(
+        "wiki/entities/redis.md",
+        "---\ntitle: Redis\ntype: entity\n---\n\n# Redis\n内存键值存储，常做缓存层。\n",
+      ),
+      page(
+        "wiki/decisions/isolated.md",
+        "---\ntitle: 缓存淘汰策略\ntype: decision\n---\n\n采用 LRU 策略。\n",
+      ),
+    ]);
+
+    const hits = searchWikiGraph(graph, "缓存");
+    expect(hits.map((hit) => hit.node.id)).toEqual([
+      "decisions/isolated",
+      "concepts/cache",
+      "entities/redis",
+    ]);
+    expect(hits[2]?.matchField).toBe("content");
+
+    const filtered = searchWikiGraph(graph, "缓存", {
+      hideIsolated: true,
+      hiddenFolders: new Set(["entities"]),
+    });
+    expect(filtered.map((hit) => hit.node.id)).toEqual(["concepts/cache"]);
+
+    const multiToken = searchWikiGraph(graph, "redis 缓存");
+    expect(multiToken.map((hit) => hit.node.id)).toEqual(["concepts/cache", "entities/redis"]);
+  });
+
+  it("collects 1-hop and 2-hop neighborhoods plus shared-source suggestions", () => {
+    const graph = buildWikiGraph([
+      page(
+        "wiki/concepts/a.md",
+        "---\ntitle: A\nsources: [raw/doc.md]\n---\n\n[[concepts/b]] [[concepts/c]]\n",
+      ),
+      page(
+        "wiki/concepts/b.md",
+        "---\ntitle: B\n---\n\n[[concepts/a]] [[concepts/d]]\n",
+      ),
+      page("wiki/concepts/c.md", "---\ntitle: C\n---\n\nOnly linked from A.\n"),
+      page("wiki/concepts/d.md", "---\ntitle: D\n---\n\nTwo hops from A.\n"),
+      page(
+        "wiki/entities/e.md",
+        "---\ntitle: E\nsources: [raw/doc.md]\n---\n\nShares source with A.\n",
+      ),
+      page("wiki/concepts/f.md", "---\ntitle: F\n---\n\n[[concepts/a]]\n"),
+    ]);
+
+    const hop1 = collectNeighborhood(graph, "concepts/a", 1);
+    expect(hop1).not.toBeNull();
+    expect(hop1!.mutual.map((n) => n.id)).toEqual(["concepts/b"]);
+    expect(hop1!.outgoing.map((n) => n.id)).toEqual(["concepts/c"]);
+    expect(hop1!.incoming.map((n) => n.id)).toEqual(["concepts/f"]);
+    expect(hop1!.secondHop).toEqual([]);
+    expect(hop1!.sharedSourceNodes.map((item) => item.node.id)).toEqual(["entities/e"]);
+
+    const hop2 = collectNeighborhood(graph, "concepts/a", 2);
+    expect(hop2!.secondHop.map((n) => n.id)).toEqual(["concepts/d"]);
+    expect(hop2!.distances.get("concepts/d")).toBe(2);
+  });
+
+  it("finds shortest relation paths, step directions, common neighbors, and disconnected state", () => {
+    const graph = buildWikiGraph([
+      page(
+        "wiki/concepts/alpha.md",
+        "---\ntitle: Alpha\nsources: [raw/paper.md]\n---\n\nLinks to [[concepts/beta]] and [[concepts/gamma]].\n",
+      ),
+      page(
+        "wiki/concepts/beta.md",
+        "---\ntitle: Beta\n---\n\nLinks back to [[concepts/alpha]].\n",
+      ),
+      page(
+        "wiki/concepts/gamma.md",
+        "---\ntitle: Gamma\n---\n\nPoints to [[concepts/delta]].\n",
+      ),
+      page(
+        "wiki/concepts/delta.md",
+        "---\ntitle: Delta\nsources: [raw/paper.md]\n---\n\nPoints to [[concepts/beta]].\n",
+      ),
+      page("wiki/concepts/island.md", "---\ntitle: Island\n---\n\nDisconnected.\n"),
+    ]);
+
+    const result = findWikiGraphRelations(graph, "concepts/alpha", "concepts/delta");
+    expect(result).not.toBeNull();
+    expect(result!.connected).toBe(true);
+    expect(result!.directEdge).toBeNull();
+    expect(result!.paths.length).toBeGreaterThanOrEqual(2);
+    expect(result!.paths[0]?.steps).toHaveLength(2);
+    expect(result!.commonNeighbors.map((n) => n.id).sort()).toEqual([
+      "concepts/beta",
+      "concepts/gamma",
+    ]);
+    expect(result!.sharedSources).toEqual(["raw/paper.md"]);
+
+    // Verify step direction along path alpha -> beta <- delta
+    const viaBeta = result!.paths.find((path) => path.nodeIds[1] === "concepts/beta");
+    expect(viaBeta?.steps[0]?.direction).toBe("mutual");
+    expect(viaBeta?.steps[1]?.direction).toBe("backward");
+
+    const disconnected = findWikiGraphRelations(graph, "concepts/alpha", "concepts/island");
+    expect(disconnected?.connected).toBe(false);
+    expect(disconnected?.paths).toEqual([]);
+
+    const same = findWikiGraphRelations(graph, "concepts/alpha", "concepts/alpha");
+    expect(same?.sameNode).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, type ReactNode } from "react";
-import type { MessageKey } from "@/i18n";
+import type { WikiGraphT } from "./WikiGraphControls";
 
 const WikiGraph = lazy(() => import("./WikiGraph").then((mod) => ({ default: mod.WikiGraph })));
 
@@ -11,7 +11,7 @@ export function WikiGraphFrame({
 }: {
   projectPath: string;
   pages: string[];
-  tr: (key: MessageKey) => string;
+  tr: WikiGraphT;
   onOpen: (path: string) => void;
 }) {
   return (
