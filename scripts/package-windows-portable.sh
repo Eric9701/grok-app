@@ -58,6 +58,13 @@ mkdir -p "$STAGE"
 # README-portable.txt is the marker the self-updater uses to recognize this
 # folder. Keep the file name; the green build updates by replacing this directory.
 cp "$EXE" "$STAGE/${PRODUCT}.exe"
+SIDE="$ROOT/src-tauri/resources/tabularis/tabularis.exe"
+if [[ ! -f "$SIDE" ]]; then
+  echo "error: $SIDE is missing. Release builds must run scripts/stage-tabularis-release.sh before packaging." >&2
+  exit 1
+fi
+mkdir -p "$STAGE/tabularis"
+cp -f "$SIDE" "$STAGE/tabularis/tabularis.exe"
 python3 - "$VER" "$STAGE" "$PRODUCT" <<'PY'
 import sys
 from pathlib import Path

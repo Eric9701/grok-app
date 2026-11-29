@@ -1,5 +1,6 @@
 # Tabularis sidecar
 
-`scripts/build-local.sh` copies a headless `tabularis` / `tabularis.exe` here before packaging.
-If this folder only contains this note, AtlasBuddy still starts when it finds the program through
-`ATLAS_TABULARIS_BIN`, Settings → Database, a sibling `tabularis` release build, or `PATH`.
+发布流程在打包前把无界面程序放到这里：`scripts/stage-tabularis-release.sh`。
+本地 `scripts/build-local.sh` 也会在旁边已经有构建产物时复制一份。
+
+目录里只有这份说明时，安装包不会带上数据库程序。安装或应用内升级之后，数据库页会报找不到 `tabularis`。
