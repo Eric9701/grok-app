@@ -19,9 +19,17 @@ case "${RUNNER_OS:-}$(uname -s)" in
     ;;
 esac
 
-if [[ "${RUNNER_OS:-}" == "Windows" ]] && ! command -v perl >/dev/null 2>&1; then
-  echo "error: perl is required to compile Tabularis (vendored OpenSSL) on Windows" >&2
-  exit 1
+# Git for Windows puts /usr/bin/perl first. OpenSSL's Configure needs
+# Locale::Maketext::Simple, which that stub perl does not ship.
+if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+  strawberry="/c/Strawberry/perl/bin"
+  if [[ ! -x "$strawberry/perl.exe" && ! -x "$strawberry/perl" ]]; then
+    echo "error: Strawberry Perl is required at C:\\Strawberry\\perl\\bin" >&2
+    exit 1
+  fi
+  export PATH="$strawberry:$PATH"
+  hash -r
+  echo "using perl: $(command -v perl)"
 fi
 
 mkdir -p "$DEST"
