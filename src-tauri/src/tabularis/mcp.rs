@@ -7,7 +7,7 @@ use super::lifecycle::normalize_mode;
 
 pub fn mcp_server_acp_entry() -> Option<Value> {
     let settings = crate::store::load_settings();
-    if !settings.tabularis_mcp_enabled {
+    if !settings.tabularis_mcp_enabled || !crate::feature_mask::database_allowed() {
         return None;
     }
     let binary = binary::resolve(settings.tabularis_binary_path.as_deref(), None)?;

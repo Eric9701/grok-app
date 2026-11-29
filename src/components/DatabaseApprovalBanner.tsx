@@ -10,6 +10,7 @@ import {
   type TabularisApproval,
 } from "@/lib/api/tabularis";
 import { isTauri } from "@/lib/api/host";
+import { useFeatureMask } from "@/lib/featureMask";
 import {
   dismissTabularisApproval,
   pushTabularisApproval,
@@ -41,9 +42,10 @@ export function DatabaseHostBridge({
 }) {
   const tr = createT(locale);
   const pending = useTabularisApprovals();
+  const enabled = useFeatureMask().database;
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!enabled || !isTauri()) return;
     let stopApproval = () => {};
     let stopChat = () => {};
     let closed = false;
@@ -71,9 +73,9 @@ export function DatabaseHostBridge({
       stopApproval();
       stopChat();
     };
-  }, []);
+  }, [enabled]);
 
-  if (mainPane === "database" || pending.length === 0) return null;
+  if (!enabled || mainPane === "database" || pending.length === 0) return null;
   const current = pending[pending.length - 1];
   const decide = (decision: "approve" | "deny") => {
     dismissTabularisApproval(current.id);

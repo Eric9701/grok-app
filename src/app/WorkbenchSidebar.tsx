@@ -22,6 +22,7 @@ import {
   providerAvatarLetter,
 } from "@/components/ProviderBrandIcon";
 import {
+  IconDatabase,
   IconDeviceMobile,
   IconFolderPlus,
   IconDeviceDesktop,
@@ -462,6 +463,7 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
               {tr("mirror.connect")}
             </button>
           ) : null}
+          {featureMask.database ? (
           <button
             type="button"
             className={
@@ -473,7 +475,7 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
             }}
           >
             <span className="nav-item__icon">
-              <IconFileText size={16} />
+              <IconDatabase size={16} />
             </span>
             {tr("sidebar.database")}
             {databaseApprovals.length > 0 ? (
@@ -485,6 +487,7 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
               </span>
             ) : null}
           </button>
+          ) : null}
           <button
             type="button"
             className={

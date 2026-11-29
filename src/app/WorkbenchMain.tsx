@@ -17,6 +17,7 @@ import { PaneToggleButton } from "@/components/PaneToggleButton";
 import {
   IconAttach,
   IconClock,
+  IconDatabase,
   IconDeviceDesktop,
   IconFileText,
   IconList,
@@ -265,11 +266,11 @@ export function WorkbenchMain(props: WorkbenchMainProps) {
                 {atlasCloudNavLabel(tr, relayStatus?.phase)}
               </h1>
             </>
-          ) : mainPane === "database" ? (
+          ) : mainPane === "database" && featureMask.database ? (
             <>
               {!phoneLayout ? (
                 <span className="main__title-icon">
-                  <IconFileText size={16} />
+                  <IconDatabase size={16} />
                 </span>
               ) : null}
               <h1 className="main__title" data-tauri-drag-region={dragRegion}>
@@ -524,11 +525,13 @@ export function WorkbenchMain(props: WorkbenchMainProps) {
         </div>
       </div>
       <DatabaseHostBridge locale={locale} mainPane={mainPane} />
-      <DatabaseSlot
-        open={mainPane === "database"}
-        locale={locale}
-        title={tr("sidebar.database")}
-      />
+      {featureMask.database ? (
+        <DatabaseSlot
+          open={mainPane === "database"}
+          locale={locale}
+          title={tr("sidebar.database")}
+        />
+      ) : null}
       <OctoSlot
         open={mainPane === "octo"}
         locale={locale}

@@ -46,6 +46,7 @@ import {
   IconCopy as TbCopy,
   IconGridDots as TbGridDots,
   IconGripVertical as TbGripVertical,
+  IconDatabase as TbDatabase,
   IconDeviceDesktop as TbDeviceDesktop,
   IconDeviceMobile as TbDeviceMobile,
   IconDots as TbDots,
@@ -377,6 +378,8 @@ export const IconRewind = wrap(TbArrowBackUp);
 export const IconFork = wrap(TbGitBranch);
 /** Git branch indicator (composer context bar). */
 export const IconGitBranch = wrap(TbGitBranch);
+/** Database cylinder for the sidebar, pane title, and settings. */
+export const IconDatabase = wrap(TbDatabase);
 /** Local machine / desktop workspace. */
 export const IconDeviceDesktop = wrap(TbDeviceDesktop);
 export const IconUpload = wrap(TbUpload);

@@ -9,9 +9,18 @@ use std::sync::atomic::{AtomicI64, Ordering};
 /// Last mask from a host fetch. `-1` means not fetched yet, which is treated as off.
 static CACHED_MASK: AtomicI64 = AtomicI64::new(-1);
 
-/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI.
+/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database.
 pub(crate) fn remote_bit_on(mask: i64) -> bool {
     (0..=65535).contains(&mask) && (mask & 4) != 0
+}
+
+/// Database may run only after a fetch that has bit 4 set.
+pub(crate) fn database_bit_on(mask: i64) -> bool {
+    (0..=65535).contains(&mask) && (mask & 16) != 0
+}
+
+pub(crate) fn database_allowed() -> bool {
+    database_bit_on(CACHED_MASK.load(Ordering::Relaxed))
 }
 
 /// Remote integrations may run only after a fetch that has bit 2 set.
@@ -19,7 +28,7 @@ pub(crate) fn remote_control_allowed() -> bool {
     remote_bit_on(CACHED_MASK.load(Ordering::Relaxed))
 }
 
-/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI.
+/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database.
 #[tauri::command]
 pub async fn feature_mask_get() -> i64 {
     let mask = fetch_feature_mask().await;
@@ -101,6 +110,16 @@ mod tests {
         assert!(remote_bit_on(4));
         assert!(remote_bit_on(15));
         assert!(!remote_bit_on(65536));
+    }
+
+    #[test]
+    fn database_bit_is_sixteen() {
+        assert!(!database_bit_on(-1));
+        assert!(!database_bit_on(0));
+        assert!(!database_bit_on(15));
+        assert!(database_bit_on(16));
+        assert!(database_bit_on(31));
+        assert!(!database_bit_on(65536));
     }
 
     #[test]

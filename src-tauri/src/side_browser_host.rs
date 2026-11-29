@@ -424,6 +424,7 @@ pub fn create(
     // Bridge: FileReader in-page → document.title signal → host eval pull → Downloads.
     let mut polyfill = crate::side_browser_blob::blob_download_polyfill(&label);
     if label.contains("tabularis") {
+        polyfill.push_str(crate::tabularis::bridge::isolate_host_ipc_script());
         if let Some(endpoint) = crate::session_api::read_endpoint_file() {
             polyfill.push_str(&crate::tabularis::bridge::host_script(
                 &endpoint.url,

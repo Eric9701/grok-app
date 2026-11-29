@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -48,6 +49,11 @@ static HANDLE: std::sync::LazyLock<Mutex<Handle>> = std::sync::LazyLock::new(|| 
     })
 });
 
+/// One start at a time. A second `ensure` must not replace `Running`: dropping
+/// it closes stdin, and `--exit-on-stdin-eof` then shuts down the server the
+/// page is about to open. Development StrictMode fires the start twice.
+static START_GATE: std::sync::LazyLock<Mutex<()>> = std::sync::LazyLock::new(|| Mutex::new(()));
+
 pub fn status_snapshot() -> TabularisStatus {
     let guard = HANDLE.lock();
     snapshot(&guard)
@@ -82,27 +88,45 @@ fn snapshot(guard: &Handle) -> TabularisStatus {
 }
 
 pub fn ensure_blocking(app: &AppHandle) -> Result<TabularisStatus, String> {
+    let _gate = START_GATE.lock();
+    ensure_locked(app)
+}
+
+fn ensure_locked(app: &AppHandle) -> Result<TabularisStatus, String> {
     let settings = crate::store::load_settings();
     let mode = normalize_mode(settings.tabularis_data_dir_mode.as_deref());
     let already = {
-        let guard = HANDLE.lock();
+        let mut guard = HANDLE.lock();
+        let exited = guard
+            .running
+            .as_mut()
+            .and_then(|running| running.child.try_wait().ok().map(|status| status.is_some()));
+        if exited == Some(true) {
+            guard.running = None;
+        }
         guard.running.as_ref().map(|running| running.mode.clone())
     };
     if already.as_deref() == Some(mode.as_str()) {
         return Ok(status_snapshot());
     }
     if already.is_some() {
-        stop_blocking(app);
+        stop_locked(app);
     }
     start_blocking(app, &mode, settings.tabularis_binary_path.as_deref())
 }
 
 pub fn restart_blocking(app: &AppHandle) -> Result<TabularisStatus, String> {
-    stop_blocking(app);
-    ensure_blocking(app)
+    let _gate = START_GATE.lock();
+    stop_locked(app);
+    ensure_locked(app)
 }
 
 pub fn stop_blocking(app: &AppHandle) -> TabularisStatus {
+    let _gate = START_GATE.lock();
+    stop_locked(app)
+}
+
+fn stop_locked(app: &AppHandle) -> TabularisStatus {
     let running = HANDLE.lock().running.take();
     if let Some(running) = running {
         shutdown(running);
@@ -163,11 +187,11 @@ fn start_blocking(
         let _ = fs::create_dir_all(&dir);
         command.env("TABULARIS_DATA_DIR", &dir);
     }
+    if let Some(web_root) = web_root_override(&binary) {
+        command.arg("--web-root").arg(web_root);
+    }
     if let Some(endpoint) = crate::session_api::read_endpoint_file() {
-        let callback = format!(
-            "{}/v1/tabularis/events",
-            endpoint.url.trim_end_matches('/')
-        );
+        let callback = format!("{}/v1/tabularis/events", endpoint.url.trim_end_matches('/'));
         command
             .env("TABULARIS_HOST_CALLBACK_TOKEN", endpoint.token)
             .arg("--host-callback-url")
@@ -217,13 +241,14 @@ fn start_blocking(
 
 fn wait_ready(path: &std::path::Path, child: &mut Child) -> Result<(String, String), String> {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(20) {
+    while started.elapsed() < Duration::from_secs(60) {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             return Err(format!("tabularis exited before it was ready ({status})"));
         }
         if let Ok(mut file) = File::open(path) {
             let mut raw = String::new();
-            file.read_to_string(&mut raw).map_err(|error| error.to_string())?;
+            file.read_to_string(&mut raw)
+                .map_err(|error| error.to_string())?;
             if let Ok(value) = serde_json::from_str::<Value>(&raw) {
                 let origin = value
                     .get("origin")
@@ -288,9 +313,11 @@ pub async fn tabularis_restart(app: AppHandle) -> Result<TabularisStatus, String
 
 #[tauri::command]
 pub async fn tabularis_stop(app: AppHandle) -> Result<TabularisStatus, String> {
-    Ok(tauri::async_runtime::spawn_blocking(move || stop_blocking(&app))
-        .await
-        .map_err(|error| error.to_string())?)
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || stop_blocking(&app))
+            .await
+            .map_err(|error| error.to_string())?,
+    )
 }
 
 #[tauri::command]
@@ -306,10 +333,7 @@ pub async fn tabularis_pending_approvals() -> Vec<super::approvals::ApprovalNoti
 }
 
 #[tauri::command]
-pub async fn tabularis_decide_approval(
-    id: String,
-    decision: String,
-) -> Result<(), String> {
+pub async fn tabularis_decide_approval(id: String, decision: String) -> Result<(), String> {
     let id = id.trim().to_string();
     if id.is_empty() || id.contains(['/', '\\', '.']) {
         return Err("invalid approval id".into());
@@ -319,7 +343,9 @@ pub async fn tabularis_decide_approval(
         _ => return Err("decision must be approve or deny".into()),
     };
     let status = status_snapshot();
-    let origin = status.origin.ok_or_else(|| "tabularis is not running".to_string())?;
+    let origin = status
+        .origin
+        .ok_or_else(|| "tabularis is not running".to_string())?;
     let endpoint = crate::session_api::read_endpoint_file()
         .ok_or_else(|| "session api is not listening".to_string())?;
     let url = format!(
@@ -340,4 +366,54 @@ pub async fn tabularis_decide_approval(
     }
     approvals::dismiss(&id);
     Ok(())
+}
+
+/// Prefer a freshly built Web UI when the binary comes from a source checkout.
+/// Packaged binaries have no `src-tauri` ancestor and keep their embedded UI.
+fn web_root_override(binary: &Path) -> Option<PathBuf> {
+    if let Some(path) = std::env::var("ATLAS_TABULARIS_WEB_ROOT")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|path| path.join("index.html").is_file())
+    {
+        return Some(path);
+    }
+    source_checkout_web_root(binary)
+}
+
+fn source_checkout_web_root(binary: &Path) -> Option<PathBuf> {
+    let mut dir = binary.parent()?;
+    for _ in 0..6 {
+        if dir.file_name().and_then(|name| name.to_str()) == Some("src-tauri") {
+            let dist = dir.parent()?.join("packages").join("web-ui").join("dist");
+            return dist.join("index.html").is_file().then_some(dist);
+        }
+        dir = dir.parent()?;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_checkout_web_root_finds_the_sibling_dist() {
+        let root = std::env::temp_dir().join(format!("tabularis-web-root-{}", std::process::id()));
+        let dist = root.join("packages").join("web-ui").join("dist");
+        let bin_dir = root.join("src-tauri").join("target").join("release");
+        fs::create_dir_all(&dist).unwrap();
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::write(dist.join("index.html"), "<html></html>").unwrap();
+        let binary = bin_dir.join("tabularis.exe");
+        let found = source_checkout_web_root(&binary);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found, Some(dist));
+    }
+
+    #[test]
+    fn source_checkout_web_root_ignores_packaged_binaries() {
+        let binary = Path::new(r"C:\Program Files\AtlasBuddy\tabularis.exe");
+        assert!(source_checkout_web_root(binary).is_none());
+    }
 }

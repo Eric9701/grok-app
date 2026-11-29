@@ -73,6 +73,19 @@ where
     }))
 }
 
+/// Mark this document as an embedded Tabularis page.
+///
+/// Tauri defines `window.isTauri` as non-configurable before any user
+/// initialization script, so the page cannot clear it. Tabularis treats this
+/// marker as "use the HTTP API", including `fetch_plugin_registry`.
+pub fn isolate_host_ipc_script() -> &'static str {
+    r#"
+(() => {
+  window.__TABULARIS_EMBEDDED_HOST__ = true;
+})();
+"#
+}
+
 /// JavaScript installed in the Tabularis child webview before the page boots.
 pub fn host_script(api_url: &str, token: &str) -> String {
     let url = serde_json::to_string(api_url).unwrap_or_else(|_| "\"\"".into());

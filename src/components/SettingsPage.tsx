@@ -1059,6 +1059,7 @@ export function SettingsPage({
   const remoteChromeVisible = featureMask.remote;
   const wikiChromeVisible = featureMask.wiki;
   const agentCliVisible = featureMask.agentCli;
+  const databaseChromeVisible = featureMask.database;
 
   const navigateTo = useCallback(
     (
@@ -1101,8 +1102,9 @@ export function SettingsPage({
   useEffect(() => {
     if (section === "remote_im" && !remoteChromeVisible) navigateTo("general");
     if (section === "wiki" && !wikiChromeVisible) navigateTo("general");
+    if (section === "database" && !databaseChromeVisible) navigateTo("general");
     if (section === "agent_cli" && !agentCliVisible) navigateTo("general");
-  }, [remoteChromeVisible, wikiChromeVisible, agentCliVisible, section, navigateTo]);
+  }, [remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible, section, navigateTo]);
 
   const openSection = useCallback(
     (id: SettingsSectionId) => {
@@ -1171,12 +1173,13 @@ export function SettingsPage({
         return false;
       }
       if (!wikiChromeVisible && hit.entry.section === "wiki") return false;
+      if (!databaseChromeVisible && hit.entry.section === "database") return false;
       if (!agentCliVisible && hit.entry.section === "agent_cli") return false;
       // 宠物入口已注释：设置搜索不再露出宠物。
       if (hit.entry.section === "pet") return false;
       return true;
     });
-  }, [trimmedQuery, t, tEn, remoteChromeVisible, wikiChromeVisible, agentCliVisible]);
+  }, [trimmedQuery, t, tEn, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible]);
 
   const hitSections = useMemo(() => {
     if (!trimmedQuery) return null;
@@ -1187,6 +1190,7 @@ export function SettingsPage({
     const base = SETTINGS_NAV.filter((n) => {
       if (!remoteChromeVisible && n.id === "remote_im") return false;
       if (!wikiChromeVisible && n.id === "wiki") return false;
+      if (!databaseChromeVisible && n.id === "database") return false;
       if (!agentCliVisible && n.id === "agent_cli") return false;
       // 宠物入口已注释：侧栏不展示「宠物」。
       if (n.id === "pet") return false;
@@ -1194,7 +1198,7 @@ export function SettingsPage({
     });
     if (!hitSections) return [...base];
     return base.filter((n) => hitSections.has(n.id));
-  }, [hitSections, remoteChromeVisible, wikiChromeVisible, agentCliVisible]);
+  }, [hitSections, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible]);
 
   const personalNav = useMemo(
     () => nav.filter((n) => n.group === "personal"),
@@ -2025,7 +2029,7 @@ export function SettingsPage({
             <FleetListenCard />
           </>
         )}
-        {section === "database" && <DatabaseSection />}
+        {section === "database" && databaseChromeVisible && <DatabaseSection />}
         {section === "wiki" && wikiChromeVisible && <WikiSection />}
         {section === "agent_cli" && agentCliVisible && <AgentCliSection />}
         {section === "shortcuts" && <ShortcutsSection />}
