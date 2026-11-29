@@ -18,12 +18,16 @@ See `docs/llm-wiki/release.md`.
 - The environment menu can commit every change and push the current branch. A clean checkout only pushes, and a detached HEAD is refused.
 - Diagnostics can repair the config.toml this session mode uses. Duplicate keys keep the last value, and an unreadable file is replaced after a backup.
 - The plugin list includes marketplaces you added. Claude and Anthropic sources stay hidden, and Atlas plugin folders are recognized.
+- A database pane can open SQL and send a result back to the chat. You approve each statement, and the data can stay shared with Tabularis or inside the app.
+- The knowledge graph can search nodes and find a path between two pages. Layouts and node size can be changed.
 
 **中文 · 新增**
 
 - 环境信息里可以提交全部改动并推送当前分支。没有改动时只推送，不在分支上时会拒绝。
 - 诊断可以修复当前会话模式使用的 config.toml。重复键保留后出现的值，仍然无法解析的文件会在备份后换成空的合法文件。
 - 插件列表会带上你添加的市场。Claude 和 Anthropic 的来源仍不显示，Atlas 插件目录也会被认出来。
+- 侧栏可以打开数据库，审批 SQL，并把结果发回对话。数据可以和本机 Tabularis 共享，也可以只留在应用里。
+- 知识图谱可以搜索节点，并查找两页之间的路径。布局和节点大小也可以调整。
 
 ### Changed
 
@@ -35,6 +39,7 @@ See `docs/llm-wiki/release.md`.
 - A model can see images unless you turn that off. New models start checked, and an existing section with no flag keeps the picture.
 - The app icon is the Atlas mark.
 - The desktop pet is hidden from the sidebar and the slash menu.
+- A knowledge-base compile can wait up to a chosen number of minutes. The range is 1 to 60, and the default is 15.
 
 **中文 · 变更**
 
@@ -46,16 +51,19 @@ See `docs/llm-wiki/release.md`.
 - 模型默认能看图，除非你关掉。新建时这项是开的，没有写下这一项的旧模型也会保留图片。
 - 应用图标换成了 Atlas 标记。
 - 桌面宠物不再出现在侧栏和斜杠菜单里。
+- 知识库编译可以设定单次等待时间。范围是 1 到 60 分钟，默认 15。
 
 ### Fixed
 
 - A remote chat continues in a new turn when that CLI session is gone. The missing-session line is not shown as the reply.
 - The in-app browser stays under the title and off Settings. On a scaled Windows display it no longer leaves a gap.
+- Opening the database again keeps the page. A second start no longer drops the embedded view.
 
 **中文 · 修复**
 
 - 远程会话在原来的 CLI 会话不存在时会新开一轮。“会话不存在”不会被当成回复。
 - 内置浏览器会停在标题栏下面，也不会盖住设置页。Windows 缩放后不再在标题旁留一条缝。
+- 再次打开数据库时，页面会留在原地。第二次启动不再把内嵌页面丢掉。
 
 ## [0.2.47]
 

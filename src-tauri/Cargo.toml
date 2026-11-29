@@ -1,6 +1,6 @@
 [package]
 name = "grok-app"
-version = "0.2.48"
+version = "0.2.52"
 description = "Atlas — desktop workbench for Atlas CLI"
 authors = ["RongleCat"]
 edition = "2021"
