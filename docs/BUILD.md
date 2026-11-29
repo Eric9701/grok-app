@@ -270,7 +270,7 @@ Release CI 在 secrets 齐全时会生成 `tauri.release.conf.json` 并注入 `G
 
 ### 数据库程序（Tabularis）
 
-安装包和随后的应用内升级，只会带上打包那一刻已经放进 `src-tauri/resources/tabularis/` 的文件。`release.yml` 在 `tauri build` 之前运行 `scripts/stage-tabularis-release.sh`：检出 `Eric9701/tabularis` 的 `feat-atlas`（可用仓库变量 `TABULARIS_REF` 改），编入网页界面，再把无界面程序复制为 `tabularis` 或 `tabularis.exe`。Windows 上这个文件装到主程序旁边的 `tabularis\` 目录。没有这一步时，升级后的数据库页会报 `tabularis binary was not found`。私有仓库克隆失败时，给 workflow 配一个能读该仓库的 `GITHUB_TOKEN`，或设置 `TABULARIS_REPO`。
+安装包和随后的应用内升级，只会带上打包那一刻已经放进 `src-tauri/resources/tabularis/` 的文件。`release.yml` 在 `tauri build` 之前运行 `scripts/stage-tabularis-release.sh`：检出 `Eric9701/tabularis` 的 `feat-atlas`（可用仓库变量 `TABULARIS_REF` 改），编入网页界面，再把无界面程序复制为 `tabularis` 或 `tabularis.exe`。Windows 上这个文件装到主程序旁边的 `tabularis\` 目录。没有这一步时，升级后的数据库页会报 `tabularis binary was not found`。本仓库的 `GITHUB_TOKEN` 不能用来克隆另一个仓库，公开仓库按匿名克隆。Tabularis 是私有仓库时，在 Secrets 里添加 `TABULARIS_TOKEN`（对该仓库有 Contents 读取权限的 PAT）。
 
 **注意：** 不要在 workflow 里传入**空**的 `APPLE_*` secrets，否则 codesign 导入会失败。
 

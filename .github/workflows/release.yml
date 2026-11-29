@@ -324,7 +324,7 @@ jobs:
       - name: Bundle headless Tabularis
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TABULARIS_TOKEN: ${{ secrets.TABULARIS_TOKEN }}
           TABULARIS_REF: ${{ vars.TABULARIS_REF }}
           CARGO_TARGET: ${{ matrix.platform == 'macos-latest' && (contains(matrix.args, 'aarch64') && 'aarch64-apple-darwin' || 'x86_64-apple-darwin') || '' }}
         run: bash scripts/stage-tabularis-release.sh

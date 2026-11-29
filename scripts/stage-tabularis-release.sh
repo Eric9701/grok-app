@@ -28,11 +28,19 @@ mkdir -p "$DEST"
 
 if [[ ! -d "$SRC/.git" ]]; then
   echo "cloning $REPO @ $REF"
-  if [[ -n "${GITHUB_TOKEN:-}" && "$REPO" == https://github.com/* ]]; then
-    git -c "http.extraheader=AUTHORIZATION: bearer ${GITHUB_TOKEN}" \
-      clone --depth 1 --branch "$REF" "$REPO" "$SRC"
-  else
-    git clone --depth 1 --branch "$REF" "$REPO" "$SRC"
+  # actions/checkout installs a credential helper and an Authorization header
+  # for this repository only. Reusing them against Tabularis makes Git ask for
+  # a username, and the Windows runner has no /dev/tty.
+  export GIT_TERMINAL_PROMPT=0
+  export GCM_INTERACTIVE=Never
+  clone_args=(-c credential.helper= -c "http.https://github.com/.extraheader=")
+  if [[ -n "${TABULARIS_TOKEN:-}" ]]; then
+    clone_args+=(-c "http.https://github.com/.extraheader=AUTHORIZATION: bearer ${TABULARIS_TOKEN}")
+  fi
+  if ! git "${clone_args[@]}" clone --depth 1 --branch "$REF" "$REPO" "$SRC"; then
+    echo "error: could not clone $REPO @ $REF" >&2
+    echo "The workflow token cannot read another repository. If Tabularis is private, add a PAT secret named TABULARIS_TOKEN with contents read access to that repo." >&2
+    exit 1
   fi
 fi
 
