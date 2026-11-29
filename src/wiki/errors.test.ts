@@ -19,6 +19,11 @@ describe("formatWikiNotice", () => {
     expect(formatWikiNotice(tr, "wiki_model_unknown:arch-minimax")).toBe(
       'wiki.errModelUnknown:{"model":"arch-minimax"}',
     );
+    expect(formatWikiNotice(tr, "wiki_pdf_scanned")).toBe("wiki.errPdfScanned");
+    expect(formatWikiNotice(tr, "wiki_pdf_encrypted")).toBe("wiki.errPdfEncrypted");
+    expect(formatWikiNotice(tr, "wiki_pdf_empty")).toBe("wiki.errPdfEmpty");
+    expect(formatWikiNotice(tr, "wiki_pdf_too_large")).toBe("wiki.errPdfTooLarge");
+    expect(formatWikiNotice(tr, "wiki_pdf_parse")).toBe("wiki.errPdfParse");
   });
 
   it("keeps an unknown host string visible", () => {

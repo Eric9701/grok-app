@@ -14,6 +14,7 @@ mod atlas_endpoints;
 
 mod atlas_relay_agent;
 mod fleet;
+mod pdf_text;
 mod tabularis;
 mod wiki;
 mod wiki_libraries;

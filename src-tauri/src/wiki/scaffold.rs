@@ -174,6 +174,7 @@ pub fn import_files(project: &Path, sources: &[String]) -> Result<Vec<String>, S
     let dest_dir = root.join("raw").join("sources");
     fs::create_dir_all(&dest_dir).map_err(|e| format!("wiki_io:{e}"))?;
     let mut written = Vec::new();
+    let mut pdf_error: Option<String> = None;
     for source in sources {
         if written.len() >= COPY_CAP {
             break;
@@ -182,10 +183,10 @@ pub fn import_files(project: &Path, sources: &[String]) -> Result<Vec<String>, S
         if !path.is_absolute() {
             continue;
         }
-        collect_copy(&path, &dest_dir, &mut written)?;
+        collect_copy(&path, &dest_dir, &mut written, &mut pdf_error)?;
     }
     if written.is_empty() {
-        return Err("wiki_import_empty".into());
+        return Err(pdf_error.unwrap_or_else(|| "wiki_import_empty".into()));
     }
     Ok(written)
 }
@@ -246,7 +247,12 @@ pub fn remove_raw(project: &Path, rel: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn collect_copy(path: &Path, dest_dir: &Path, written: &mut Vec<String>) -> Result<(), String> {
+fn collect_copy(
+    path: &Path,
+    dest_dir: &Path,
+    written: &mut Vec<String>,
+    pdf_error: &mut Option<String>,
+) -> Result<(), String> {
     if written.len() >= COPY_CAP || !path.exists() {
         return Ok(());
     }
@@ -269,9 +275,12 @@ fn collect_copy(path: &Path, dest_dir: &Path, written: &mut Vec<String>) -> Resu
             if name.starts_with('.') {
                 continue;
             }
-            collect_copy(&entry.path(), dest_dir, written)?;
+            collect_copy(&entry.path(), dest_dir, written, pdf_error)?;
         }
         return Ok(());
+    }
+    if is_pdf(path) {
+        return import_pdf(path, dest_dir, written, pdf_error);
     }
     if !path.is_file() || !text_extension(path) {
         return Ok(());
@@ -294,6 +303,59 @@ fn collect_copy(path: &Path, dest_dir: &Path, written: &mut Vec<String>) -> Resu
     let file_name = dest
         .file_name()
         .and_then(|n| n.to_str())
+        .unwrap_or("source.md");
+    written.push(format!("raw/sources/{file_name}"));
+    Ok(())
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+/// Convert a text-layer PDF into `raw/sources/<name>.md`. A failed PDF does not
+/// abort a batch that still has other files; the caller surfaces `pdf_error`
+/// only when nothing was written.
+fn import_pdf(
+    path: &Path,
+    dest_dir: &Path,
+    written: &mut Vec<String>,
+    pdf_error: &mut Option<String>,
+) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("wiki_io:{e}"))?;
+    if meta.len() > crate::pdf_text::PDF_BYTE_LIMIT as u64 {
+        *pdf_error = Some(crate::pdf_text::PdfTextError::TooLarge.code().into());
+        return Ok(());
+    }
+    let bytes = fs::read(path).map_err(|e| format!("wiki_io:{e}"))?;
+    let extracted = match crate::pdf_text::pdf_bytes_to_markdown(&bytes) {
+        Ok(text) => text,
+        Err(err) => {
+            *pdf_error = Some(err.code().into());
+            return Ok(());
+        }
+    };
+    let original = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("source.pdf");
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("source");
+    let body = format!(
+        "来源：{original}\n页数：{pages}\n类型：{kind}\n\n{markdown}\n",
+        pages = extracted.page_count,
+        kind = extracted.kind,
+        markdown = extracted.markdown,
+    );
+    let dest = unique_dest(dest_dir, &format!("{stem}.md"))?;
+    fs::write(&dest, body).map_err(|e| format!("wiki_io:{e}"))?;
+    let file_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
         .unwrap_or("source.md");
     written.push(format!("raw/sources/{file_name}"));
     Ok(())
@@ -702,5 +764,88 @@ mod tests {
         assert!(host_blocked("localhost"));
         assert!(!host_blocked("example.com"));
         let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn import_writes_markdown_for_a_text_pdf_and_skips_a_failed_pdf() {
+        let parent = scratch();
+        let project = scaffold(&parent, "notes", "general").unwrap();
+        let pdf = parent.join("hello.PDF");
+        fs::write(&pdf, tiny_text_pdf("HelloWiki")).unwrap();
+        let written = import_files(&project, &[pdf.display().to_string()]).unwrap();
+        assert_eq!(written, vec!["raw/sources/hello.md".to_string()]);
+        let body = fs::read_to_string(project.join("raw/sources/hello.md")).unwrap();
+        assert!(body.contains("HelloWiki"), "{body}");
+        assert!(body.contains("来源：hello.PDF"));
+        assert!(
+            body.contains("类型：text_based") || body.contains("类型：mixed"),
+            "{body}"
+        );
+        assert!(project
+            .join("raw/sources")
+            .read_dir()
+            .unwrap()
+            .all(|entry| {
+                entry
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_none_or(|ext| !ext.eq_ignore_ascii_case("pdf"))
+            }));
+
+        let bad = parent.join("broken.pdf");
+        fs::write(&bad, b"%PDF-1.4 not a document").unwrap();
+        assert_eq!(
+            import_files(&project, &[bad.display().to_string()]).unwrap_err(),
+            "wiki_pdf_parse"
+        );
+        assert!(!project.join("raw/sources/broken.md").exists());
+
+        let note = parent.join("keep.md");
+        fs::write(&note, "kept").unwrap();
+        let mixed = import_files(
+            &project,
+            &[bad.display().to_string(), note.display().to_string()],
+        )
+        .unwrap();
+        assert_eq!(mixed, vec!["raw/sources/keep.md".to_string()]);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    /// One-page PDF whose only text is a single literal. Offsets are computed
+    /// so the xref matches the bytes pdf-inspector parses.
+    fn tiny_text_pdf(text: &str) -> Vec<u8> {
+        assert!(text
+            .bytes()
+            .all(|byte| byte.is_ascii() && !matches!(byte, b'(' | b')' | b'\\')));
+        let stream = format!("BT /F1 24 Tf 72 72 Td ({text}) Tj ET\n");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{stream}endstream",
+                stream.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut body = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::with_capacity(objects.len());
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(body.len());
+            body.extend(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref_at = body.len();
+        let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+        for offset in offsets {
+            xref.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        xref.push_str(&format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+            objects.len() + 1
+        ));
+        body.extend(xref.as_bytes());
+        body
     }
 }

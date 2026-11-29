@@ -53,6 +53,16 @@ export function formatWikiNotice(tr: Tr, err: unknown, source = ""): string {
     case "wiki_import_url":
     case "wiki_template":
       return tr("wiki.errImport");
+    case "wiki_pdf_scanned":
+      return tr("wiki.errPdfScanned");
+    case "wiki_pdf_encrypted":
+      return tr("wiki.errPdfEncrypted");
+    case "wiki_pdf_empty":
+      return tr("wiki.errPdfEmpty");
+    case "wiki_pdf_too_large":
+      return tr("wiki.errPdfTooLarge");
+    case "wiki_pdf_parse":
+      return tr("wiki.errPdfParse");
     default:
       return tr("wiki.errFailed", { detail: (text || "unknown").slice(0, 180) });
   }
