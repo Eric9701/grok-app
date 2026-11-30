@@ -29,7 +29,7 @@ if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
   fi
   export PATH="$strawberry:$PATH"
   hash -r
-  echo "using perl: $(command -v perl)"
+  echo "Strawberry Perl is present; Windows cargo runs from cmd after vcvars64"
 fi
 
 mkdir -p "$DEST"

@@ -314,7 +314,10 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "C:\Strawberry\perl\bin\perl.exe")) {
-            choco install strawberryperl nasm -y
+            choco install strawberryperl -y
+          }
+          if (-not (Test-Path "C:\Program Files\NASM\nasm.exe")) {
+            choco install nasm -y
           }
           "C:\Strawberry\perl\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           if (Test-Path "C:\Program Files\NASM") {
