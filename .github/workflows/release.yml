@@ -333,6 +333,8 @@ jobs:
           TABULARIS_TOKEN: ${{ secrets.TABULARIS_TOKEN }}
           TABULARIS_REF: ${{ vars.TABULARIS_REF }}
           CARGO_TARGET: ${{ matrix.platform == 'macos-latest' && (contains(matrix.args, 'aarch64') && 'aarch64-apple-darwin' || 'x86_64-apple-darwin') || '' }}
+          # Tabularis `pnpm build` hits the ~2 GB default heap on the 7 GB macOS runner.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: bash scripts/stage-tabularis-release.sh
 
       - name: Build Tauri app & attach to GitHub Release

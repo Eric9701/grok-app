@@ -55,6 +55,11 @@ fi
 echo "building Tabularis web UI"
 (
   cd "$SRC"
+  case "${NODE_OPTIONS:-}" in
+    *max-old-space-size*) ;;
+    *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144" ;;
+  esac
+  echo "NODE_OPTIONS=$NODE_OPTIONS"
   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
   corepack enable
   corepack prepare pnpm@10.30.3 --activate
