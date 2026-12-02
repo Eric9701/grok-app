@@ -18,10 +18,19 @@ import {
   countMarkdownLines,
   initialMarkdownSectionWindow,
   markdownSectionLayout,
+  markdownWindowAroundSection,
   shouldWindowMarkdownPreview,
   splitMarkdownSections,
   type MarkdownSectionWindow,
 } from "@/lib/markdownPreviewWindow";
+import { ordinalInText, sectionIndexForLine } from "@/lib/previewFind";
+import {
+  applyPreviewFindCssHighlights,
+  applyPreviewFindMarks,
+  clearPreviewFindCssHighlights,
+  clearPreviewFindMarks,
+  textRangesForQuery,
+} from "@/lib/previewFindHighlight";
 
 function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   let node: HTMLElement | null = el?.parentElement ?? null;
@@ -52,9 +61,18 @@ function windowsEqual(a: MarkdownSectionWindow, b: MarkdownSectionWindow): boole
 export function MarkdownPreview({
   children,
   locale = "en",
+  findQuery = null,
+  findLine = null,
+  findOccurrenceOnLine = null,
 }: {
   children: string;
   locale?: Locale;
+  /** Case-insensitive query. Empty skips marks. */
+  findQuery?: string | null;
+  /** 1-based source line of the active match. Scrolls that section into view. */
+  findLine?: number | null;
+  /** 0-based occurrence of the query on `findLine`. */
+  findOccurrenceOnLine?: number | null;
 }) {
   const text = children || "";
   const lineCount = useMemo(() => countMarkdownLines(text), [text]);
@@ -129,8 +147,119 @@ export function MarkdownPreview({
     };
   }, [recompute, windowed, sections.length]);
 
+  const query = findQuery?.trim() ?? "";
+  const revealSection =
+    windowed && findLine != null ? sectionIndexForLine(sections, findLine) : -1;
+  const ordinal = useMemo(() => {
+    if (!query || findLine == null || findOccurrenceOnLine == null) return -1;
+    if (!windowed) {
+      return ordinalInText(text, query, findLine, findOccurrenceOnLine);
+    }
+    const section = revealSection >= 0 ? sections[revealSection] : undefined;
+    if (!section) return -1;
+    const localLine = findLine - section.startLine + 1;
+    return ordinalInText(
+      section.source,
+      query,
+      localLine,
+      findOccurrenceOnLine,
+    );
+  }, [
+    query,
+    findLine,
+    findOccurrenceOnLine,
+    windowed,
+    text,
+    sections,
+    revealSection,
+  ]);
+  const sectionMounted =
+    !windowed ||
+    revealSection < 0 ||
+    (revealSection >= win.start && revealSection < win.end);
+
+  useLayoutEffect(() => {
+    if (!windowed || findLine == null || !layout) return;
+    const idx = sectionIndexForLine(sections, findLine);
+    const root = rootRef.current;
+    if (!root) return;
+    const scrollParent = scrollParentRef.current ?? findScrollParent(root);
+    if (scrollParent) scrollParentRef.current = scrollParent;
+    setWin((prev) => {
+      if (idx >= prev.start && idx < prev.end) return prev;
+      const next = markdownWindowAroundSection(idx, sections);
+      return windowsEqual(prev, next) ? prev : next;
+    });
+    if (!scrollParent) return;
+    const top = layout.offsets[idx] ?? 0;
+    const rootRect = root.getBoundingClientRect();
+    const parentRect = scrollParent.getBoundingClientRect();
+    const visualOffset = parentRect.top - rootRect.top;
+    const view = scrollParent.clientHeight;
+    const inView = top >= visualOffset - 8 && top < visualOffset + view - 8;
+    if (!inView) scrollParent.scrollTop += top - visualOffset;
+  }, [windowed, findLine, sections, layout]);
+
+  const scrollKey = `${query}|${findLine ?? ""}|${ordinal}`;
+  const lastScrolledRef = useRef("");
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    clearPreviewFindMarks(root);
+    clearPreviewFindCssHighlights();
+    if (!query) {
+      lastScrolledRef.current = "";
+      return;
+    }
+    if (windowed && !sectionMounted) return;
+    const startLine =
+      revealSection >= 0 ? sections[revealSection]?.startLine : undefined;
+    const scope =
+      windowed && startLine != null
+        ? (root.querySelector(
+            `[data-md-section="${startLine}"]`,
+          ) as HTMLElement | null)
+        : root;
+    if (!scope) return;
+    const ranges = textRangesForQuery(scope, query);
+    const current =
+      ordinal >= 0 && ordinal < ranges.length ? ranges[ordinal]! : null;
+    const usedCss = applyPreviewFindCssHighlights(ranges, current);
+    if (!usedCss) applyPreviewFindMarks(ranges, current);
+    const anchor = current ?? ranges[0];
+    if (anchor && lastScrolledRef.current !== scrollKey) {
+      const node = anchor.startContainer;
+      const el = node instanceof Element ? node : node.parentElement;
+      if (el && typeof el.scrollIntoView === "function") {
+        try {
+          el.scrollIntoView({ block: "nearest" });
+        } catch {
+          /* jsdom has no layout */
+        }
+      }
+      lastScrolledRef.current = scrollKey;
+    }
+    return () => {
+      clearPreviewFindMarks(root);
+      clearPreviewFindCssHighlights();
+    };
+  }, [
+    query,
+    scrollKey,
+    sectionMounted,
+    windowed,
+    ordinal,
+    revealSection,
+    sections,
+  ]);
+
   if (!windowed) {
-    return <MarkdownBody locale={locale}>{text}</MarkdownBody>;
+    return (
+      <div ref={rootRef} className="md-preview">
+        <MarkdownBody locale={locale}>{text}</MarkdownBody>
+      </div>
+    );
   }
 
   const slice = sections.slice(win.start, win.end);

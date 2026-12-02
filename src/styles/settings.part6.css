@@ -320,6 +320,24 @@
   background: color-mix(in srgb, #ffb020 78%, transparent);
 }
 
+::highlight(preview-find) {
+  background-color: color-mix(in srgb, #e6b800 48%, transparent);
+  color: inherit;
+}
+
+::highlight(preview-find-current) {
+  background-color: color-mix(in srgb, #ff9f0a 72%, transparent);
+  color: inherit;
+}
+
+[data-theme="light"] ::highlight(preview-find) {
+  background-color: color-mix(in srgb, #f5d76e 70%, transparent);
+}
+
+[data-theme="light"] ::highlight(preview-find-current) {
+  background-color: color-mix(in srgb, #ffb020 78%, transparent);
+}
+
 .lobe-chat-item--find-current {
   border-radius: 12px;
   outline: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);

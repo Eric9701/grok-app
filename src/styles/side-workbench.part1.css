@@ -610,6 +610,12 @@ html:not([data-wallpaper="1"])
   margin-left: auto;
 }
 
+/* In-file find — same chrome as chat find, tighter preview margin. */
+.rp-preview-find.chat-find {
+  margin: 8px 10px 0;
+  flex-shrink: 0;
+}
+
 /* Browser / terminal — fill pane; chrome from embedded-browser / rp-tree-search */
 .sw-browser,
 .sw-terminal,

@@ -20,6 +20,24 @@ describe("CodePreview", () => {
     );
   });
 
+  it("marks the active find hit and leaves other hits plain", () => {
+    render(
+      <CodePreview
+        code={"const admin = 1;\nconst admin = 2;\n"}
+        fileName="a.ts"
+        findQuery="admin"
+        findLine={2}
+        findOccurrenceOnLine={0}
+      />,
+    );
+    const currentRow = document.querySelector("[data-find-current='1']");
+    expect(currentRow?.getAttribute("data-line")).toBe("2");
+    expect(
+      currentRow?.querySelector("mark[data-find-mark='current']")?.textContent,
+    ).toBe("admin");
+    expect(document.querySelectorAll("mark.chat-find-mark")).toHaveLength(2);
+  });
+
   it("does not mount every row of a 5000-line file", () => {
     const code = Array.from(
       { length: 5000 },

@@ -214,6 +214,11 @@ import {
   shouldEscapeStopGeneration,
 } from "@/lib/escapeStop";
 import {
+  previewFindKeyTargetFromNode,
+  routePreviewFindKey,
+} from "@/lib/previewFind";
+import { isPreviewFindLayerOpen } from "@/lib/previewFindLayer";
+import {
   currentTurnHasEndMarker,
   endOfTurnMarkerContent,
 } from "@/lib/endOfTurn";
@@ -1415,11 +1420,13 @@ export function AppWorkbench() {
           isSettingsEscapeOwnedByNestedLayer(
             typeof document !== "undefined" ? document : null,
           );
+        const previewFindOpen = isPreviewFindLayerOpen();
         if (
           shouldEscapeCloseSettings({
             ...gate,
             voiceStealsEscape: voiceSteals,
             nestedLayerOpen,
+            previewFindOpen,
           })
         ) {
           e.preventDefault();
@@ -1431,6 +1438,7 @@ export function AppWorkbench() {
           shouldEscapeStopGeneration({
             ...gate,
             voiceStealsEscape: voiceSteals,
+            previewFindOpen,
           })
         ) {
           e.preventDefault();
@@ -1501,6 +1509,10 @@ export function AppWorkbench() {
         },
       );
       if (!matched) return;
+      if (matched === "findInChat") {
+        const route = routePreviewFindKey(previewFindKeyTargetFromNode(target));
+        if (route !== "chat") return;
+      }
       e.preventDefault();
       switch (matched) {
         case "findInChat":

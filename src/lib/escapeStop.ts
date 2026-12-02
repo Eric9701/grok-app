@@ -17,6 +17,8 @@ export type EscapeStopOpts = {
   askUserOpen: boolean;
   /** In-chat find bar. */
   chatFindOpen: boolean;
+  /** In-file preview find bar. Optional so older call sites stay valid. */
+  previewFindOpen?: boolean;
   /** Slash palette, composer +, context menu, user menu, phone tools. */
   slashOrMenuOpen: boolean;
   /** Prompt history picker. */
@@ -49,6 +51,7 @@ function escapeOwnedByOverlay(
     | "permOpen"
     | "askUserOpen"
     | "chatFindOpen"
+    | "previewFindOpen"
     | "slashOrMenuOpen"
     | "promptHistoryOpen"
     | "voiceStealsEscape"
@@ -61,6 +64,7 @@ function escapeOwnedByOverlay(
       opts.permOpen ||
       opts.askUserOpen ||
       opts.chatFindOpen ||
+      opts.previewFindOpen ||
       opts.slashOrMenuOpen ||
       opts.promptHistoryOpen ||
       opts.imageViewerOpen,

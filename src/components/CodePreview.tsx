@@ -44,6 +44,7 @@ import diff from "highlight.js/lib/languages/diff";
 import plaintext from "highlight.js/lib/languages/plaintext";
 
 import { languageFromFileName } from "@/lib/codeLang";
+import { highlightLineWithFind } from "@/lib/previewFindHighlight";
 import { cn } from "@/lib/utils";
 
 // Themes: Atom One Dark / One Light (scoped in code-preview.css)
@@ -101,6 +102,12 @@ export interface CodePreviewProps {
    * Soft-fail when out of range / invalid (no scroll, no highlight).
    */
   focusLine?: number | null;
+  /** Case-insensitive query. Empty skips find marks. */
+  findQuery?: string | null;
+  /** 1-based line of the active match. Overrides focusLine while finding. */
+  findLine?: number | null;
+  /** 0-based occurrence of the query on `findLine`. */
+  findOccurrenceOnLine?: number | null;
 }
 
 function readDocTheme(): "light" | "dark" {
@@ -178,6 +185,9 @@ export function CodePreview({
   footer,
   showLineNumbers = true,
   focusLine = null,
+  findQuery = null,
+  findLine = null,
+  findOccurrenceOnLine = null,
 }: CodePreviewProps) {
   ensureLangs();
 
@@ -232,6 +242,18 @@ export function CodePreview({
 
   const lines = sourceLines.length;
   const activeLine = normalizeFocusLine(focusLine, lines);
+  const finding = !!findQuery?.trim();
+  const findScrollLine = normalizeFocusLine(finding ? findLine : null, lines);
+
+  const htmlForLine = (index: number): string => {
+    if (!finding) return htmlAt(index);
+    const plain = sourceLines[index] ?? "";
+    const activeOccurrence =
+      findScrollLine === index + 1 ? (findOccurrenceOnLine ?? null) : null;
+    return highlightLineWithFind(plain, findQuery ?? "", activeOccurrence, (segment) =>
+      highlightOneLine(segment, lang),
+    );
+  };
 
   return (
     <div
@@ -254,16 +276,22 @@ export function CodePreview({
           threshold={CODE_PREVIEW_VIRTUALIZE_THRESHOLD}
           overscan={CODE_PREVIEW_OVERSCAN}
           scrollToKey={
-            activeLine != null ? String(activeLine - 1) : null
+            findScrollLine != null
+              ? String(findScrollLine - 1)
+              : activeLine != null
+                ? String(activeLine - 1)
+                : null
           }
           style={{ paddingTop: 14, paddingBottom: 20 }}
           renderItem={(_line, index) => {
             const isFocus = activeLine === index + 1;
-            const html = htmlAt(index);
+            const isFindLine = findScrollLine === index + 1;
+            const html = htmlForLine(index);
             return (
               <div
                 className={cn("rp-code__row", isFocus && "is-focus")}
                 data-line={index + 1}
+                data-find-current={isFindLine ? "1" : undefined}
               >
                 {showLineNumbers ? (
                   <span

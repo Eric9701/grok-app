@@ -59,6 +59,19 @@ describe("shouldEscapeStopGeneration", () => {
     );
   });
 
+  it("defers to preview find", () => {
+    expect(
+      shouldEscapeStopGeneration({ ...free, previewFindOpen: true }),
+    ).toBe(false);
+    expect(
+      shouldEscapeCloseSettings({
+        ...free,
+        settingsOpen: true,
+        previewFindOpen: true,
+      }),
+    ).toBe(false);
+  });
+
   it("defers to slash / composer menus", () => {
     expect(
       shouldEscapeStopGeneration({ ...free, slashOrMenuOpen: true }),

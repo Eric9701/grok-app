@@ -28,8 +28,10 @@ import { VirtualList } from "@/components/VirtualList";
 import { Tip } from "@/components/ui/tooltip";
 import { GlassModal } from "@/components/GlassModal";
 import { FileKindMark } from "@/components/resource-viewer/FileKindMark";
+import { PreviewFindBar } from "@/components/resource-viewer/PreviewFindBar";
 import { ResourceEditorActions } from "@/components/resource-viewer/ResourceEditorActions";
 import { ResourcePreviewBody } from "@/components/resource-viewer/ResourcePreviewBody";
+import { usePreviewFind } from "@/components/resource-viewer/usePreviewFind";
 import {
   clampTreeWidth,
   loadTreeWidth,
@@ -59,6 +61,12 @@ import {
   sessionChangePathsKey,
 } from "@/lib/resourceTree";
 import { isResourceDraftDirty } from "@/lib/resourceEdit";
+import {
+  isPreviewTextSearchable,
+  previewFindKeyTargetFromNode,
+  previewSearchText,
+  routePreviewFindKey,
+} from "@/lib/previewFind";
 import {
   pathBaseName,
   type SessionFileChange,
@@ -140,6 +148,7 @@ export function FilesWorkspace({
   const [treeWidth, setTreeWidth] = useState(loadTreeWidth);
   const [resizingTree, setResizingTree] = useState(false);
   const splitRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const lastCloseToken = useRef<number | null>(null);
   const pendingSideClosePath = useRef<string | null>(null);
   const [openWithTarget, setOpenWithTarget] = useState(() =>
@@ -188,6 +197,52 @@ export function FilesWorkspace({
   const splitLayout = resolveFilesWorkbenchSplitLayout({ treeVisible });
   // Pathless「文件」chip is a tree-only workspace, not a preview target.
   const previewTab = activePath?.trim() ? activeTab : null;
+  const findKind = previewTab?.preview?.kind ?? null;
+  const findSource =
+    previewTab && !previewTab.loading && previewTab.tabKind !== "url"
+      ? (previewTab.draftText ?? previewTab.preview?.text ?? null)
+      : null;
+  const codeEditing =
+    !!previewTab?.editMode && (findKind || "").toLowerCase() !== "markdown";
+  const canFind =
+    findSource != null && isPreviewTextSearchable(findKind) && !codeEditing;
+  const searchText =
+    canFind && findSource != null ? previewSearchText(findKind, findSource) : "";
+  const fileFind = usePreviewFind({
+    tabId: previewTab?.id ?? null,
+    text: searchText,
+    enabled: canFind,
+  });
+  const findLabels = useMemo(
+    () => ({
+      placeholder: tr("resources.find.placeholder"),
+      prev: tr("resources.find.prev"),
+      next: tr("resources.find.next"),
+      close: tr("resources.find.close"),
+      count: tr("resources.find.count"),
+      noMatches: tr("resources.find.noMatches"),
+      aria: tr("resources.find.aria"),
+    }),
+    [tr],
+  );
+
+  useEffect(() => {
+    const root = workspaceRef.current;
+    if (!root) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.altKey || e.shiftKey) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key.toLowerCase() !== "f") return;
+      const route = routePreviewFindKey(previewFindKeyTargetFromNode(e.target));
+      if (route !== "preview") return;
+      e.preventDefault();
+      e.stopPropagation();
+      fileFind.openFind();
+    };
+    root.addEventListener("keydown", onKey, true);
+    return () => root.removeEventListener("keydown", onKey, true);
+  }, [fileFind.openFind, projectPath]);
 
   useEffect(() => {
     onDirtyPathsChange?.(dirtyPaths);
@@ -587,7 +642,13 @@ export function FilesWorkspace({
   }
 
   return (
-    <div className="sw-files rp--embedded" data-testid="files-workspace">
+    <div
+      ref={workspaceRef}
+      className="sw-files rp--embedded"
+      data-testid="files-workspace"
+      data-files-workspace=""
+      data-preview-findable={canFind ? "1" : "0"}
+    >
       {/* Dual-row chrome: editor actions (or crumbs) LEFT · tree + 打开 RIGHT */}
       <div className="rp-files-toolbar" data-testid="files-toolbar">
         {showEditorChrome ? (
@@ -639,6 +700,19 @@ export function FilesWorkspace({
           </div>
         )}
         <div className="rp-files-toolbar__actions">
+          <Tip label={tr("resources.find.open")}>
+            <button
+              type="button"
+              className={"chrome-btn" + (fileFind.open ? " is-on" : "")}
+              aria-label={tr("resources.find.open")}
+              aria-pressed={fileFind.open}
+              data-testid="files-find"
+              disabled={!canFind}
+              onClick={() => fileFind.toggleFind()}
+            >
+              <IconSearch size={16} />
+            </button>
+          </Tip>
           <Tip
             label={
               previewDirty ? tr("resources.unsaved") : tr("resources.refresh")
@@ -725,6 +799,19 @@ export function FilesWorkspace({
         data-split-mode={splitLayout.mode}
       >
         <div className="rp-split__preview">
+          {fileFind.open ? (
+            <PreviewFindBar
+              query={fileFind.query}
+              activeIndex={fileFind.activeIndex}
+              matchCount={fileFind.matchCount}
+              labels={findLabels}
+              focusNonce={fileFind.focusNonce}
+              onQueryChange={fileFind.onQueryChange}
+              onPrev={fileFind.goPrev}
+              onNext={fileFind.goNext}
+              onClose={fileFind.closeFind}
+            />
+          ) : null}
           {(() => {
             // Directory / failed "not a file" → empty placeholder, not an error wall.
             const isDirOpenError =
@@ -792,6 +879,16 @@ export function FilesWorkspace({
                 requestBatchAcceptHunks={NOOP}
                 requestBatchRejectHunks={NOOP}
                 hideToolbar={showEditorChrome}
+                findHighlight={
+                  fileFind.open && !previewTab?.editMode && fileFind.query.trim()
+                    ? {
+                        query: fileFind.query,
+                        revealLine: fileFind.active?.line ?? null,
+                        occurrenceOnLine:
+                          fileFind.active?.occurrenceOnLine ?? null,
+                      }
+                    : null
+                }
               />
             );
           })()}

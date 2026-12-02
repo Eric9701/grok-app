@@ -34,6 +34,8 @@ export type ChatFindBarProps = {
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
+  /** Extra class on the bar root (preview column uses a tighter margin). */
+  className?: string;
 };
 
 export function ChatFindBar({
@@ -46,6 +48,7 @@ export function ChatFindBar({
   onPrev,
   onNext,
   onClose,
+  className,
 }: ChatFindBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -67,7 +70,7 @@ export function ChatFindBar({
 
   return (
     <div
-      className="chat-find"
+      className={"chat-find" + (className ? ` ${className}` : "")}
       role="search"
       aria-label={labels.aria}
       data-testid="chat-find-bar"

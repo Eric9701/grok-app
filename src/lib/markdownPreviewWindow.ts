@@ -152,6 +152,32 @@ export function computeMarkdownSectionWindow(input: {
   };
 }
 
+/** Window that includes `sectionIndex`, with the same overscan as scrolling. */
+export function markdownWindowAroundSection(
+  sectionIndex: number,
+  sections: readonly { lineCount: number }[],
+  overscan = MARKDOWN_SECTION_OVERSCAN,
+): MarkdownSectionWindow {
+  const count = sections.length;
+  if (count === 0) {
+    return initialMarkdownSectionWindow(0, false);
+  }
+  const layout = markdownSectionLayout(sections);
+  const index = Math.max(0, Math.min(count - 1, sectionIndex));
+  const start = Math.max(0, index - overscan);
+  const end = Math.min(count, index + overscan + 1);
+  const paddingTop = layout.offsets[start] ?? 0;
+  let rendered = 0;
+  for (let i = start; i < end; i++) rendered += layout.heights[i] ?? 0;
+  return {
+    start,
+    end,
+    paddingTop,
+    paddingBottom: Math.max(0, layout.total - paddingTop - rendered),
+    totalHeight: layout.total,
+  };
+}
+
 export function initialMarkdownSectionWindow(
   count: number,
   windowed: boolean,

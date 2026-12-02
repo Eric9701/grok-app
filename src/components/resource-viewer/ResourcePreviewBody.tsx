@@ -27,6 +27,7 @@ import {
   IconRewind,
 } from "@/components/icons";
 import { isOfficeKind } from "@/lib/filePreviewSrc";
+import { previewSearchText, type PreviewFindHighlight } from "@/lib/previewFind";
 import { Tip } from "@/components/ui/tooltip";
 import { ResourceEditorActions } from "./ResourceEditorActions";
 import { normalizePath } from "@/lib/sessionChanges";
@@ -64,6 +65,20 @@ const CodeFileEditor = lazy(async () => {
   const m = await import("@/components/CodeFileEditor");
   return { default: m.CodeFileEditor };
 });
+
+function previewFindProps(find: PreviewFindHighlight | null | undefined): {
+  findQuery?: string;
+  findLine?: number | null;
+  findOccurrenceOnLine?: number | null;
+} {
+  const q = find?.query?.trim() ?? "";
+  if (!q) return {};
+  return {
+    findQuery: q,
+    findLine: find?.revealLine ?? null,
+    findOccurrenceOnLine: find?.occurrenceOnLine ?? null,
+  };
+}
 
 export type ResourcePreviewBodyProps = {
   tr: (key: MessageKey, vars?: Record<string, string>) => string;
@@ -113,6 +128,12 @@ export type ResourcePreviewBodyProps = {
   requestBatchRejectHunks: () => void;
   /** Host already shows Edit/Save (files toolbar). Skip the in-preview row. */
   hideToolbar?: boolean;
+  /**
+   * Active in-file find. Preview mode highlights markdown and code.
+   * Edit mode ignores this (code editor has its own find; markdown edit
+   * only counts matches in the bar).
+   */
+  findHighlight?: PreviewFindHighlight | null;
 };
 
 export function ResourcePreviewBody({
@@ -151,6 +172,7 @@ export function ResourcePreviewBody({
   requestBatchAcceptHunks,
   requestBatchRejectHunks,
   hideToolbar = false,
+  findHighlight = null,
 }: ResourcePreviewBodyProps): ReactNode {
   // Session / workspace change diff takes over the preview in Changes mode.
   if (sideMode === "changes" && diffView) {
@@ -600,16 +622,9 @@ export function ResourcePreviewBody({
     const showEditor = !!activeTab.editMode;
     const dirty = isResourceDraftDirty(draftText, activeTab.baselineText);
 
-    const codePreviewBody = (() => {
-      if (preview.kind === "json") {
-        try {
-          return JSON.stringify(JSON.parse(draftText || "{}"), null, 2);
-        } catch {
-          return draftText;
-        }
-      }
-      return draftText;
-    })();
+    const codePreviewBody =
+      preview.kind === "json" ? previewSearchText("json", draftText) : draftText;
+    const previewFind = showEditor ? {} : previewFindProps(findHighlight);
 
     return (
       <div className="rp-editor">
@@ -680,7 +695,7 @@ export function ResourcePreviewBody({
         ) : isMarkdown ? (
           <OverlayScroll className="rp-editor__preview-scroll">
             <div className="rp-editor__preview-body rp-preview__md">
-              <MarkdownPreview locale={locale}>
+              <MarkdownPreview locale={locale} {...previewFind}>
                 {draftText || preview.text || ""}
               </MarkdownPreview>
             </div>
@@ -702,6 +717,7 @@ export function ResourcePreviewBody({
                 footer={
                   preview.truncated ? tr("resources.truncated") : null
                 }
+                {...previewFind}
               />
             </Suspense>
           </div>
@@ -793,7 +809,7 @@ export function ResourcePreviewBody({
     case "markdown":
       return (
         <div className="rp-preview__md">
-          <MarkdownPreview locale={locale}>
+          <MarkdownPreview locale={locale} {...previewFindProps(findHighlight)}>
             {activeTab?.draftText ?? preview.text ?? ""}
           </MarkdownPreview>
         </div>
@@ -809,12 +825,7 @@ export function ResourcePreviewBody({
         />
       );
     case "json": {
-      let body = preview.text ?? "";
-      try {
-        body = JSON.stringify(JSON.parse(body), null, 2);
-      } catch {
-        /* keep raw */
-      }
+      const body = previewSearchText("json", preview.text ?? "");
       return (
                 <Suspense fallback={null}>
           <CodePreview
@@ -825,6 +836,7 @@ export function ResourcePreviewBody({
           footer={
           preview.truncated ? tr("resources.truncated") : null
           }
+          {...previewFindProps(findHighlight)}
           />        </Suspense>
       );
     }
@@ -836,6 +848,7 @@ export function ResourcePreviewBody({
             code={preview.text}
             fileName={preview.name}
             focusLine={activeTab?.focusLine}
+            {...previewFindProps(findHighlight)}
             footer={
             preview.truncated ? tr("resources.truncated") : null
             }

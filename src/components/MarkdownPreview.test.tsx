@@ -16,6 +16,17 @@ describe("MarkdownPreview", () => {
     expect(document.querySelector("[data-virtualized]")).toBeNull();
   });
 
+  it("marks the active query in rendered markdown", () => {
+    render(
+      <MarkdownPreview findQuery="Hello" findLine={3} findOccurrenceOnLine={0}>
+        {"# Hi\n\nHello"}
+      </MarkdownPreview>,
+    );
+    expect(
+      document.querySelector("mark[data-find-mark='current']")?.textContent,
+    ).toBe("Hello");
+  });
+
   it("does not mount every section of a 5000-line file", () => {
     const chunks: string[] = [];
     for (let i = 0; i < 500; i++) {
