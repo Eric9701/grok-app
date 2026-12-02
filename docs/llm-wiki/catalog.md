@@ -28,6 +28,8 @@ CLI `models_cache.json` 的 `info.context_window` 是目录默认值（Grok 4.7 
 
 自定义提供商仍在同一行手填 token，写入通道配置，不走这条 ACP。
 
+设置里可编辑的 Atlas 模型只有一个 `context_window`。保存后，共享配置里的这个数盖过 `models_cache` 和更早的 `initialize` 窗口。正在用这个模型的会话马上改上下文环和模型菜单，并向当前 live 会话发 `session/set_model` 的 `_meta.contextWindow`。之后重新连上也会带上这个窗口，不必重启应用。
+
 `/context` 读取 live 会话的 `x.ai/session/info`（先 `_x.ai/session/info`）。用量菜单按 pager 拆成系统提示、消息、推理/开销、空闲，工具定义、技能、工作流、MCP 标成已经算进上面的行。自动压缩阈值和剩余 token 用快照里的 `autoCompactThresholdPercent`。没有活动会话时命令报错，不把这行发给模型。会话信息拿不到时，菜单仍用原来的角色估算。
 
 Spawn 顺序（CLI 0.2.x）：

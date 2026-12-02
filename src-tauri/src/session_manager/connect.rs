@@ -2402,7 +2402,9 @@ pub(crate) fn connected_model_source(
 }
 
 /// `session/set_model` after open. A window chosen on the new-chat composer
-/// rides along on the first empty session. A resumed chat keeps its own window.
+/// rides along on the first empty session. A resumed official chat keeps its
+/// own window. An editable Atlas model always sends its saved context window
+/// so a settings edit applies without restarting the app.
 ///
 /// An allowlist refusal is returned so the caller can stop the turn. A transient
 /// RPC error is still logged and ignored.
@@ -2444,25 +2446,18 @@ async fn apply_connected_model(
         }
         ConnectedModelSource::Catalog => {}
     }
-    let staged = if !resumed && !journal_has_history {
-        (*mgr.pending_context_window.lock()).or_else(|| {
-            crate::models_catalog::list_available_models()
-                .models
-                .iter()
-                .find(|model| model.id == session_model)
-                .and_then(crate::models_catalog::app_default_context_window)
-        })
-    } else {
-        None
-    };
+    let catalog = crate::models_catalog::list_available_models();
+    let model = catalog.models.iter().find(|model| model.id == session_model);
+    let staged = crate::models_catalog::staged_context_window(
+        model,
+        *mgr.pending_context_window.lock(),
+        resumed,
+        journal_has_history,
+    );
     if let Some(window) = staged {
-        let supported = crate::models_catalog::list_available_models()
-            .models
-            .iter()
-            .any(|model| {
-                model.id == session_model
-                    && crate::models_catalog::model_supports_context_window(model, window)
-            });
+        let supported = model.is_some_and(|entry| {
+            crate::models_catalog::model_supports_context_window(entry, window)
+        });
         if supported {
             match SessionManager::with_soft_rpc_budget(client.set_context_window_for(
                 agent_sid,

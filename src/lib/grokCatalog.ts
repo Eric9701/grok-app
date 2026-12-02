@@ -660,11 +660,14 @@ export function findModel(
  * Resolve the effective context window (tokens) for the composer context.
  *
  * Precedence:
- * 1. Agent-reported CLI denominator (`auto_compact_started.context_window` /
+ * 1. Editable Atlas catalog model: the saved `contextWindow`. A settings
+ *    edit must show on the open session even when the agent last reported
+ *    the previous size.
+ * 2. Agent-reported CLI denominator (`auto_compact_started.context_window` /
  *    occupancy usage) when positive — matches `/session-info`.
- * 2. Custom provider route: channel `contextWindow`, else
+ * 3. Custom provider route: channel `contextWindow`, else
  *    {@link DEFAULT_CUSTOM_CONTEXT_WINDOW} (200k). **Custom only.**
- * 3. Official route: live model `contextWindow` from `models_cache` /
+ * 4. Official route: live model `contextWindow` from `models_cache` /
  *    `initialize` merge. Never invent 200k when live says 500k (or any
  *    other catalog value). `null` when unknown (chip hides the % row).
  */
@@ -685,6 +688,16 @@ export function resolveContextWindow(opts: {
     models = GROK_BUILD_MODELS,
     agentContextWindow,
   } = opts;
+  const selected = findModel(modelId, models);
+  const authored = selected?.contextWindow;
+  if (
+    selected?.editable &&
+    authored != null &&
+    Number.isFinite(authored) &&
+    authored > 0
+  ) {
+    return Math.floor(authored);
+  }
   if (
     agentContextWindow != null &&
     Number.isFinite(agentContextWindow) &&

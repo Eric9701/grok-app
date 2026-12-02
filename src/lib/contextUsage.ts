@@ -1259,5 +1259,6 @@ export {
   saveSessionUsageSnapshot,
   loadSessionUsageSnapshot,
   clearSessionUsageSnapshot,
+  patchSessionUsageContextWindows,
   restoreContextUsageForSession,
 } from "./contextUsageSnapshot";

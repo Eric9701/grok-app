@@ -106,6 +106,42 @@ export function loadSessionUsageSnapshot(
   return map[sessionId] ?? null;
 }
 
+/**
+ * Point saved rings at a newly edited model window.
+ * Drops the old CLI percentage so the next paint uses tokens / the new size.
+ * Sessions with no snapshot are left alone.
+ */
+export function patchSessionUsageContextWindows(
+  sessionIds: readonly string[],
+  contextWindow: number,
+  storage: Storage | null = snapshotStorage(),
+): void {
+  if (!storage || sessionIds.length === 0) return;
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return;
+  const tokens = Math.floor(contextWindow);
+  try {
+    const map = readSnapshotMap(storage);
+    let changed = false;
+    for (const sessionId of sessionIds) {
+      const snap = map[sessionId];
+      if (!snap) continue;
+      if (snap.contextWindow === tokens && snap.percentage == null) continue;
+      map[sessionId] = {
+        ...snap,
+        contextWindow: tokens,
+        percentage: null,
+        updatedAt: Date.now(),
+      };
+      changed = true;
+    }
+    if (changed) {
+      storage.setItem(SESSION_USAGE_SNAPSHOT_KEY, JSON.stringify(map));
+    }
+  } catch {
+    /* quota / private mode */
+  }
+}
+
 /** Remove a session's snapshot (session deleted / forgotten). */
 export function clearSessionUsageSnapshot(
   sessionId: string,

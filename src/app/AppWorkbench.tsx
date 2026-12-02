@@ -465,6 +465,10 @@ import {
 } from "@/lib/slashCatalog";
 import { parseContextInfoPayload } from "@/lib/contextInfoSnapshot";
 import {
+  changedEditableContextWindows,
+  rememberEditableContextWindow,
+} from "@/lib/catalogContextWindowSync";
+import {
   contextWindowSlashFeedback,
   leftoverContextWindowArgs,
   positiveContextWindows,
@@ -1759,6 +1763,8 @@ export function AppWorkbench() {
     onMenuClose: () => setShowUserMenu(false),
   });
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
+  const modelIdRef = useRef(modelId);
+  modelIdRef.current = modelId;
   const [effort, setEffort] = useState(DEFAULT_EFFORT);
   const [mode, setMode] = useState("agent");
   const modeRef = useRef(mode);
@@ -1767,6 +1773,8 @@ export function AppWorkbench() {
   /** Live selectable models from Host (official CLI catalog only; not providers). */
   const [availableModels, setAvailableModels] =
     useState<ModelOption[]>(GROK_BUILD_MODELS);
+  const availableModelsRef = useRef(availableModels);
+  availableModelsRef.current = availableModels;
   const sidebarRowMetrics = sidebarSessionRowMetrics(sidebarDensity);
   /** Chat file/url card → open in right resource pane / Side Workbench. */
   const [resourceOpenTarget, setResourceOpenTarget] =
@@ -8876,6 +8884,40 @@ export function AppWorkbench() {
   const [draftContextWindow, setDraftContextWindow] = useState<number | null>(
     null,
   );
+  const publishAvailableModels = useCallback((models: ModelOption[]) => {
+    const changes = changedEditableContextWindows(
+      availableModelsRef.current,
+      models,
+    );
+    setAvailableModels(models);
+    const openSessionId = viewingSessionIdRef.current;
+    const openModelId = modelIdRef.current;
+    for (const change of changes) {
+      rememberEditableContextWindow({
+        change,
+        sessions: sessionsRef.current,
+        openSessionId,
+        openModelId,
+      });
+      if (change.id !== openModelId) continue;
+      if (!openSessionId) {
+        setDraftContextWindow(change.contextWindow);
+        continue;
+      }
+      setContextUsage((prev) => ({
+        ...prev,
+        agentContextWindow: change.contextWindow,
+        agentPercentage: null,
+      }));
+      void api
+        .sessionSetContextWindow(change.contextWindow, {
+          sessionId: openSessionId,
+        })
+        .catch(() => {
+          /* No live agent yet; the next connect sends this window. */
+        });
+    }
+  }, []);
   /** Active inference channel: custom relay identity replaces official account chrome. */
   const [activeCustomProvider, setActiveCustomProvider] =
     useState<api.CustomProvider | null>(null);
@@ -11975,7 +12017,7 @@ export function AppWorkbench() {
         askUserTimeoutSec={askUserTimeoutSec}
         auditLedgerRetentionDays={auditLedgerRetentionDays}
         autoWakeEnabled={autoWakeEnabled}
-        availableModels={availableModels} onAvailableModels={setAvailableModels}
+        availableModels={availableModels} onAvailableModels={publishAvailableModels}
         backgroundWaitPolicy={backgroundWaitPolicy}
         backgroundWaitTimeoutSec={backgroundWaitTimeoutSec}
         cancelAccountLogin={cancelAccountLogin}

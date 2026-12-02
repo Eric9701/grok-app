@@ -544,6 +544,25 @@ describe("resolveContextWindow", () => {
     ).toBe(500_000);
   });
 
+  it("editable atlas model uses the saved window over a stale agent report", () => {
+    const models: ModelOption[] = [
+      {
+        id: "self-kimi-2",
+        label: "self-kimi-2",
+        editable: true,
+        contextWindow: 2_000_000,
+      },
+    ];
+    expect(
+      resolveContextWindow({
+        activeCustomProvider: null,
+        modelId: "self-kimi-2",
+        models,
+        agentContextWindow: 200_000,
+      }),
+    ).toBe(2_000_000);
+  });
+
   it("agent window wins even on custom route (CLI denominator)", () => {
     expect(
       resolveContextWindow({

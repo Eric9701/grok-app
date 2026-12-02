@@ -27,6 +27,7 @@ import {
 } from "@/lib/subagentStore";
 import * as api from "@/lib/api";
 import { registerGateAndMetaSubscriptions } from "./sessionHostGateSubscriptions";
+import { alignReportedContextWindow } from "@/lib/catalogContextWindowSync";
 import { isMirrorClient } from "@/lib/mirrorTransport";
 import { planForkTrimmedFollowUp } from "@/lib/sessionFork";
 import { projectTrimmedJournalToChat } from "@/lib/sessionJournalHydrate";
@@ -1319,6 +1320,12 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
             });
             // Cost rollup: record known usage for any session (not only focused).
             const row = c.sessionsRef.current.find((s) => s.id === sid);
+            const reportedWindow = alignReportedContextWindow(
+              row?.modelId,
+              sid,
+              p.contextWindow,
+              p.percentage,
+            );
             const project = row?.projectId
               ? c.projectsRef.current.find((pr) => pr.id === row.projectId)
               : null;
@@ -1356,8 +1363,8 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                 historyTokens: p.historyTokens ?? null,
                 cachedReadTokens: p.cachedReadTokens ?? null,
                 costUsdTicks: p.costUsdTicks ?? null,
-                contextWindow: p.contextWindow ?? null,
-                percentage: p.percentage ?? null,
+                contextWindow: reportedWindow.contextWindow ?? null,
+                percentage: reportedWindow.percentage ?? null,
                 source: p.source ?? "usage",
               });
             }
@@ -1375,8 +1382,8 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                 cacheCreationTokens: p.cacheCreationTokens,
                 reasoningTokens: p.reasoningTokens,
                 costUsdTicks: p.costUsdTicks,
-                contextWindow: p.contextWindow,
-                percentage: p.percentage,
+                contextWindow: reportedWindow.contextWindow,
+                percentage: reportedWindow.percentage,
                 source: p.source,
               }),
             );

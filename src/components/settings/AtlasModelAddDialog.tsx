@@ -53,10 +53,22 @@ function hostInvalid(raw: string): FieldId | null {
 
 async function reloadModels(
   onAvailableModels?: (models: ModelOption[]) => void,
+  patch?: { id: string; contextWindow: number },
 ) {
   try {
     const res = await api.modelsListAvailable();
-    const next = catalogFromAvailableModels(res);
+    let next = catalogFromAvailableModels(res);
+    if (patch) {
+      next = next.map((model) =>
+        model.id === patch.id
+          ? {
+              ...model,
+              contextWindow: patch.contextWindow,
+              editable: true,
+            }
+          : model,
+      );
+    }
     if (next.length > 0) onAvailableModels?.(next);
   } catch {
     /* The file is already updated; the next refresh still reads it. */
@@ -212,7 +224,12 @@ export function AtlasModelAddDialog({
       : api.providersAtlasModelAdd(payload);
     void request
       .then(async () => {
-        await reloadModels(onAvailableModels);
+        await reloadModels(
+          onAvailableModels,
+          editing
+            ? { id: payload.id, contextWindow: payload.contextWindow }
+            : undefined,
+        );
         setId("");
         setModel("");
         setName("");

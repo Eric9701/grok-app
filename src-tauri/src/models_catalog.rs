@@ -392,6 +392,99 @@ fn apply_editable_flags(by_id: &mut BTreeMap<String, AvailableModel>) {
     }
 }
 
+fn lookup_window(map: &BTreeMap<String, u64>, id: &str) -> Option<u64> {
+    if let Some(window) = map.get(id).copied() {
+        return Some(window);
+    }
+    map.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(id))
+        .map(|(_, window)| *window)
+}
+
+/// Context window the composer should show for one catalog id.
+///
+/// Editable Atlas sections keep the shared config value. A settings edit
+/// must not stay hidden behind `models_cache` or an `initialize` window the
+/// agent reported before the edit. Other models keep the cache/config insert,
+/// then a live `initialize` window replaces that default.
+pub(crate) fn resolve_catalog_context_window(
+    inserted: Option<u64>,
+    authored: Option<u64>,
+    editable: bool,
+    live: Option<u64>,
+) -> Option<u64> {
+    let authored = authored.filter(|n| *n > 0);
+    let inserted = inserted.filter(|n| *n > 0);
+    let live = live.filter(|n| *n > 0);
+    if editable {
+        return authored.or(inserted);
+    }
+    live.or(inserted)
+}
+
+/// Window sent with `session/set_model` after the session opens.
+///
+/// An editable Atlas model has one config window. That size is applied on
+/// new and resumed chats, so a settings edit reaches the live session without
+/// an app restart. Official models keep the previous rule: a new empty chat
+/// may take the pending choice or the 500k app default; a resumed chat keeps
+/// the window the CLI already selected.
+pub fn staged_context_window(
+    model: Option<&AvailableModel>,
+    pending: Option<u64>,
+    resumed: bool,
+    journal_has_history: bool,
+) -> Option<u64> {
+    if let Some(model) = model {
+        if model.editable && model.context_windows.is_empty() {
+            if let Some(window) = model.context_window.filter(|n| *n > 0) {
+                return Some(window);
+            }
+        }
+    }
+    if resumed || journal_has_history {
+        return None;
+    }
+    if let Some(window) = pending.filter(|n| *n > 0) {
+        return Some(window);
+    }
+    model.and_then(app_default_context_window)
+}
+
+/// Positive `context_window` values from editable sections in shared Atlas config.
+fn authored_editable_windows() -> BTreeMap<String, u64> {
+    let path = crate::cc_switch_import::atlas_config_path();
+    let Ok(text) = fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let editable = crate::cc_switch_import::editable_section_ids(&text);
+    let mut out = BTreeMap::new();
+    for (id, parsed) in parse_config_catalog_models(&text) {
+        if !editable.contains(&id.to_ascii_lowercase()) {
+            continue;
+        }
+        if let Some(window) = parsed.context_window.filter(|n| *n > 0) {
+            out.insert(id, window);
+        }
+    }
+    out
+}
+
+fn apply_context_window_sources(
+    by_id: &mut BTreeMap<String, AvailableModel>,
+    authored: &BTreeMap<String, u64>,
+    live: &BTreeMap<String, u64>,
+) {
+    for model in by_id.values_mut() {
+        model.context_window = resolve_catalog_context_window(
+            model.context_window,
+            lookup_window(authored, &model.id),
+            model.editable,
+            lookup_window(live, &model.id),
+        );
+    }
+}
+
 fn insert_parsed_models(
     by_id: &mut BTreeMap<String, AvailableModel>,
     map: BTreeMap<String, ParsedCacheModel>,
@@ -650,6 +743,8 @@ pub(crate) fn with_test_catalog_homes<R>(homes: Vec<PathBuf>, f: impl FnOnce() -
 /// 2. Atlas / Grok Build `[model.*]` in those same homes' `config.toml`
 ///    (enterprise managed catalog — this is what `atlas /model` lists).
 ///    These fill gaps; they do not replace the chosen snapshot.
+///    An editable section's `context_window` is the exception: the saved
+///    config value replaces the cache and any older live window.
 /// 3. Static Grok fallback (`grok-4.7`, Fast, `grok-4.6`, `grok-4.5`) only when
 ///    no usable snapshot and no `[model.*]` catalog exist.
 ///
@@ -736,17 +831,14 @@ fn list_available_models_from_caches(
         insert_static_fallback(&mut by_id);
     }
 
-    // Overlay live windows discovered during `initialize` (ClaudeCode).
-    // Live values win over cache-derived windows; absent entries stay as-is.
+    // Editable sections keep the config window (a settings edit). Other
+    // models still take the live `initialize` window over the cache default.
     {
+        let authored = authored_editable_windows();
         let live = LIVE_CONTEXT_WINDOWS
             .lock()
             .expect("LIVE_CONTEXT_WINDOWS poisoned");
-        for (id, tokens) in live.iter() {
-            if let Some(m) = by_id.get_mut(id) {
-                m.context_window = Some(*tokens);
-            }
-        }
+        apply_context_window_sources(&mut by_id, &authored, &live);
     }
 
     // Settings model id, then CLI `[models].default`, then newest official.
@@ -1219,6 +1311,50 @@ hidden = true
             Some(0)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editable_config_window_beats_cache_and_live() {
+        assert_eq!(
+            resolve_catalog_context_window(Some(200_000), Some(2_000_000), true, Some(200_000)),
+            Some(2_000_000)
+        );
+        assert_eq!(
+            resolve_catalog_context_window(Some(256_000), None, false, Some(500_000)),
+            Some(500_000)
+        );
+        assert_eq!(
+            resolve_catalog_context_window(Some(256_000), Some(1), false, None),
+            Some(256_000)
+        );
+    }
+
+    #[test]
+    fn staged_window_follows_editable_model_on_resume() {
+        let mut editable = stub_model("self-kimi-2");
+        editable.editable = true;
+        editable.context_window = Some(2_000_000);
+        editable.context_windows.clear();
+        assert_eq!(
+            staged_context_window(Some(&editable), Some(256_000), true, true),
+            Some(2_000_000)
+        );
+
+        let mut official = stub_model("grok-4.7");
+        official.context_window = Some(256_000);
+        official.context_windows = vec![256_000, 500_000];
+        assert_eq!(
+            staged_context_window(Some(&official), Some(256_000), true, true),
+            None
+        );
+        assert_eq!(
+            staged_context_window(Some(&official), Some(256_000), false, false),
+            Some(256_000)
+        );
+        assert_eq!(
+            staged_context_window(Some(&official), None, false, false),
+            Some(500_000)
+        );
     }
 
     #[test]
