@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { FleetPage } from "@/fleet/FleetPage";
+import { IssuesPage } from "@/issues/IssuesPage";
 import { WikiPage } from "@/wiki/WikiPage";
 import type { AutomationsPageProps } from "@/components/AutomationsPage";
 import type { KanbanBoardPageProps } from "@/components/KanbanBoardPage";
@@ -91,6 +92,19 @@ export function WorkbenchMainPane({
   if (mainPane === "fleet") {
     if (!featureMask.fleet) return null;
     return <FleetPage locale={locale} />;
+  }
+  if (mainPane === "issues") {
+    if (!featureMask.issues) return null;
+    return (
+      <IssuesPage
+        locale={locale}
+        sidebarProjects={projects.map((project) => ({
+          id: project.id,
+          name: project.name,
+          path: project.path,
+        }))}
+      />
+    );
   }
   if (mainPane === "wiki") {
     if (!featureMask.wiki) return null;

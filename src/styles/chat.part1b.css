@@ -48,10 +48,18 @@
   min-width: 0;
 }
 
+.ask-user-bar__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .ask-user-bar__title {
   margin: 0;
-  margin-right: auto;
   min-width: 0;
+  flex: 0 1 auto;
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
@@ -73,6 +81,27 @@
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-user-bar__remaining {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ask-user-bar__remaining:hover {
+  color: var(--text-primary);
 }
 
 .ask-user-bar__preview {
@@ -152,6 +181,71 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  scroll-margin-top: 4px;
+}
+
+.ask-user__q--open,
+.ask-user__q--done {
+  padding-left: 8px;
+}
+
+.ask-user__q--open {
+  border-left: 2px solid color-mix(in srgb, var(--text-tertiary) 70%, transparent);
+}
+
+.ask-user__q--done {
+  border-left: 2px solid color-mix(in srgb, var(--accent, #6b8cff) 70%, transparent);
+}
+
+.ask-user__q-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ask-user__index {
+  flex: 0 0 auto;
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-top: 1px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-user__q--done .ask-user__index {
+  color: var(--text-primary);
+  background: color-mix(
+    in srgb,
+    var(--accent, #6b8cff) 22%,
+    var(--bg-hover)
+  );
+  border-color: transparent;
+}
+
+.ask-user__q-head .ask-user__prompt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ask-user__status {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.ask-user__status--done {
+  color: var(--text-secondary);
 }
 
 .ask-user__prompt {

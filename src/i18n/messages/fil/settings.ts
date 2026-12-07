@@ -263,6 +263,8 @@ export const filSettings = {
   "settings.winTaskbarOverlayDesc": "Kapag natapos ang chat na mag-reply sa background, magpinta ng count sa Windows taskbar button (1–9 na digit, 10+ na plus). Naka-off bilang default. Hiwalay sa dock/tray unread badge. Walang epekto sa macOS o Linux.",
   "settings.launchAtLogin": "Ilunsad sa login",
   "settings.launchAtLoginDesc": "Awtomatikong simulan ang Atlas kapag nag-log in ka sa computer na ito (OS login items / Launch Agent sa macOS). Tumatakbo lang ang mga naka-iskedyul na gawain habang bukas ang app o nasa tray — nakakatulong ang launch at login na magpatuloy sila pagkatapos mag-reboot. Walang hiwalay na background daemon.",
+  "settings.keepAwakeWhileRunning": "Manatiling gising habang may gawain",
+  "settings.keepAwakeWhileRunningDesc": "Habang tumatakbo ang isang turn ng chat, iskedyul, gawain sa board, o lokal na gawain ng fleet, hindi matutulog ang computer dahil sa idle. Maaaring mamatay ang screen. Bumababa ang lock kapag tapos na ang turn o naghihintay ang app ng kumpirma mo. Ang pagsara ng takip ay maaari pa ring magpatulog. Naka-on bilang default, sa baterya at sa kuryente.",
   "settings.windowAlwaysOnTop": "Panatilihing nasa itaas ang window",
   "settings.windowAlwaysOnTopDesc": "Panatilihin ang Atlas window sa itaas ng ibang app. Naka-off bilang default. Desktop lang.",
   "settings.reopenLastSession": "Buksan ulit ang huling chat sa startup",

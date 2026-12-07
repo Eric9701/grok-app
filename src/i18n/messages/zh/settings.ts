@@ -286,6 +286,8 @@ export const zhSettings = {
   "settings.winTaskbarOverlayDesc": "后台会话回复结束后，在 Windows 任务栏按钮上绘制未读数（1–9 为数字，10+ 为加号）。默认关闭。与程序坞/托盘未读角标相互独立。macOS 和 Linux 上无效。",
   "settings.launchAtLogin": "登录时启动",
   "settings.launchAtLoginDesc": "在你登录此电脑时自动启动 Atlas（系统登录项 / macOS 为 Launch Agent）。已安排任务仅在应用打开或收起到托盘时运行——开启登录启动有助于重启后恢复调度。没有独立的后台守护进程。",
+  "settings.keepAwakeWhileRunning": "运行时防止系统休眠",
+  "settings.keepAwakeWhileRunningDesc": "会话回合、已安排任务、任务账本或本机机群任务执行中，电脑不会因空闲而睡眠。屏幕仍可关闭。回合结束或停下来等你确认时放开。合上笔记本盖仍可能睡眠。默认开启，接电和电池相同。",
   "settings.windowAlwaysOnTop": "窗口置顶",
   "settings.windowAlwaysOnTopDesc": "保持 Atlas 窗口在其他应用之上。默认关闭。仅桌面端有效。",
   "settings.reopenLastSession": "启动时恢复上次对话",

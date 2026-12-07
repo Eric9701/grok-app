@@ -17,6 +17,7 @@ import { frAutomations } from "./automations";
 import { frFeatures } from "./features";
 import { frKanban } from "./kanban";
 import { frFleet } from "./fleet";
+import { frIssueBoard } from "./issueBoard";
 import { frWiki } from "./wiki";
 import { frDatabase } from "./database";
 import { frSettings } from "./settings";
@@ -49,6 +50,7 @@ export const fr: Record<MessageKey, string> = {
   ...frFeatures,
   ...frKanban,
   ...frFleet,
+  ...frIssueBoard,
   ...frWiki,
   ...frDatabase,
   ...frSettings,

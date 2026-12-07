@@ -7,7 +7,12 @@ import { AskUserForm } from "@/components/AskUserForm";
 import { IconChevronUp, IconMinimize } from "@/components/icons";
 import { useAskUserQuestionnaire } from "@/hooks/useAskUserQuestionnaire";
 import { askUserDismissLocked } from "@/lib/askUser/askUserSettle";
-import { askUserBarHeading, askUserPendingPreview } from "@/lib/askUser/askUserForm";
+import {
+  askUserAnsweredCount,
+  askUserBarHeading,
+  askUserPendingPreview,
+  fillAskUserCopy,
+} from "@/lib/askUser/askUserForm";
 import { shouldAskUserSubmitOnEnter } from "@/lib/askUser/askUserKeyboard";
 import type { AskUserPayload } from "@/lib/session";
 
@@ -21,6 +26,16 @@ export type AskUserBarLabels = {
   minimize: string;
   restore: string;
   pendingChip: string;
+  /** `{title}` `{n}` — heading when several questions share the card. */
+  titleCount: string;
+  /** `{answered}` `{total}` */
+  progress: string;
+  /** `{n}` unanswered still blocking submit. */
+  remaining: string;
+  questionOpen: string;
+  questionDone: string;
+  /** `{n}` `{preview}` for the collapsed chip. */
+  pendingMany: string;
   autoCancelCountdown?: string;
 };
 
@@ -57,6 +72,9 @@ export function AskUserBar({
     cancel,
   } = useAskUserQuestionnaire(payload, timeoutSec, onCancel);
   const [collapsed, setCollapsed] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const answered = askUserAnsweredCount(questions, selected, freeText);
+  const answeredRef = useRef(0);
   const canSubmitRef = useRef(canSubmit);
   canSubmitRef.current = canSubmit;
   const busyRef = useRef(busy);
@@ -66,9 +84,30 @@ export function AskUserBar({
     void submit(onSubmit);
   };
 
+  const scrollToFirstOpen = () => {
+    const next = bodyRef.current?.querySelector<HTMLElement>(
+      '.ask-user__q[data-answered="false"]',
+    );
+    next?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  };
+
   useEffect(() => {
     setCollapsed(false);
+    answeredRef.current = 0;
   }, [payload?.rpcId]);
+
+  useEffect(() => {
+    if (questions.length < 2) {
+      answeredRef.current = answered;
+      return;
+    }
+    if (answered <= answeredRef.current) {
+      answeredRef.current = answered;
+      return;
+    }
+    answeredRef.current = answered;
+    scrollToFirstOpen();
+  }, [answered, questions.length]);
 
   useEffect(() => {
     if (!open || collapsed) return;
@@ -102,22 +141,46 @@ export function AskUserBar({
       ? formatCountdown(labels.autoCancelCountdown, countdownSec)
       : null;
 
-  const heading = askUserBarHeading(questions, labels.title);
+  const multi = questions.length > 1;
+  const heading = multi
+    ? fillAskUserCopy(labels.titleCount, {
+        title: labels.title,
+        n: questions.length,
+      })
+    : askUserBarHeading(questions, labels.title);
   const hidePrompts = questions.length === 1;
+  const progressLabel = multi
+    ? fillAskUserCopy(labels.progress, {
+        answered,
+        total: questions.length,
+      })
+    : null;
+  const remainingLabel =
+    multi && !canSubmit
+      ? fillAskUserCopy(labels.remaining, {
+          n: questions.length - answered,
+        })
+      : null;
+  const preview = askUserPendingPreview(questions);
 
   if (collapsed) {
-    const preview = askUserPendingPreview(questions);
+    const collapsedLabel = multi
+      ? fillAskUserCopy(labels.pendingMany, {
+          n: questions.length,
+          preview: preview || labels.pendingChip,
+        })
+      : preview || labels.pendingChip;
     return (
       <button
         type="button"
         className="ask-user-bar ask-user-bar--collapsed"
         onClick={() => setCollapsed(false)}
-        aria-label={labels.pendingChip}
+        aria-label={
+          multi ? `${labels.pendingChip}. ${collapsedLabel}` : labels.pendingChip
+        }
         title={labels.restore}
       >
-        <span className="ask-user-bar__preview">
-          {preview || labels.pendingChip}
-        </span>
+        <span className="ask-user-bar__preview">{collapsedLabel}</span>
         {countdownLabel ? (
           <span className="ask-user-bar__countdown" aria-live="polite">
             {countdownLabel}
@@ -130,7 +193,7 @@ export function AskUserBar({
 
   return (
     <div
-      className="ask-user-bar"
+      className={"ask-user-bar" + (multi ? " ask-user-bar--multi" : "")}
       role="region"
       aria-labelledby="ask-user-bar-title"
     >
@@ -138,9 +201,14 @@ export function AskUserBar({
         {heading}
       </div>
       <div className="ask-user-bar__head">
-        <h2 className="ask-user-bar__title" id="ask-user-bar-title">
-          {heading}
-        </h2>
+        <div className="ask-user-bar__title-row">
+          <h2 className="ask-user-bar__title" id="ask-user-bar-title">
+            {heading}
+          </h2>
+          {progressLabel ? (
+            <span className="ask-user-bar__badge">{progressLabel}</span>
+          ) : null}
+        </div>
         {countdownLabel ? (
           <span className="ask-user-bar__countdown" aria-live="polite">
             {countdownLabel}
@@ -155,8 +223,18 @@ export function AskUserBar({
           <IconMinimize size={16} />
         </button>
       </div>
+      {remainingLabel ? (
+        <button
+          type="button"
+          className="ask-user-bar__remaining"
+          id="ask-user-bar-remaining"
+          onClick={scrollToFirstOpen}
+        >
+          {remainingLabel}
+        </button>
+      ) : null}
       <div className="ask-user-bar__main">
-        <div className="ask-user-bar__body">
+        <div className="ask-user-bar__body" ref={bodyRef}>
           <AskUserForm
             questions={questions}
             selected={selected}
@@ -184,6 +262,9 @@ export function AskUserBar({
             type="button"
             className="btn btn--solid"
             disabled={busy || !canSubmit}
+            aria-describedby={
+              remainingLabel ? "ask-user-bar-remaining" : undefined
+            }
             onClick={() => void submit(onSubmit)}
           >
             {labels.submit}

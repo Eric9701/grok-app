@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyProviderBalanceError,
+  isKimiCodingPlanTarget,
   providerBalanceErrorMessageKey,
   supportsProviderBalance,
 } from "./providerBalanceHonesty";
@@ -50,6 +51,35 @@ describe("supportsProviderBalance", () => {
       supportsProviderBalance({
         providerId: "ai98pro",
         baseUrl: "https://ai98pro.xyz/v1",
+      }),
+    ).toBe(false);
+    expect(
+      supportsProviderBalance({
+        providerId: "kimi",
+        baseUrl: "https://relay.example/kimi",
+      }),
+    ).toBe(false);
+    expect(isKimiCodingPlanTarget("https://api.kimi.com/v1")).toBe(false);
+    expect(isKimiCodingPlanTarget("https://api.moonshot.cn/v1")).toBe(false);
+  });
+
+  it("accepts Kimi Coding hosts only", () => {
+    expect(
+      supportsProviderBalance({
+        providerId: "relay",
+        baseUrl: "https://api.kimi.com/coding/v1",
+      }),
+    ).toBe(true);
+    expect(
+      supportsProviderBalance({
+        providerId: null,
+        baseUrl: "https://api.kimi.ai/coding/v1/",
+      }),
+    ).toBe(true);
+    expect(
+      supportsProviderBalance({
+        providerId: "kimi",
+        baseUrl: "",
       }),
     ).toBe(false);
   });

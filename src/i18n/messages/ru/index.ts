@@ -17,6 +17,7 @@ import { ruAutomations } from "./automations";
 import { ruFeatures } from "./features";
 import { ruKanban } from "./kanban";
 import { ruFleet } from "./fleet";
+import { ruIssueBoard } from "./issueBoard";
 import { ruWiki } from "./wiki";
 import { ruDatabase } from "./database";
 import { ruSettings } from "./settings";
@@ -49,6 +50,7 @@ export const ru: Record<MessageKey, string> = {
   ...ruFeatures,
   ...ruKanban,
   ...ruFleet,
+  ...ruIssueBoard,
   ...ruWiki,
   ...ruDatabase,
   ...ruSettings,

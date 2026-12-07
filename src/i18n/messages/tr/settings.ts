@@ -268,6 +268,8 @@ export const trSettings = {
   "settings.winTaskbarOverlayDesc": "Bir sohbet yanıtını arka planda bitirince Windows görev çubuğu düğmesinde bir sayı gösterir (1–9 rakamla, 10+ artı işaretiyle). Varsayılan kapalı. Dock/tepsi okunmadı rozetinden bağımsızdır. macOS ve Linux'ta etkisi yoktur.",
   "settings.launchAtLogin": "Oturum açılışında başlat",
   "settings.launchAtLoginDesc": "Bu bilgisayarda oturum açtığınızda Grok'u otomatik başlatır (işletim sistemi başlangıç öğeleri / macOS'ta Launch Agent). Zamanlanmış görevler yalnızca uygulama açıkken ya da tepsideyken çalışır; oturum açılışında başlatma yeniden başlatmadan sonra devam etmelerine yardımcı olur. Ayrı bir arka plan servisi yoktur.",
+  "settings.keepAwakeWhileRunning": "Görev çalışırken uyanık kal",
+  "settings.keepAwakeWhileRunningDesc": "Bir sohbet turu, zamanlama, görev defteri veya bu makinedeki filo görevi çalışırken bilgisayar boşta uykuya geçmez. Ekran kapanabilir. Tur bitince veya uygulama onayınızı beklerken kilit kalkar. Kapağı kapatmak yine uyutabilir. Varsayılan açık; prize takılıyken ve pille aynıdır.",
   "settings.windowAlwaysOnTop": "Pencereyi her zaman üstte tut",
   "settings.windowAlwaysOnTopDesc": "Grok penceresini diğer uygulamaların üzerinde tutar. Varsayılan kapalı. Yalnızca masaüstü.",
   "settings.reopenLastSession": "Açılışta son sohbeti yeniden aç",

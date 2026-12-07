@@ -17,6 +17,7 @@ import { idAutomations } from "./automations";
 import { idFeatures } from "./features";
 import { idKanban } from "./kanban";
 import { idFleet } from "./fleet";
+import { idIssueBoard } from "./issueBoard";
 import { idWiki } from "./wiki";
 import { idDatabase } from "./database";
 import { idSettings } from "./settings";
@@ -49,6 +50,7 @@ export const id: Record<MessageKey, string> = {
   ...idFeatures,
   ...idKanban,
   ...idFleet,
+  ...idIssueBoard,
   ...idWiki,
   ...idDatabase,
   ...idSettings,

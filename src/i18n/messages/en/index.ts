@@ -17,6 +17,7 @@ import { enAutomations } from "./automations";
 import { enFeatures } from "./features";
 import { enKanban } from "./kanban";
 import { enFleet } from "./fleet";
+import { enIssueBoard } from "./issueBoard";
 import { enWiki } from "./wiki";
 import { enDatabase } from "./database";
 import { enSettings } from "./settings";
@@ -47,6 +48,7 @@ export const en = {
   ...enFeatures,
   ...enKanban,
   ...enFleet,
+  ...enIssueBoard,
   ...enWiki,
   ...enDatabase,
   ...enSettings,
@@ -79,6 +81,7 @@ export { enAutomations } from "./automations";
 export { enFeatures } from "./features";
 export { enKanban } from "./kanban";
 export { enFleet } from "./fleet";
+export { enIssueBoard } from "./issueBoard";
 export { enWiki } from "./wiki";
 export { enSettings } from "./settings";
 export { enSettingsUi } from "./settings-ui";

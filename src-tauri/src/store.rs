@@ -350,6 +350,53 @@ pub struct AtlasRelayAgentRecord {
     pub enabled: bool,
 }
 
+/// When selected agent sessions are copied into the agent-default knowledge base.
+///
+/// Stored with app settings only. It does not write `~/.atlas` or `config.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WikiSessionSchedule {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_wiki_schedule_frequency")]
+    pub frequency: String,
+    #[serde(default = "default_wiki_schedule_time")]
+    pub time: String,
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_error: String,
+}
+
+impl Default for WikiSessionSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            frequency: default_wiki_schedule_frequency(),
+            time: default_wiki_schedule_time(),
+            weekdays: Vec::new(),
+            last_run_at: None,
+            next_run_at: None,
+            last_status: String::new(),
+            last_error: String::new(),
+        }
+    }
+}
+
+fn default_wiki_schedule_frequency() -> String {
+    "daily".into()
+}
+
+fn default_wiki_schedule_time() -> String {
+    "09:00".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -699,6 +746,9 @@ pub struct AppSettings {
     /// Model id used when compiling a knowledge base. Empty uses the app model.
     #[serde(default)]
     pub wiki_compile_model_id: String,
+    /// Timed import of selected agent sessions into the agent-default library.
+    #[serde(default)]
+    pub wiki_session_schedule: WikiSessionSchedule,
     /// xAI realtime voice id (e.g. `eve`).
     #[serde(default = "default_voice_id")]
     pub voice_id: String,
@@ -718,6 +768,10 @@ pub struct AppSettings {
     /// Synced to the OS via tauri-plugin-autostart on change / setup.
     #[serde(default)]
     pub launch_at_login: bool,
+    /// While a local task is running, ask the OS not to idle-sleep.
+    /// The screen may still turn off. Default on. Missing JSON stays on.
+    #[serde(default = "default_true")]
+    pub prevent_sleep_while_running: bool,
     /// Desktop notification when an agent turn finishes (default on).
     #[serde(default = "default_true")]
     pub notify_on_turn_done: bool,
@@ -1065,6 +1119,7 @@ impl Default for AppSettings {
             wiki_compile_max_turns: default_wiki_compile_max_turns(),
             wiki_compile_timeout_min: default_wiki_compile_timeout_min(),
             wiki_compile_model_id: String::new(),
+            wiki_session_schedule: WikiSessionSchedule::default(),
             voice_id: default_voice_id(),
             voice_dictation_auto_send: false,
             voice_keep_agents_on_end: true,
@@ -1078,6 +1133,7 @@ impl Default for AppSettings {
             keep_tray_for_schedules: true,
             schedules_launch_agent: false,
             launch_at_login: false,
+            prevent_sleep_while_running: true,
             notify_on_turn_done: true,
             notify_on_permission: true,
             proxy_mode: default_proxy_mode(),
@@ -1648,6 +1704,87 @@ pub fn clamp_effort_for_model(model_id: &str, effort: &str) -> String {
         return "high".to_string();
     }
     effort.to_string()
+}
+
+/// Keep run bookkeeping on disk when the user only changes the clock.
+///
+/// Changing the switch, frequency, time, or weekdays recomputes the next slot.
+/// `last_run_at`, `last_status`, and `last_error` stay with the previous row
+/// so a settings save cannot rewind a run the host just recorded.
+pub fn merge_wiki_session_schedule(
+    prev: &WikiSessionSchedule,
+    incoming: WikiSessionSchedule,
+) -> WikiSessionSchedule {
+    let mut next = normalize_wiki_session_schedule(incoming);
+    let clock_same = prev.enabled == next.enabled
+        && prev.frequency == next.frequency
+        && prev.time == next.time
+        && prev.weekdays == next.weekdays;
+    next.last_run_at = prev.last_run_at;
+    next.last_status = prev.last_status.clone();
+    next.last_error = prev.last_error.clone();
+    if clock_same {
+        next.next_run_at = prev.next_run_at;
+    } else if next.enabled {
+        let clock = crate::schedule_clock::WallClock {
+            frequency: next.frequency.clone(),
+            time: next.time.clone(),
+            weekdays: next.weekdays.clone(),
+        };
+        next.next_run_at = crate::schedule_clock::compute_next_run_at(&clock, Utc::now());
+    } else {
+        next.next_run_at = None;
+    }
+    next
+}
+
+pub fn normalize_wiki_session_schedule(raw: WikiSessionSchedule) -> WikiSessionSchedule {
+    let frequency = match raw.frequency.trim().to_ascii_lowercase().as_str() {
+        "weekly" => "weekly",
+        "weekdays" => "weekdays",
+        "once" => "once",
+        _ => "daily",
+    };
+    let time = match crate::schedule_clock::parse_hhmm(&raw.time) {
+        Some((hour, minute)) => format!("{hour:02}:{minute:02}"),
+        None => default_wiki_schedule_time(),
+    };
+    let mut weekdays = Vec::new();
+    for day in raw.weekdays {
+        if day <= 6 && !weekdays.contains(&day) {
+            weekdays.push(day);
+        }
+    }
+    let last_status = match raw.last_status.as_str() {
+        "ok" | "empty" | "error" | "running" => raw.last_status,
+        _ => String::new(),
+    };
+    let last_error: String = raw
+        .last_error
+        .chars()
+        .filter(|ch| !ch.is_control() || *ch == '\n')
+        .take(500)
+        .collect();
+    WikiSessionSchedule {
+        enabled: raw.enabled,
+        frequency: frequency.into(),
+        time,
+        weekdays,
+        last_run_at: raw.last_run_at,
+        next_run_at: raw.next_run_at,
+        last_status,
+        last_error,
+    }
+}
+
+pub fn update_wiki_session_schedule(
+    mutate: impl FnOnce(&mut WikiSessionSchedule),
+) -> Result<(), String> {
+    let mut settings = load_settings();
+    mutate(&mut settings.wiki_session_schedule);
+    settings.wiki_session_schedule =
+        normalize_wiki_session_schedule(settings.wiki_session_schedule);
+    save_settings(&settings)
 }
 
 pub fn save_settings(s: &AppSettings) -> Result<(), String> {
@@ -4951,6 +5088,13 @@ name = "Grok 4.6"
         )
         .expect("deserialize closed");
         assert!(!closed.sidebar_other_sessions_open);
+    }
+
+    #[test]
+    fn prevent_sleep_while_running_defaults_true_when_missing_from_json() {
+        let s: AppSettings = serde_json::from_str(legacy_settings_json()).expect("deserialize");
+        assert!(s.prevent_sleep_while_running);
+        assert!(AppSettings::default().prevent_sleep_while_running);
     }
 
     #[test]

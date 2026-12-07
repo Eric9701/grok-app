@@ -17,6 +17,7 @@ import { zhAutomations } from "./automations";
 import { zhFeatures } from "./features";
 import { zhKanban } from "./kanban";
 import { zhFleet } from "./fleet";
+import { zhIssueBoard } from "./issueBoard";
 import { zhWiki } from "./wiki";
 import { zhDatabase } from "./database";
 import { zhSettings } from "./settings";
@@ -49,6 +50,7 @@ export const zh: Record<MessageKey, string> = {
   ...zhFeatures,
   ...zhKanban,
   ...zhFleet,
+  ...zhIssueBoard,
   ...zhWiki,
   ...zhDatabase,
   ...zhSettings,

@@ -95,6 +95,17 @@ export interface AppSettings {
   wikiCompileTimeoutMin?: number | null;
   /** Model id for knowledge-base compile. Empty uses the app model. */
   wikiCompileModelId?: string | null;
+  /** Timed import into the agent-default knowledge base. */
+  wikiSessionSchedule?: {
+    enabled?: boolean;
+    frequency?: string;
+    time?: string;
+    weekdays?: number[];
+    lastRunAt?: string | null;
+    nextRunAt?: string | null;
+    lastStatus?: string;
+    lastError?: string;
+  } | null;
   /** Max warm/live agent processes (default 3). */
   maxConcurrentAgents?: number;
   /** Recycle idle agent processes after N minutes (default 30). */
@@ -291,6 +302,11 @@ export interface AppSettings {
   schedulesLaunchAgent?: boolean;
   /** Start the app when the user logs into the OS (default false). */
   launchAtLogin?: boolean;
+  /**
+   * While a local task is running, ask the OS not to idle-sleep.
+   * The screen may still turn off. Default true.
+   */
+  preventSleepWhileRunning?: boolean;
   /** Desktop notification when an agent turn finishes (default true). */
   notifyOnTurnDone?: boolean;
   /** Desktop notification when the agent requests permission (default true). */

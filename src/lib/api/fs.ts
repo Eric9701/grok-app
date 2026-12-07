@@ -166,9 +166,24 @@ export interface GitStatusResult {
   reason?: string | null;
 }
 
+/** Options for workspace `git status` (Changes vs dirty-chip poll). */
+export type GitStatusOptions = {
+  /**
+   * When false, Host runs `--untracked-files=no` (cheaper tree walk).
+   * Dirty-chip polling uses this; Changes / Review keep the default (true).
+   */
+  includeUntracked?: boolean;
+};
+
 /** Soft-fail workspace git status for the project path. */
-export async function gitStatus(projectPath: string) {
-  return invoke<GitStatusResult>("git_status", { projectPath });
+export async function gitStatus(
+  projectPath: string,
+  opts?: GitStatusOptions,
+) {
+  return invoke<GitStatusResult>("git_status", {
+    projectPath,
+    includeUntracked: opts?.includeUntracked ?? true,
+  });
 }
 
 /** File content at HEAD (before snapshot for local unified diffs). */

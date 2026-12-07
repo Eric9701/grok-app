@@ -370,6 +370,34 @@
   animation: drop-overlay-in 160ms ease-out;
 }
 
+.issue-run-notices {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%) translateZ(0);
+  z-index: 14000;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(420px, 90%);
+  pointer-events: none;
+}
+
+.issue-run-notices > .app-toast {
+  position: static;
+  left: auto;
+  top: auto;
+  transform: none;
+  max-width: 100%;
+  width: 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  appearance: none;
+  font-family: inherit;
+  text-align: center;
+}
+
 /* ===== Main — solid content surface (not glass) ===== */
 .main {
   flex: 1;

@@ -17,6 +17,7 @@ import { ukAutomations } from "./automations";
 import { ukFeatures } from "./features";
 import { ukKanban } from "./kanban";
 import { ukFleet } from "./fleet";
+import { ukIssueBoard } from "./issueBoard";
 import { ukWiki } from "./wiki";
 import { ukDatabase } from "./database";
 import { ukSettings } from "./settings";
@@ -49,6 +50,7 @@ export const uk: Record<MessageKey, string> = {
   ...ukFeatures,
   ...ukKanban,
   ...ukFleet,
+  ...ukIssueBoard,
   ...ukWiki,
   ...ukDatabase,
   ...ukSettings,

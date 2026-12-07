@@ -18,11 +18,12 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type MouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { IconClose } from "@/components/icons";
+import { IconClose, IconMaximize, IconRestore } from "@/components/icons";
 import {
   installDialogFocus,
   type InstallDialogFocusOptions,
@@ -50,6 +51,10 @@ export type GlassModalProps = {
   closeOnOverlay?: boolean;
   /** Show header close button (default true) */
   showClose?: boolean;
+  /** Header control that grows the dialog to the window. */
+  maximizable?: boolean;
+  maximizeLabel?: string;
+  restoreLabel?: string;
   /** Stop mousedown bubbling on panel (default true) */
   stopPanelPropagation?: boolean;
   /**
@@ -78,9 +83,13 @@ export function GlassModal({
   closeLabel = "Close",
   closeOnOverlay = true,
   showClose = true,
+  maximizable = false,
+  maximizeLabel,
+  restoreLabel,
   stopPanelPropagation = true,
   initialFocus = "first",
 }: GlassModalProps) {
+  const [maximized, setMaximized] = useState(false);
   const autoId = useId();
   const titleId = titleIdProp || autoId;
   const panelRef = useRef<HTMLDivElement>(null);
@@ -135,27 +144,53 @@ export function GlassModal({
     >
       <div
         ref={panelRef}
-        className={cx("modal glass-modal", sizeClass, className)}
+        className={cx(
+          "modal glass-modal",
+          sizeClass,
+          maximized && "glass-modal--max",
+          className,
+        )}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onMouseDown={onPanelMouseDown}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="modal-head">
+        <header
+          className="modal-head"
+          onDoubleClick={
+            maximizable ? () => setMaximized((value) => !value) : undefined
+          }
+        >
           <h2 id={titleId} className="modal-title">
             {title}
           </h2>
-          {showClose ? (
-            <button
-              type="button"
-              className="icon-btn modal-close"
-              onClick={onClose}
-              aria-label={closeLabel}
-            >
-              <IconClose size={16} />
-            </button>
-          ) : null}
+          <div
+            className="modal-head__actions"
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {maximizable ? (
+              <button
+                type="button"
+                className="icon-btn modal-close"
+                aria-label={maximized ? restoreLabel : maximizeLabel}
+                aria-pressed={maximized}
+                onClick={() => setMaximized((value) => !value)}
+              >
+                {maximized ? <IconRestore size={16} /> : <IconMaximize size={16} />}
+              </button>
+            ) : null}
+            {showClose ? (
+              <button
+                type="button"
+                className="icon-btn modal-close"
+                onClick={onClose}
+                aria-label={closeLabel}
+              >
+                <IconClose size={16} />
+              </button>
+            ) : null}
+          </div>
         </header>
 
         {wrapBody || bodyClassName ? (

@@ -287,6 +287,8 @@ export const zhTWSettings = {
   "settings.winTaskbarOverlayDesc": "背景工作階段回覆結束後，在 Windows 工作列按鈕上繪製未讀數（1–9 為數字，10+ 為加號）。預設關閉。與 Dock/系統匣未讀角標互不影響。macOS 與 Linux 上無效。",
   "settings.launchAtLogin": "登入時啟動",
   "settings.launchAtLoginDesc": "在你登入此電腦時自動啟動 Atlas（系統登入項目 / macOS 為 Launch Agent）。已排程任務僅在應用開啟或收進選單列時執行——開啟登入啟動有助於重啟後恢復排程。沒有獨立的背景守護行程。",
+  "settings.keepAwakeWhileRunning": "執行時防止系統休眠",
+  "settings.keepAwakeWhileRunningDesc": "會話回合、已排程任務、任務帳本或本機機群任務執行中，電腦不會因閒置而睡眠。螢幕仍可關閉。回合結束或停下來等你確認時放開。合上筆記型電腦蓋仍可能睡眠。預設開啟，接電和電池相同。",
   "settings.windowAlwaysOnTop": "視窗置頂",
   "settings.windowAlwaysOnTopDesc": "保持 Atlas 視窗在其他應用程式之上。預設關閉。僅桌面端有效。",
   "settings.reopenLastSession": "啟動時還原上次對話",

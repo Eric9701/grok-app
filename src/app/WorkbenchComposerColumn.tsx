@@ -492,6 +492,12 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                   minimize: tr("askUser.minimize"),
                   restore: tr("askUser.restore"),
                   pendingChip: tr("askUser.pendingChip"),
+                  titleCount: tr("askUser.titleCount"),
+                  progress: tr("askUser.progress"),
+                  remaining: tr("askUser.remaining"),
+                  questionOpen: tr("askUser.questionOpen"),
+                  questionDone: tr("askUser.questionDone"),
+                  pendingMany: tr("askUser.pendingMany"),
                   autoCancelCountdown: tr("askUser.autoCancelCountdown"),
                 }}
                 onSubmit={async (answers) => {

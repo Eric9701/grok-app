@@ -17,6 +17,7 @@ import { zhTWAutomations } from "./automations";
 import { zhTWFeatures } from "./features";
 import { zhTWKanban } from "./kanban";
 import { zhTWFleet } from "./fleet";
+import { zhTWIssueBoard } from "./issueBoard";
 import { zhTWWiki } from "./wiki";
 import { zhTWDatabase } from "./database";
 import { zhTWSettings } from "./settings";
@@ -49,6 +50,7 @@ export const zhTW: Record<MessageKey, string> = {
   ...zhTWFeatures,
   ...zhTWKanban,
   ...zhTWFleet,
+  ...zhTWIssueBoard,
   ...zhTWWiki,
   ...zhTWDatabase,
   ...zhTWSettings,

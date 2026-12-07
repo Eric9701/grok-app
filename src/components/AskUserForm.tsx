@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   askUserQuestionKey,
   askUserShowFreeHint,
+  askUserSlotAnswered,
   askUserVisibleDescription,
 } from "@/lib/askUser/askUserForm";
 import { nextAskUserOptionIndex } from "@/lib/askUser/askUserKeyboard";
@@ -15,6 +16,9 @@ export type AskUserFormLabels = {
   otherPlaceholder: string;
   freeTextHint: string;
   multiHint: string;
+  /** Shown on each question when the card holds more than one. */
+  questionOpen?: string;
+  questionDone?: string;
 };
 
 type Props = {
@@ -61,6 +65,7 @@ export function AskUserForm({
         const sel = selected[key] || [];
         const text = freeText[key] || "";
         const layout = resolveAskUserOptionsLayout(q.options ?? []);
+        const answered = askUserSlotAnswered(sel, text);
         return (
           <AskUserQuestion
             key={q.id || key}
@@ -69,6 +74,8 @@ export function AskUserForm({
             qKey={key}
             sel={sel}
             text={text}
+            answered={answered}
+            indexed={questions.length > 1}
             layout={layout}
             busy={busy}
             labels={labels}
@@ -90,6 +97,8 @@ function AskUserQuestion({
   qKey,
   sel,
   text,
+  answered,
+  indexed,
   layout,
   busy,
   labels,
@@ -104,6 +113,8 @@ function AskUserQuestion({
   qKey: string;
   sel: string[];
   text: string;
+  answered: boolean;
+  indexed: boolean;
   layout: "row" | "stack";
   busy: boolean;
   labels: AskUserFormLabels;
@@ -120,13 +131,46 @@ function AskUserQuestion({
   const showFreeHint = askUserShowFreeHint(freeHint, labels.otherPlaceholder);
   const labelledBy = hidePrompt ? "ask-user-bar-title" : `ask-user-q-${qi}`;
 
+  const statusLabel = indexed
+    ? answered
+      ? labels.questionDone
+      : labels.questionOpen
+    : undefined;
+
   return (
     <div
-      className="ask-user__q"
+      className={
+        "ask-user__q" +
+        (indexed
+          ? answered
+            ? " ask-user__q--done"
+            : " ask-user__q--open"
+          : "")
+      }
       role="group"
       aria-labelledby={labelledBy}
+      data-answered={answered ? "true" : "false"}
     >
-      {hidePrompt ? null : (
+      {indexed ? (
+        <div className="ask-user__q-head">
+          <span className="ask-user__index" aria-hidden>
+            {qi + 1}
+          </span>
+          <div className="ask-user__prompt" id={`ask-user-q-${qi}`}>
+            {q.question}
+          </div>
+          {statusLabel ? (
+            <span
+              className={
+                "ask-user__status" +
+                (answered ? " ask-user__status--done" : "")
+              }
+            >
+              {statusLabel}
+            </span>
+          ) : null}
+        </div>
+      ) : hidePrompt ? null : (
         <div className="ask-user__prompt" id={`ask-user-q-${qi}`}>
           {q.question}
         </div>

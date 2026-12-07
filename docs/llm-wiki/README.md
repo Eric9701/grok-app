@@ -14,6 +14,7 @@ Agent 与贡献者的**可执行知识库**。改产品行为或 UI 文案前，
 | [session-api.md](./session-api.md) | **本机会话接口**：列表 + session id 续跑（#626）；已信任项目内新建 + 单条状态 + 可选已有 worktree（#1356，无 badge） |
 | [ssh-remote.md](./ssh-remote.md) | **SSH 远端工作区**：OpenSSH Host、Watch、远端会话/文件/终端/Skills/localhost 转发；远端路径不当本地盘 |
 | [fleet.md](./fleet.md) | **Atlas Fleet**：本机 leader 监听 `/ws`，向远程或本机 Atlas 派发任务；与 Relay、`agent serve`、SSH 分开 |
+| [issue-board.md](./issue-board.md) | **任务账本**：按项目保存任务，分配给智能体执行；MCP 供本机会话、Cursor、Codex 使用；运行结束不等于任务完成 |
 | [wiki-engine.md](./wiki-engine.md) | **知识库引擎**：项目内 `wiki/*.md` 的读写、关键词检索和注入模型的摄入；不进桌面会话 |
 | [account.md](./account.md) | 官方登录 / 会员额度 / 热力图 / 调用日志 |
 | [providers.md](./providers.md) | 自定义中转、agent GROK_HOME、编辑器探测 |

@@ -10,16 +10,56 @@ export function askUserQuestionKey(
   return q.question?.trim() || q.id || String(index);
 }
 
+/** One question counts as answered when an option or free text is present. */
+export function askUserSlotAnswered(
+  selectedIds: readonly string[] | undefined,
+  free: string | undefined,
+): boolean {
+  if ((free ?? "").trim()) return true;
+  return (selectedIds?.length ?? 0) > 0;
+}
+
+export function askUserQuestionAnswered(
+  q: Pick<AskUserQuestionItem, "question" | "id">,
+  index: number,
+  selected: Record<string, string[]>,
+  freeText: Record<string, string>,
+): boolean {
+  const key = askUserQuestionKey(q, index);
+  return askUserSlotAnswered(selected[key], freeText[key]);
+}
+
+export function askUserAnsweredCount(
+  questions: AskUserQuestionItem[],
+  selected: Record<string, string[]>,
+  freeText: Record<string, string>,
+): number {
+  return questions.reduce(
+    (n, q, i) =>
+      n + (askUserQuestionAnswered(q, i, selected, freeText) ? 1 : 0),
+    0,
+  );
+}
+
 export function askUserCanSubmit(
   questions: AskUserQuestionItem[],
   selected: Record<string, string[]>,
   freeText: Record<string, string>,
 ): boolean {
   if (!questions.length) return false;
-  return questions.every((q, i) => {
-    const key = askUserQuestionKey(q, i);
-    if ((freeText[key] || "").trim()) return true;
-    return (selected[key] || []).length > 0;
+  return (
+    askUserAnsweredCount(questions, selected, freeText) === questions.length
+  );
+}
+
+/** `{name}` substitution for ask-user chrome that the bar fills locally. */
+export function fillAskUserCopy(
+  template: string,
+  vars: Record<string, string | number | null | undefined>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => {
+    const value = vars[key];
+    return value == null ? "" : String(value);
   });
 }
 

@@ -3390,6 +3390,22 @@ pub struct ProviderBalanceLine {
     pub topped_up_balance: String,
 }
 
+/// One Kimi Coding window (`five_hour`, `weekly`, or `monthly`).
+/// Count windows keep `remaining` and `limit` as strings. The monthly pool is a
+/// `used_ratio` (0–1) and leaves those counts empty.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPlanTier {
+    pub name: String,
+    pub remaining: String,
+    pub limit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    /// Original `used_ratio` string for the monthly pool. Absent on count windows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used_ratio: Option<String>,
+}
+
 /// Normalized balance / plan probe result for the UI.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3411,6 +3427,9 @@ pub struct ProviderBalanceResult {
     pub is_available: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub balances: Option<Vec<ProviderBalanceLine>>,
+    /// Kimi Coding windows. Absent for DeepSeek balance rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<Vec<ProviderPlanTier>>,
 }
 
 const DEEPSEEK_BALANCE_HOST: &str = "api.deepseek.com";
@@ -3545,6 +3564,170 @@ pub fn parse_deepseek_balance_json(body: &str) -> Result<(bool, Vec<ProviderBala
     Ok((is_available, lines))
 }
 
+const KIMI_CODING_HOSTS: &[&str] = &["api.kimi.com", "api.kimi.ai"];
+
+/// Official Kimi Coding root: host is `api.kimi.com` or `api.kimi.ai` and the
+/// path is `/coding` or starts with `/coding/`. Provider id is ignored so a
+/// relay named kimi is not sent to the official host.
+pub fn is_kimi_coding_plan_target(base_url: &str) -> bool {
+    let t = base_url.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let Ok(u) = url::Url::parse(t) else {
+        return false;
+    };
+    let host = u
+        .host_str()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if !KIMI_CODING_HOSTS.contains(&host.as_str()) {
+        return false;
+    }
+    let path = u.path().trim_end_matches('/').to_ascii_lowercase();
+    path == "/coding" || path.starts_with("/coding/")
+}
+
+/// `GET {base}/usages` on the stored coding root. Does not rewrite the host.
+pub fn kimi_coding_usages_endpoint(base_url: &str) -> Result<String, String> {
+    let t = base_url.trim().trim_end_matches('/');
+    if !is_kimi_coding_plan_target(t) {
+        return Err("not a Kimi Coding base".into());
+    }
+    Ok(format!("{t}/usages"))
+}
+
+fn json_amount_string(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// String timestamps stay as written. Positive unix seconds or millis become RFC3339.
+fn json_reset_string(v: &serde_json::Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        let t = s.trim();
+        return if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        };
+    }
+    let n = v.as_i64().or_else(|| {
+        v.as_f64().and_then(|f| {
+            if f.is_finite() && f > 0.0 {
+                Some(f as i64)
+            } else {
+                None
+            }
+        })
+    })?;
+    if n <= 0 {
+        return None;
+    }
+    let ms = if n < 1_000_000_000_000 { n * 1000 } else { n };
+    let secs = ms / 1000;
+    let nsecs = ((ms % 1000) * 1_000_000) as u32;
+    chrono::DateTime::from_timestamp(secs, nsecs).map(|dt| dt.to_rfc3339())
+}
+
+fn push_kimi_tier(tiers: &mut Vec<ProviderPlanTier>, name: &str, obj: &serde_json::Value) {
+    let Some(limit) = obj.get("limit").and_then(json_amount_string) else {
+        return;
+    };
+    let Some(remaining) = obj.get("remaining").and_then(json_amount_string) else {
+        return;
+    };
+    tiers.push(ProviderPlanTier {
+        name: name.to_string(),
+        remaining,
+        limit,
+        resets_at: obj.get("resetTime").and_then(json_reset_string),
+        used_ratio: None,
+    });
+}
+
+/// Current Kimi Code plans report the month as `usages.limit_month_total.used_ratio`.
+/// `limit_month_code` is the coding slice of that same pool, so it is used only
+/// when the total object has no ratio.
+fn push_kimi_month_tier(tiers: &mut Vec<ProviderPlanTier>, usages: &serde_json::Value) {
+    let source = usages
+        .get("limit_month_total")
+        .filter(|v| v.get("used_ratio").is_some())
+        .or_else(|| {
+            usages
+                .get("limit_month_code")
+                .filter(|v| v.get("used_ratio").is_some())
+        });
+    let Some(month) = source else {
+        return;
+    };
+    let Some(ratio) = month.get("used_ratio").and_then(json_amount_string) else {
+        return;
+    };
+    match ratio.parse::<f64>() {
+        Ok(n) if n.is_finite() && n >= 0.0 => {}
+        _ => return,
+    }
+    let reset = month
+        .get("reset_time")
+        .or_else(|| month.get("resetTime"))
+        .and_then(json_reset_string);
+    tiers.push(ProviderPlanTier {
+        name: "monthly".to_string(),
+        remaining: String::new(),
+        limit: String::new(),
+        resets_at: reset,
+        used_ratio: Some(ratio),
+    });
+}
+
+/// Parse Kimi Coding `GET /usages`. A window missing `limit` or `remaining` is
+/// dropped. An empty list is still `Ok` — the caller treats that as a failed probe.
+pub fn parse_kimi_coding_usage_json(body: &str) -> Result<Vec<ProviderPlanTier>, String> {
+    let data: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "usage response is not JSON".to_string())?;
+    let mut tiers = Vec::new();
+    if let Some(limits) = data.get("limits").and_then(|v| v.as_array()) {
+        for item in limits {
+            if let Some(detail) = item.get("detail") {
+                push_kimi_tier(&mut tiers, "five_hour", detail);
+            }
+        }
+    }
+    if let Some(usage) = data.get("usage") {
+        if usage.is_object() {
+            push_kimi_tier(&mut tiers, "weekly", usage);
+        }
+    }
+    if let Some(usages) = data.get("usages") {
+        if usages.is_object() {
+            push_kimi_month_tier(&mut tiers, usages);
+        }
+    }
+    Ok(tiers)
+}
+
+fn redact_secret(text: &str, secret: &str) -> String {
+    let secret = secret.trim();
+    let cleaned = if secret.len() >= 4 {
+        text.replace(secret, "•••")
+    } else {
+        text.to_string()
+    };
+    cleaned.chars().take(200).collect()
+}
+
 fn resolve_provider_fields(
     provider_id: Option<&str>,
 ) -> Option<std::collections::HashMap<String, String>> {
@@ -3557,14 +3740,192 @@ fn resolve_provider_fields(
         .map(|s| s.fields)
 }
 
+fn section_fields_matching(
+    text: &str,
+    sid: &str,
+) -> Option<std::collections::HashMap<String, String>> {
+    parse_model_sections(text)
+        .into_iter()
+        .find(|s| s.id.eq_ignore_ascii_case(sid))
+        .map(|s| s.fields)
+}
+
+/// Balance lookup: agent-home first, then the shared Atlas catalog
+/// `~/.atlas/config.toml`. Available-model rows live in the catalog, not in
+/// the custom-provider file.
+fn balance_fields_from_configs(
+    agent_text: &str,
+    atlas_text: &str,
+    provider_id: &str,
+) -> Option<std::collections::HashMap<String, String>> {
+    let sid = sanitize_id(provider_id).ok()?;
+    if let Some(fields) = section_fields_matching(agent_text, &sid) {
+        let base = fields.get("base_url").map(|s| s.trim()).unwrap_or("");
+        let key = fields.get("api_key").map(|s| s.trim()).unwrap_or("");
+        if !base.is_empty() || !key.is_empty() {
+            return Some(fields);
+        }
+    }
+    section_fields_matching(atlas_text, &sid)
+}
+
+fn resolve_balance_fields(
+    provider_id: Option<&str>,
+) -> Option<std::collections::HashMap<String, String>> {
+    let pid = provider_id.map(str::trim).filter(|s| !s.is_empty())?;
+    let atlas = read_text(&crate::paths::shared_cli_home().join("config.toml"));
+    let agent = read_text(&agent_config_toml());
+    balance_fields_from_configs(&agent, &atlas, pid)
+}
+
+/// Shared with atlas-admin / atlas-server. Override with the same env vars
+/// those services use. The plaintext is only a balance-probe bearer.
+const MANAGED_MODEL_SECRET_DEFAULT: &str = "atlas-managed-model-secret-v1";
+
+fn managed_model_secret() -> String {
+    for name in ["ATLAS_MODEL_SECRET_KEY", "ATLAS_ADMIN_MODEL_SECRET_KEY"] {
+        if let Ok(value) = std::env::var(name) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    MANAGED_MODEL_SECRET_DEFAULT.to_string()
+}
+
+fn aes256_block(key: &[u8; 32], block: &[u8; 16]) -> [u8; 16] {
+    use aes::cipher::{BlockEncrypt, KeyInit};
+    let cipher = aes::Aes256::new(key.into());
+    let mut out = *block;
+    cipher.encrypt_block((&mut out).into());
+    out
+}
+
+/// GHASH field multiply. `y` is the hash subkey H.
+fn gcm_mul(x: &[u8; 16], y: &[u8; 16]) -> [u8; 16] {
+    let mut z = [0u8; 16];
+    let mut v = *y;
+    for i in 0..128 {
+        if x[i / 8] & (1 << (7 - (i % 8))) != 0 {
+            for (zb, vb) in z.iter_mut().zip(v.iter()) {
+                *zb ^= *vb;
+            }
+        }
+        let lsb = v[15] & 1;
+        for k in (1..16).rev() {
+            v[k] = (v[k] >> 1) | (v[k - 1] << 7);
+        }
+        v[0] >>= 1;
+        if lsb == 1 {
+            v[0] ^= 0xe1;
+        }
+    }
+    z
+}
+
+fn ghash(h: &[u8; 16], data: &[u8]) -> [u8; 16] {
+    let mut y = [0u8; 16];
+    for chunk in data.chunks(16) {
+        let mut block = [0u8; 16];
+        block[..chunk.len()].copy_from_slice(chunk);
+        for (yb, bb) in y.iter_mut().zip(block.iter()) {
+            *yb ^= *bb;
+        }
+        y = gcm_mul(&y, h);
+    }
+    let mut len_block = [0u8; 16];
+    len_block[8..].copy_from_slice(&((data.len() as u64).saturating_mul(8)).to_be_bytes());
+    for (yb, bb) in y.iter_mut().zip(len_block.iter()) {
+        *yb ^= *bb;
+    }
+    gcm_mul(&y, h)
+}
+
+/// AES-256-GCM, key = SHA-256(secret), payload = base64(nonce || ciphertext).
+/// A failed decrypt returns `None` so the ciphertext is never sent as a bearer.
+fn decrypt_managed_api_key(enc: &str, secret: &str) -> Option<String> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+
+    let payload = enc.trim().strip_prefix("ENC(")?.strip_suffix(')')?;
+    if payload.is_empty() {
+        return None;
+    }
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .ok()?;
+    if raw.len() < 12 + 16 {
+        return None;
+    }
+    let (nonce, rest) = raw.split_at(12);
+    let (ciphertext, tag) = rest.split_at(rest.len() - 16);
+    let digest = Sha256::digest(secret.as_bytes());
+    let key: [u8; 32] = digest.as_slice().try_into().ok()?;
+    let h = aes256_block(&key, &[0u8; 16]);
+    let mut j0 = [0u8; 16];
+    j0[..12].copy_from_slice(nonce);
+    j0[15] = 1;
+    let mut s = ghash(&h, ciphertext);
+    let ek = aes256_block(&key, &j0);
+    for (sb, eb) in s.iter_mut().zip(ek.iter()) {
+        *sb ^= *eb;
+    }
+    if s.as_slice() != tag {
+        return None;
+    }
+    let mut counter = j0;
+    let next = u32::from_be_bytes(counter[12..16].try_into().ok()?).wrapping_add(1);
+    counter[12..16].copy_from_slice(&next.to_be_bytes());
+    let mut plain = ciphertext.to_vec();
+    let mut offset = 0;
+    while offset < plain.len() {
+        let ks = aes256_block(&key, &counter);
+        let n = (plain.len() - offset).min(16);
+        for i in 0..n {
+            plain[offset + i] ^= ks[i];
+        }
+        let step = u32::from_be_bytes(counter[12..16].try_into().ok()?).wrapping_add(1);
+        counter[12..16].copy_from_slice(&step.to_be_bytes());
+        offset += n;
+    }
+    let text = String::from_utf8(plain).ok()?;
+    let text = text.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
+/// Plaintext keys pass through. `ENC(...)` is decrypted for the quota probe.
+/// Anything that does not decrypt becomes an empty key and the row stays blank.
+fn usable_balance_key(raw: &str) -> String {
+    let key = raw.trim();
+    if key.is_empty() {
+        return String::new();
+    }
+    if key.starts_with("ENC(") && key.ends_with(')') {
+        return decrypt_managed_api_key(key, &managed_model_secret()).unwrap_or_default();
+    }
+    key.to_string()
+}
+
+fn resolve_balance_key(provider_id: Option<&str>) -> String {
+    let raw = resolve_balance_fields(provider_id)
+        .and_then(|fields| fields.get("api_key").cloned())
+        .unwrap_or_default();
+    usable_balance_key(&raw)
+}
+
 fn resolve_balance_base(base_url: Option<&str>, provider_id: Option<&str>) -> String {
     let mut base = base_url.unwrap_or("").trim().to_string();
     if base.is_empty() {
-        if let Some(fields) = resolve_provider_fields(provider_id) {
+        if let Some(fields) = resolve_balance_fields(provider_id) {
             base = crate::relay_stream_proxy::effective_upstream_base(&fields);
         }
     } else if crate::relay_stream_proxy::is_local_sanitize_proxy_url(&base) {
-        if let Some(fields) = resolve_provider_fields(provider_id) {
+        if let Some(fields) = resolve_balance_fields(provider_id) {
             let up = crate::relay_stream_proxy::effective_upstream_base(&fields);
             if !up.is_empty() {
                 base = up;
@@ -3574,7 +3935,10 @@ fn resolve_balance_base(base_url: Option<&str>, provider_id: Option<&str>) -> St
     base
 }
 
-/// Query provider balance (Phase 1: DeepSeek only).
+/// Query provider balance or plan usage.
+///
+/// DeepSeek: `GET /user/balance`. Kimi Coding: `GET {base}/usages` only when
+/// the stored host and `/coding` path match. Other channels are unsupported.
 pub async fn query_provider_balance(
     base_url: Option<String>,
     api_key: Option<String>,
@@ -3582,6 +3946,10 @@ pub async fn query_provider_balance(
 ) -> Result<ProviderBalanceResult, String> {
     let base = resolve_balance_base(base_url.as_deref(), provider_id.as_deref());
     let pid = provider_id.as_deref();
+
+    if is_kimi_coding_plan_target(&base) {
+        return query_kimi_coding_usage(&base, api_key.as_deref(), pid).await;
+    }
 
     if !is_deepseek_balance_target(pid, &base) {
         return Ok(ProviderBalanceResult {
@@ -3591,16 +3959,19 @@ pub async fn query_provider_balance(
             ok: false,
             latency_ms: 0,
             status: None,
-            error: Some("Balance probe is only supported for DeepSeek (api.deepseek.com)".into()),
+            error: Some(
+                "Quota probe supports DeepSeek balance (api.deepseek.com) and Kimi Coding usage (api.kimi.com/coding or api.kimi.ai/coding)".into(),
+            ),
             error_kind: Some("unsupported".into()),
             is_available: None,
             balances: None,
+            tiers: None,
         });
     }
 
-    let mut key = api_key.unwrap_or_default().trim().to_string();
+    let mut key = usable_balance_key(api_key.as_deref().unwrap_or(""));
     if key.is_empty() {
-        key = resolve_stored_key(pid);
+        key = resolve_balance_key(pid);
     }
     if key.is_empty() {
         return Ok(ProviderBalanceResult {
@@ -3615,6 +3986,7 @@ pub async fn query_provider_balance(
             error_kind: Some("auth".into()),
             is_available: None,
             balances: None,
+            tiers: None,
         });
     }
 
@@ -3646,11 +4018,12 @@ pub async fn query_provider_balance(
                     error: Some(format!(
                         "balance HTTP {}: {}",
                         code,
-                        text.chars().take(200).collect::<String>()
+                        redact_secret(&text, &key)
                     )),
                     error_kind: Some("auth".into()),
                     is_available: None,
                     balances: None,
+                    tiers: None,
                 });
             }
             if !status.is_success() {
@@ -3664,11 +4037,12 @@ pub async fn query_provider_balance(
                     error: Some(format!(
                         "balance HTTP {}: {}",
                         code,
-                        text.chars().take(200).collect::<String>()
+                        redact_secret(&text, &key)
                     )),
                     error_kind: Some("other".into()),
                     is_available: None,
                     balances: None,
+                    tiers: None,
                 });
             }
             match parse_deepseek_balance_json(&text) {
@@ -3683,6 +4057,7 @@ pub async fn query_provider_balance(
                     error_kind: None,
                     is_available: Some(is_available),
                     balances: Some(balances),
+                    tiers: None,
                 }),
                 Err(e) => Ok(ProviderBalanceResult {
                     kind: "balance".into(),
@@ -3695,12 +4070,13 @@ pub async fn query_provider_balance(
                     error_kind: Some("other".into()),
                     is_available: None,
                     balances: None,
+                    tiers: None,
                 }),
             }
         }
         Err(e) => {
             let latency_ms = t0.elapsed().as_millis() as u64;
-            let msg = e.to_string();
+            let msg = redact_secret(&e.to_string(), &key);
             let kind = if e.is_timeout() || msg.to_ascii_lowercase().contains("timed out") {
                 "timeout"
             } else {
@@ -3717,6 +4093,146 @@ pub async fn query_provider_balance(
                 error_kind: Some(kind.into()),
                 is_available: None,
                 balances: None,
+                tiers: None,
+            })
+        }
+    }
+}
+
+async fn query_kimi_coding_usage(
+    base: &str,
+    api_key: Option<&str>,
+    provider_id: Option<&str>,
+) -> Result<ProviderBalanceResult, String> {
+    let endpoint = kimi_coding_usages_endpoint(base)?;
+    let mut key = usable_balance_key(api_key.unwrap_or(""));
+    if key.is_empty() {
+        key = resolve_balance_key(provider_id);
+    }
+    if key.is_empty() {
+        return Ok(ProviderBalanceResult {
+            kind: "plan".into(),
+            provider: "kimi".into(),
+            endpoint,
+            ok: false,
+            latency_ms: 0,
+            status: None,
+            error: Some("api_key is required to query usage".into()),
+            error_kind: Some("auth".into()),
+            is_available: None,
+            balances: None,
+            tiers: None,
+        });
+    }
+
+    let client = crate::proxy::apply_to_reqwest(reqwest::Client::builder())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let t0 = Instant::now();
+    let req = client
+        .get(&endpoint)
+        .header("Authorization", format!("Bearer {key}"))
+        .header("Accept", "application/json");
+
+    match req.send().await {
+        Ok(res) => {
+            let status = res.status();
+            let code = status.as_u16();
+            let text = res.text().await.unwrap_or_default();
+            let latency_ms = t0.elapsed().as_millis() as u64;
+            if code == 401 || code == 403 {
+                return Ok(ProviderBalanceResult {
+                    kind: "plan".into(),
+                    provider: "kimi".into(),
+                    endpoint,
+                    ok: false,
+                    latency_ms,
+                    status: Some(code),
+                    error: Some(format!("usage HTTP {code}: {}", redact_secret(&text, &key))),
+                    error_kind: Some("auth".into()),
+                    is_available: None,
+                    balances: None,
+                    tiers: None,
+                });
+            }
+            if !status.is_success() {
+                return Ok(ProviderBalanceResult {
+                    kind: "plan".into(),
+                    provider: "kimi".into(),
+                    endpoint,
+                    ok: false,
+                    latency_ms,
+                    status: Some(code),
+                    error: Some(format!("usage HTTP {code}: {}", redact_secret(&text, &key))),
+                    error_kind: Some("other".into()),
+                    is_available: None,
+                    balances: None,
+                    tiers: None,
+                });
+            }
+            match parse_kimi_coding_usage_json(&text) {
+                Ok(tiers) if !tiers.is_empty() => Ok(ProviderBalanceResult {
+                    kind: "plan".into(),
+                    provider: "kimi".into(),
+                    endpoint,
+                    ok: true,
+                    latency_ms,
+                    status: Some(code),
+                    error: None,
+                    error_kind: None,
+                    is_available: None,
+                    balances: None,
+                    tiers: Some(tiers),
+                }),
+                Ok(_) => Ok(ProviderBalanceResult {
+                    kind: "plan".into(),
+                    provider: "kimi".into(),
+                    endpoint,
+                    ok: false,
+                    latency_ms,
+                    status: Some(code),
+                    error: Some("usage response has no complete quota tiers".into()),
+                    error_kind: Some("other".into()),
+                    is_available: None,
+                    balances: None,
+                    tiers: None,
+                }),
+                Err(e) => Ok(ProviderBalanceResult {
+                    kind: "plan".into(),
+                    provider: "kimi".into(),
+                    endpoint,
+                    ok: false,
+                    latency_ms,
+                    status: Some(code),
+                    error: Some(e),
+                    error_kind: Some("other".into()),
+                    is_available: None,
+                    balances: None,
+                    tiers: None,
+                }),
+            }
+        }
+        Err(e) => {
+            let latency_ms = t0.elapsed().as_millis() as u64;
+            let msg = redact_secret(&e.to_string(), &key);
+            let kind = if e.is_timeout() || msg.to_ascii_lowercase().contains("timed out") {
+                "timeout"
+            } else {
+                "network"
+            };
+            Ok(ProviderBalanceResult {
+                kind: "plan".into(),
+                provider: "kimi".into(),
+                endpoint,
+                ok: false,
+                latency_ms,
+                status: None,
+                error: Some(msg),
+                error_kind: Some(kind.into()),
+                is_available: None,
+                balances: None,
+                tiers: None,
             })
         }
     }
@@ -3941,6 +4457,193 @@ base_url = \"http://127.0.0.1:8080/v1\"
             Some("volcano-ark"),
             "https://ark.cn-beijing.volces.com/api/plan/v3"
         ));
+    }
+
+    #[test]
+    fn balance_fields_prefer_agent_home_then_atlas_catalog() {
+        let agent = "\
+[model.deepseek]
+base_url = \"https://api.deepseek.com/v1\"
+api_key = \"sk-agent\"
+";
+        let atlas = "\
+[model.deepseek]
+base_url = \"https://relay.example/v1\"
+api_key = \"sk-atlas\"
+
+[model.arch-kimi-for-coding]
+base_url = \"https://api.kimi.com/coding/v1\"
+api_key = \"sk-kimi\"
+
+[model.arch-managed]
+base_url = \"https://api.kimi.com/coding/v1\"
+api_key = \"ENC(secret)\"
+";
+        let deepseek = balance_fields_from_configs(agent, atlas, "deepseek").unwrap();
+        assert_eq!(
+            deepseek.get("api_key").map(String::as_str),
+            Some("sk-agent")
+        );
+        let kimi = balance_fields_from_configs("", atlas, "arch-kimi-for-coding").unwrap();
+        assert_eq!(
+            kimi.get("base_url").map(String::as_str),
+            Some("https://api.kimi.com/coding/v1")
+        );
+        assert_eq!(kimi.get("api_key").map(String::as_str), Some("sk-kimi"));
+        assert!(balance_fields_from_configs("", atlas, "missing").is_none());
+        assert_eq!(usable_balance_key("ENC(secret)"), "");
+        assert_eq!(usable_balance_key("  sk-kimi  "), "sk-kimi");
+    }
+
+    #[test]
+    fn decrypts_atlas_managed_enc_key_for_balance() {
+        // Gold vector from atlas-admin internal/crypto/enc_test.go.
+        let enc = "ENC(iw5LOESHk31FyDQA4HtYR2ztqdvGTclR/w7iNoSXXsaYBajFqsVBnVWetjQXVA==)";
+        assert_eq!(
+            decrypt_managed_api_key(enc, MANAGED_MODEL_SECRET_DEFAULT).as_deref(),
+            Some("sk-gold-vector-001")
+        );
+        assert!(decrypt_managed_api_key(enc, "other-secret").is_none());
+        assert!(decrypt_managed_api_key("ENC(secret)", MANAGED_MODEL_SECRET_DEFAULT).is_none());
+    }
+
+    #[test]
+    fn kimi_coding_target_requires_official_host_and_coding_path() {
+        assert!(is_kimi_coding_plan_target("https://api.kimi.com/coding/v1"));
+        assert!(is_kimi_coding_plan_target("https://api.kimi.ai/coding/v1/"));
+        assert!(is_kimi_coding_plan_target(
+            "https://API.KIMI.COM:443/Coding/v1"
+        ));
+        assert!(!is_kimi_coding_plan_target("https://api.kimi.com/v1"));
+        assert!(!is_kimi_coding_plan_target("https://relay.example/kimi"));
+        assert!(!is_kimi_coding_plan_target(
+            "https://relay.example.com/api.kimi.com/coding/v1"
+        ));
+        assert!(!is_kimi_coding_plan_target("https://api.moonshot.cn/v1"));
+        assert!(!is_kimi_coding_plan_target(""));
+        assert_eq!(
+            kimi_coding_usages_endpoint("https://api.kimi.com/coding/v1/").unwrap(),
+            "https://api.kimi.com/coding/v1/usages"
+        );
+        assert!(kimi_coding_usages_endpoint("https://api.kimi.com/v1").is_err());
+    }
+
+    #[test]
+    fn parse_kimi_coding_usage_drops_incomplete_windows() {
+        let body = r#"{
+            "limits": [
+                { "detail": { "limit": 100, "remaining": "40", "resetTime": "2026-12-03T10:00:00Z" } },
+                { "detail": { "limit": 50 } }
+            ],
+            "usage": { "limit": "1000", "remaining": 250, "resetTime": 1764756000 }
+        }"#;
+        let tiers = parse_kimi_coding_usage_json(body).unwrap();
+        assert_eq!(tiers.len(), 2);
+        assert_eq!(tiers[0].name, "five_hour");
+        assert_eq!(tiers[0].limit, "100");
+        assert_eq!(tiers[0].remaining, "40");
+        assert_eq!(tiers[0].resets_at.as_deref(), Some("2026-12-03T10:00:00Z"));
+        assert_eq!(tiers[1].name, "weekly");
+        assert_eq!(tiers[1].limit, "1000");
+        assert_eq!(tiers[1].remaining, "250");
+        let weekly_reset = tiers[1].resets_at.as_deref().unwrap();
+        assert!(weekly_reset.contains('T'), "{weekly_reset}");
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(weekly_reset).is_ok(),
+            "{weekly_reset}"
+        );
+
+        let empty = parse_kimi_coding_usage_json(r#"{"limits":[],"usage":{"limit":1}}"#).unwrap();
+        assert!(empty.is_empty());
+        assert!(parse_kimi_coding_usage_json("not-json").is_err());
+    }
+
+    #[test]
+    fn parse_kimi_coding_usage_reads_monthly_ratio() {
+        let body = r#"{
+            "limits": [
+                { "detail": { "limit": "100", "remaining": "40", "resetTime": "2026-12-03T10:00:00Z" } }
+            ],
+            "usages": {
+                "limit_5h": { "used_ratio": 0, "reset_time": "2026-12-03T10:00:00Z" },
+                "limit_month_total": { "used_ratio": 0.1505, "reset_time": "2026-12-07T00:00:00Z" },
+                "limit_month_code": { "used_ratio": 0.9, "reset_time": "2026-12-07T00:00:00Z" }
+            }
+        }"#;
+        let tiers = parse_kimi_coding_usage_json(body).unwrap();
+        assert_eq!(tiers.len(), 2);
+        assert_eq!(tiers[0].name, "five_hour");
+        assert!(tiers[0].used_ratio.is_none());
+        assert_eq!(tiers[1].name, "monthly");
+        assert_eq!(tiers[1].used_ratio.as_deref(), Some("0.1505"));
+        assert_eq!(tiers[1].remaining, "");
+        assert_eq!(tiers[1].limit, "");
+        assert_eq!(tiers[1].resets_at.as_deref(), Some("2026-12-07T00:00:00Z"));
+
+        let code_only = parse_kimi_coding_usage_json(
+            r#"{"usages":{"limit_month_code":{"used_ratio":"0.5","reset_time":"2026-12-07T00:00:00Z"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(code_only.len(), 1);
+        assert_eq!(code_only[0].used_ratio.as_deref(), Some("0.5"));
+
+        let zero =
+            parse_kimi_coding_usage_json(r#"{"usages":{"limit_month_total":{"used_ratio":0}}}"#)
+                .unwrap();
+        assert_eq!(zero[0].used_ratio.as_deref(), Some("0"));
+
+        let dropped = parse_kimi_coding_usage_json(
+            r#"{"usages":{"limit_month_total":{"used_ratio":-0.1},"limit_month_code":{"reset_time":"2026-12-07T00:00:00Z"}}}"#,
+        )
+        .unwrap();
+        assert!(dropped.is_empty());
+    }
+
+    #[test]
+    fn redact_secret_strips_key_from_error_text() {
+        let secret = "sk-live-secret-value";
+        let text = format!("body mentions {secret} twice {secret}");
+        let cleaned = redact_secret(&text, secret);
+        assert!(!cleaned.contains(secret));
+        assert!(cleaned.contains("•••"));
+    }
+
+    #[tokio::test]
+    async fn kimi_empty_key_does_not_call_usages() {
+        let result = query_provider_balance(
+            Some("https://api.kimi.com/coding/v1".into()),
+            Some("  ".into()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.kind, "plan");
+        assert_eq!(result.provider, "kimi");
+        assert_eq!(result.error_kind.as_deref(), Some("auth"));
+        assert_eq!(result.endpoint, "https://api.kimi.com/coding/v1/usages");
+        assert!(result.tiers.is_none());
+        assert!(result.balances.is_none());
+    }
+
+    #[tokio::test]
+    async fn foreign_kimi_urls_stay_unsupported() {
+        for url in [
+            "https://relay.example/kimi",
+            "https://api.kimi.com/v1",
+            "https://api.moonshot.cn/v1",
+        ] {
+            let result = query_provider_balance(
+                Some(url.into()),
+                Some("sk-test-key".into()),
+                Some("kimi".into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.kind, "unsupported", "{url}");
+            assert!(result.endpoint.is_empty(), "{url}");
+            assert_eq!(result.error_kind.as_deref(), Some("unsupported"));
+        }
     }
 
     #[test]

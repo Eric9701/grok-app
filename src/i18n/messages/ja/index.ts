@@ -17,6 +17,7 @@ import { jaAutomations } from "./automations";
 import { jaFeatures } from "./features";
 import { jaKanban } from "./kanban";
 import { jaFleet } from "./fleet";
+import { jaIssueBoard } from "./issueBoard";
 import { jaWiki } from "./wiki";
 import { jaDatabase } from "./database";
 import { jaSettings } from "./settings";
@@ -49,6 +50,7 @@ export const ja: Record<MessageKey, string> = {
   ...jaFeatures,
   ...jaKanban,
   ...jaFleet,
+  ...jaIssueBoard,
   ...jaWiki,
   ...jaDatabase,
   ...jaSettings,

@@ -8,6 +8,7 @@ import {
   IconChat,
   IconCloud,
   IconCheck,
+  IconClipboardList,
   IconDatabase,
   IconDoctor,
   IconHelp,
@@ -45,6 +46,7 @@ export function NavIcon({
   if (name === "doctor") return <IconDoctor size={size} />;
   if (name === "cloud") return <IconCloud size={size} />;
   if (name === "wiki") return <IconFileText size={size} />;
+  if (name === "issues") return <IconClipboardList size={size} />;
   if (name === "database") return <IconDatabase size={size} />;
   if (name === "agents") return <IconRobot size={size} />;
   if (name === "info") return <IconInfo size={size} />;

@@ -1,4 +1,6 @@
-import { IconRefresh } from "@/components/icons";
+import { useState, type ReactNode } from "react";
+import { IconRefresh, IconTrash } from "@/components/icons";
+import { FleetRemoveDialog } from "./FleetRemoveDialog";
 import { Select } from "@/components/Select";
 import type { MessageKey } from "@/i18n";
 import type { FleetModel, FleetStatus, FleetTask, FleetTrace } from "@/lib/api/fleet";
@@ -70,6 +72,8 @@ export function FleetBoard({
   onCancel,
   onOpen,
   onCloseTrace,
+  conversationAgentId,
+  conversation,
 }: {
   tr: TFn;
   status: FleetStatus | null;
@@ -93,7 +97,10 @@ export function FleetBoard({
   onCancel: (id: string) => void;
   onOpen: (id: string) => void;
   onCloseTrace: () => void;
+  conversationAgentId?: string;
+  conversation?: ReactNode;
 }) {
+  const [removeAgentId, setRemoveAgentId] = useState<string | null>(null);
   const remotes = (status?.machines ?? []).filter((machine) => !machine.local);
   const modelOptions = models.length
     ? [
@@ -157,14 +164,16 @@ export function FleetBoard({
               ) : null}
               <ul className="fleet-roster">
                 {status.machines.map((machine) => (
-                  <li key={machine.agentId}>
+                  <li key={machine.agentId} className="fleet-roster__row">
                     <button
                       type="button"
                       className={
                         "fleet-roster__pick" +
-                        (agentId === machine.agentId ? " is-selected" : "")
+                        ((conversationAgentId || agentId) === machine.agentId
+                          ? " is-selected"
+                          : "")
                       }
-                      aria-pressed={agentId === machine.agentId}
+                      aria-pressed={(conversationAgentId || agentId) === machine.agentId}
                       onClick={() => onAgentId(machine.agentId)}
                     >
                       <span
@@ -177,12 +186,28 @@ export function FleetBoard({
                         {machine.local ? tr("fleet.local") : machine.agentId}
                       </span>
                       <span className="fleet-roster__state">
+                        {!machine.local && machine.address ? `${machine.address} · ` : ""}
                         {machine.online ? tr("fleet.online") : tr("fleet.offline")}
                       </span>
                     </button>
+                    {machine.local ? null : (
+                      <button
+                        type="button"
+                        className="tree-icon-btn"
+                        aria-label={tr("fleet.removeMachine", { agent: machine.agentId })}
+                        onClick={() => setRemoveAgentId(machine.agentId)}
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
+              <FleetRemoveDialog
+                tr={tr}
+                agentId={removeAgentId}
+                onClose={() => setRemoveAgentId(null)}
+              />
             </section>
 
             <form
@@ -192,7 +217,7 @@ export function FleetBoard({
                 if (!busy) onDispatch();
               }}
             >
-              <h2 className="fleet-kicker">{tr("fleet.dispatch")}</h2>
+              <h2 className="fleet-kicker">{tr("fleet.oneShot")}</h2>
               <div className="fleet-form__row">
                 <label>
                   <span>{tr("fleet.agent")}</span>
@@ -274,7 +299,11 @@ export function FleetBoard({
             </form>
           </div>
 
-          <div className={"fleet-page__work" + (trace ? " has-trace" : "")}>
+          <div className={"fleet-page__work" + (trace && !conversation ? " has-trace" : "")}>
+            {conversation ? (
+              conversation
+            ) : (
+            <>
             <section className="fleet-block" aria-label={tr("fleet.tasks")}>
               <h2 className="fleet-kicker">{tr("fleet.tasks")}</h2>
               {tasks.length === 0 ? (
@@ -381,6 +410,8 @@ export function FleetBoard({
                 )}
               </aside>
             ) : null}
+            </>
+            )}
           </div>
         </div>
       )}

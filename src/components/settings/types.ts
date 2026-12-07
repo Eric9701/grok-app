@@ -205,6 +205,9 @@ export interface SettingsPageProps {
   onWinTaskbarOverlay?: (v: boolean) => void;
   launchAtLogin?: boolean;
   onLaunchAtLogin?: (v: boolean) => void;
+  /** Ask the OS not to idle-sleep while a local task is running. Default on. */
+  preventSleepWhileRunning?: boolean;
+  onPreventSleepWhileRunning?: (v: boolean) => void;
   windowAlwaysOnTop?: boolean;
   onWindowAlwaysOnTop?: (v: boolean) => void;
   notifyOnTurnDone?: boolean;

@@ -263,6 +263,8 @@ export const deSettings = {
   "settings.winTaskbarOverlayDesc": "Wenn ein Chat im Hintergrund eine Antwort beendet, eine Zahl auf dem Windows-Taskleistenschalter malen (1–9 als Ziffer, 10+ als Plus). Standard aus. Unabhängig vom Dock-/Tray-Ungelesen-Badge. Keine Wirkung auf macOS oder Linux.",
   "settings.launchAtLogin": "Bei Anmeldung starten",
   "settings.launchAtLoginDesc": "Atlas automatisch starten, wenn du dich an diesem Computer anmeldest (OS-Login-Items / Launch Agent auf macOS). Geplante Aufgaben laufen nur, solange die App offen oder im Tray ist — Bei Anmeldung starten hilft ihnen nach dem Reboot fortzusetzen. Es gibt keinen separaten Hintergrund-Daemon.",
+  "settings.keepAwakeWhileRunning": "Beim Ausführen wach bleiben",
+  "settings.keepAwakeWhileRunningDesc": "Während ein Gesprächszug, ein Zeitplan, ein Aufgabenlauf oder eine lokale Flottenaufgabe arbeitet, geht der Computer nicht in den Leerlaufschlaf. Der Bildschirm darf ausgehen. Die Sperre endet, wenn der Zug fertig ist oder die App auf dich wartet. Zuklappen kann trotzdem schlafen lassen. Standardmäßig an, mit Akku und am Netz.",
   "settings.windowAlwaysOnTop": "Fenster im Vordergrund halten",
   "settings.windowAlwaysOnTopDesc": "Atlas-Fenster über anderen Apps halten. Standard aus. Nur Desktop.",
   "settings.reopenLastSession": "Letzten Chat beim Start wieder öffnen",

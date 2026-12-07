@@ -71,6 +71,7 @@ export type AppSettingsPrefsSnapshot = {
   closeToTray: boolean;
   keepTrayForSchedules: boolean;
   launchAtLogin: boolean;
+  preventSleepWhileRunning: boolean;
   notifyOnTurnDone: boolean;
   notifyOnPermission: boolean;
   lastSessionId: string | null;
@@ -185,6 +186,7 @@ export function parseAppSettingsPrefs(
     closeToTray: settings.closeToTray !== false,
     keepTrayForSchedules: settings.keepTrayForSchedules !== false,
     launchAtLogin: settings.launchAtLogin === true,
+    preventSleepWhileRunning: settings.preventSleepWhileRunning !== false,
     notifyOnTurnDone: settings.notifyOnTurnDone !== false,
     notifyOnPermission: settings.notifyOnPermission !== false,
     lastSessionId:

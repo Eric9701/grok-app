@@ -49,6 +49,10 @@ pub async fn settings_set(
         .filter(|ch| !ch.is_control())
         .take(120)
         .collect();
+    settings.wiki_session_schedule = crate::store::merge_wiki_session_schedule(
+        &prev.wiki_session_schedule,
+        settings.wiki_session_schedule,
+    );
     // Headless background-wait policy (CLI 0.2.117+); clamp timeout 1–3600.
     settings.background_wait_policy =
         crate::acp_client::normalize_background_wait_policy(&settings.background_wait_policy)
@@ -160,6 +164,9 @@ pub async fn settings_set(
         settings.atlas_enterprise_default_migrated || prev.atlas_enterprise_default_migrated;
 
     store::save_settings_async(&settings).await?;
+    if prev.prevent_sleep_while_running != settings.prevent_sleep_while_running {
+        crate::wake_lock::set_enabled(settings.prevent_sleep_while_running);
+    }
 
     if proxy_flip {
         crate::wallpaper_grok_album::close_for_proxy_change(&app);

@@ -222,7 +222,56 @@ fn git_file_diff_blocking(project: String, rel: String) -> Result<GitFileDiffRes
 // ── Workspace git status (Changes panel: Session + Workspace) ──────────────
 
 /// Soft-check git on PATH + project is inside a work tree.
+///
+/// Results are TTL-cached: dirty-chip polling used to spawn `--version` +
+/// `rev-parse --is-inside-work-tree` on every tick; a short cache keeps
+/// correctness for path switches while cutting redundant process spawns.
 fn git_probe_work_tree(project: &str) -> Result<(), String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    struct ProbeCache {
+        git_ok: Option<(bool, Instant)>,
+        /// project path → (inside_ok, checked_at)
+        inside: HashMap<String, (bool, Instant)>,
+    }
+
+    fn cache() -> &'static Mutex<ProbeCache> {
+        static CACHE: OnceLock<Mutex<ProbeCache>> = OnceLock::new();
+        CACHE.get_or_init(|| {
+            Mutex::new(ProbeCache {
+                git_ok: None,
+                inside: HashMap::new(),
+            })
+        })
+    }
+
+    let git_ttl = Duration::from_secs(300);
+    let inside_ttl = Duration::from_secs(60);
+    let key = project.replace('\\', "/");
+    let now = Instant::now();
+
+    if let Ok(guard) = cache().lock() {
+        match guard.git_ok {
+            Some((false, at)) if now.duration_since(at) < git_ttl => {
+                return Err("git not available".into());
+            }
+            Some((true, at)) if now.duration_since(at) < git_ttl => {
+                if let Some((inside_ok, at)) = guard.inside.get(&key) {
+                    if now.duration_since(*at) < inside_ttl {
+                        return if *inside_ok {
+                            Ok(())
+                        } else {
+                            Err("not a git repository".into())
+                        };
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     let git_ok = crate::process_util::command("git")
         .arg("--version")
         .stdout(std::process::Stdio::null())
@@ -230,6 +279,9 @@ fn git_probe_work_tree(project: &str) -> Result<(), String> {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
+    if let Ok(mut guard) = cache().lock() {
+        guard.git_ok = Some((git_ok, now));
+    }
     if !git_ok {
         return Err("git not available".into());
     }
@@ -240,6 +292,9 @@ fn git_probe_work_tree(project: &str) -> Result<(), String> {
         .as_ref()
         .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false);
+    if let Ok(mut guard) = cache().lock() {
+        guard.inside.insert(key, (inside_ok, now));
+    }
     if !inside_ok {
         return Err("not a git repository".into());
     }
@@ -385,13 +440,31 @@ struct StatusZItem {
     original_path: Option<String>,
 }
 
-/// Parse `git status --porcelain=v1 -z`.
+/// Branch name from a `git status -b --porcelain` header (`## name...upstream`).
+fn parse_status_branch_header(chunk: &str) -> Option<String> {
+    let rest = chunk.strip_prefix("##")?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    // Detached: `## HEAD (no branch)` or bare `## HEAD`.
+    let name = rest.split("...").next()?.split_whitespace().next()?.trim();
+    if name.is_empty() || name == "HEAD" {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+/// Parse `git status --porcelain=v1 -z` (optional `-b` branch header).
 ///
 /// Each record is `XY path\0`. Renames and copies are `XY newpath\0oldpath\0`:
 /// the second NUL field is the original path. (Non-`-z` porcelain prints
 /// `old -> new`; `-z` reverses that order.)
-fn parse_status_z_items(raw: &[u8]) -> Vec<StatusZItem> {
+///
+/// With `-b`, the first NUL field is `## branch...upstream` and is not a file.
+fn parse_status_z_items(raw: &[u8]) -> (Option<String>, Vec<StatusZItem>) {
     let mut items = Vec::new();
+    let mut branch = None;
     let mut i = 0;
     while i < raw.len() {
         let end = raw[i..]
@@ -404,6 +477,12 @@ fn parse_status_z_items(raw: &[u8]) -> Vec<StatusZItem> {
         }
         let chunk = String::from_utf8_lossy(&raw[i..end]).into_owned();
         i = end + 1;
+        if chunk.starts_with("##") {
+            if branch.is_none() {
+                branch = parse_status_branch_header(&chunk);
+            }
+            continue;
+        }
         if chunk.len() < 3 {
             continue;
         }
@@ -433,7 +512,7 @@ fn parse_status_z_items(raw: &[u8]) -> Vec<StatusZItem> {
             original_path,
         });
     }
-    items
+    (branch, items)
 }
 
 /// Parse one porcelain v1 line into an entry (pure; unit-tested).
@@ -509,12 +588,17 @@ fn join_project_rel(project: &str, rel: &str) -> String {
 /// List modified / untracked / added files under a project (Workspace Changes).
 /// Soft-fails when git is missing or the path is not a repo.
 ///
-/// `git status` is a process spawn + full worktree walk (untracked dirs
-/// included) and the dirty chip polls it every few seconds. It runs on the
-/// blocking pool so a big repo cannot stall the async runtime.
+/// `git status` is a process spawn + worktree walk. The dirty chip polls with
+/// `include_untracked=false` to skip untracked dir scans; Changes keeps the
+/// default (true). Runs on the blocking pool so a big repo cannot stall the
+/// async runtime.
 #[tauri::command]
-pub async fn git_status(project_path: String) -> Result<GitStatusResult, String> {
+pub async fn git_status(
+    project_path: String,
+    include_untracked: Option<bool>,
+) -> Result<GitStatusResult, String> {
     let project = normalize_fs_path(&project_path);
+    let include_untracked = include_untracked.unwrap_or(true);
     if project.is_empty() {
         return Ok(GitStatusResult {
             available: false,
@@ -542,37 +626,32 @@ pub async fn git_status(project_path: String) -> Result<GitStatusResult, String>
         });
     }
 
-    tauri::async_runtime::spawn_blocking(move || git_status_blocking(project))
-        .await
-        .map_err(|e| format!("git status worker panicked: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        git_status_blocking(project, include_untracked)
+    })
+    .await
+    .map_err(|e| format!("git status worker panicked: {e}"))?
 }
 
-fn git_status_blocking(project: String) -> Result<GitStatusResult, String> {
-    let branch = crate::process_util::command("git")
-        .args(["-C", &project, "rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let b = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if b.is_empty() || b == "HEAD" {
-                    None
-                } else {
-                    Some(b)
-                }
-            } else {
-                None
-            }
-        });
-
-    // Porcelain v1: untracked as `??`, no ignored noise, relative paths.
+fn git_status_blocking(
+    project: String,
+    include_untracked: bool,
+) -> Result<GitStatusResult, String> {
+    let started = std::time::Instant::now();
+    // One spawn: `-b` carries the branch header; skip a separate rev-parse.
+    let untracked = if include_untracked {
+        "--untracked-files=normal"
+    } else {
+        "--untracked-files=no"
+    };
     let out = crate::process_util::command("git")
         .args([
             "-C",
             &project,
             "status",
             "--porcelain=v1",
-            "--untracked-files=normal",
+            "-b",
+            untracked,
             "-z",
         ])
         .output()
@@ -583,7 +662,7 @@ fn git_status_blocking(project: String) -> Result<GitStatusResult, String> {
         return Ok(GitStatusResult {
             available: false,
             files: vec![],
-            branch,
+            branch: None,
             reason: Some(if err.is_empty() {
                 "git status failed".into()
             } else {
@@ -592,10 +671,11 @@ fn git_status_blocking(project: String) -> Result<GitStatusResult, String> {
         });
     }
 
-    // -z: `XY path\0`, and for renames/copies `XY newpath\0oldpath\0`.
+    // -z: optional `## branch\0`, then `XY path\0` / rename pairs.
     let raw = out.stdout;
+    let (branch, items) = parse_status_z_items(&raw);
     let mut files: Vec<GitStatusEntry> = Vec::new();
-    for item in parse_status_z_items(&raw) {
+    for item in items {
         let path = item.path.replace('\\', "/");
         if path.is_empty() {
             continue;
@@ -620,6 +700,14 @@ fn git_status_blocking(project: String) -> Result<GitStatusResult, String> {
     if files.len() > 2000 {
         files.truncate(2000);
     }
+
+    tracing::debug!(
+        project = %project,
+        include_untracked,
+        files = files.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "git_status"
+    );
 
     Ok(GitStatusResult {
         available: true,
@@ -882,7 +970,7 @@ fn git_review_bundle_blocking(
         std::collections::HashMap::new();
     // path -> (status XY, kind, x, y)
     if status_out.status.success() {
-        for item in parse_status_z_items(&status_out.stdout) {
+        for item in parse_status_z_items(&status_out.stdout).1 {
             let path = decode_git_path(&item.path);
             if path.is_empty() {
                 continue;
@@ -1547,7 +1635,8 @@ mod git_status_z_tests {
     #[test]
     fn status_z_rename_new_then_old() {
         let raw = b"RM b.txt\0a.txt\0A  untracked.txt\0";
-        let files = parse_status_z_items(raw);
+        let (branch, files) = parse_status_z_items(raw);
+        assert!(branch.is_none());
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].path, "b.txt");
         assert_eq!(files[0].original_path.as_deref(), Some("a.txt"));
@@ -1560,7 +1649,8 @@ mod git_status_z_tests {
     #[test]
     fn status_z_staged_rename_only() {
         let raw = b"R  new.md\0old.md\0";
-        let files = parse_status_z_items(raw);
+        let (branch, files) = parse_status_z_items(raw);
+        assert!(branch.is_none());
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "new.md");
         assert_eq!(files[0].original_path.as_deref(), Some("old.md"));
@@ -1570,7 +1660,8 @@ mod git_status_z_tests {
     #[test]
     fn status_z_plain_records_unchanged() {
         let raw = b" M src/app.ts\0?? new.md\0D  gone.ts\0";
-        let files = parse_status_z_items(raw);
+        let (branch, files) = parse_status_z_items(raw);
+        assert!(branch.is_none());
         assert_eq!(files.len(), 3);
         assert_eq!(files[0].path, "src/app.ts");
         assert_eq!(git_status_kind(files[1].x, files[1].y), "untracked");
@@ -1583,11 +1674,40 @@ mod git_status_z_tests {
     #[test]
     fn status_z_copy_keeps_new_path() {
         let raw = b"C  copy.ts\0orig.ts\0";
-        let files = parse_status_z_items(raw);
+        let (branch, files) = parse_status_z_items(raw);
+        assert!(branch.is_none());
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "copy.ts");
         assert_eq!(files[0].original_path.as_deref(), Some("orig.ts"));
         assert_eq!(git_status_kind(files[0].x, files[0].y), "copied");
+    }
+
+    #[test]
+    fn status_z_branch_header_skipped() {
+        let raw = b"## feature/foo...origin/feature/foo\0 M src/app.ts\0?? new.md\0";
+        let (branch, files) = parse_status_z_items(raw);
+        assert_eq!(branch.as_deref(), Some("feature/foo"));
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "src/app.ts");
+        assert_eq!(git_status_kind(files[1].x, files[1].y), "untracked");
+    }
+
+    #[test]
+    fn status_z_detached_header_no_branch() {
+        let raw = b"## HEAD (no branch)\0 M src/app.ts\0";
+        let (branch, files) = parse_status_z_items(raw);
+        assert!(branch.is_none());
+        assert_eq!(files.len(), 1);
+    }
+
+    #[test]
+    fn branch_header_parser() {
+        assert_eq!(
+            parse_status_branch_header("## main...origin/main [ahead 1]").as_deref(),
+            Some("main")
+        );
+        assert_eq!(parse_status_branch_header("## release").as_deref(), Some("release"));
+        assert!(parse_status_branch_header("## HEAD (no branch)").is_none());
     }
 }
 

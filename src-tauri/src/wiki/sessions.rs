@@ -12,7 +12,8 @@ use crate::process_util::user_home;
 use crate::store;
 
 use super::session_config::{
-    self, load_config, load_prompts, session_included, source_enabled, source_home, WikiPrompts,
+    self, load_config, load_prompts, session_included, session_source_open, source_enabled,
+    source_home, WikiPrompts,
 };
 
 const MAX_FILE_BYTES: u64 = 2_000_000;
@@ -53,11 +54,25 @@ pub fn scan(project: &Path) -> Result<Vec<SessionHit>, String> {
 }
 
 pub fn sync(project: &Path) -> Result<SessionSync, String> {
+    sync_hits(project, false)
+}
+
+/// Open sources, not the manual checklist. An unchanged file is left in place.
+pub fn sync_enabled_sources(project: &Path) -> Result<SessionSync, String> {
+    sync_hits(project, true)
+}
+
+fn sync_hits(project: &Path, enabled_sources: bool) -> Result<SessionSync, String> {
     let config = load_config(project)?;
     let prompts = load_prompts(project)?;
     let mode = store::load_settings().session_data_mode;
     let roots = roots_for(&config, &mode);
-    let hits = scan_with(project, &config, &roots)?;
+    let mut hits = scan_with(project, &config, &roots)?;
+    if enabled_sources {
+        for hit in &mut hits {
+            hit.included = session_source_open(&config, &hit.runtime, &hit.id, &hit.cwd);
+        }
+    }
     materialize(project, &prompts, &hits, &roots)
 }
 
@@ -814,6 +829,9 @@ fn write_rel(project: &Path, rel: &str, body: &str) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("wiki_io:{e}"))?;
     }
+    if fs::read_to_string(&dest).ok().as_deref() == Some(body) {
+        return Ok(());
+    }
     fs::write(&dest, body).map_err(|e| format!("wiki_io:{e}"))
 }
 
@@ -889,7 +907,9 @@ pub fn is_hidden_session_dir(rel: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::session_config::{default_config, save_config, SessionRef};
+    use super::super::session_config::{
+        default_config, save_config, session_source_open, SessionRef,
+    };
     use super::*;
 
     fn scratch() -> PathBuf {
@@ -975,7 +995,7 @@ mod tests {
             cursor: scratch(),
             codex: scratch(),
         };
-        let hits = scan_with(&project, &load_config(&project).unwrap(), &roots).unwrap();
+        let mut hits = scan_with(&project, &load_config(&project).unwrap(), &roots).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "parent1");
         assert!(!hits[0].included);
@@ -983,6 +1003,20 @@ mod tests {
         assert!(synced.written.is_empty());
         assert!(synced.rollups.is_empty());
         assert!(!project.join("raw/sessions/atlas/parent1.md").exists());
+
+        for hit in &mut hits {
+            hit.included = session_source_open(&config, &hit.runtime, &hit.id, &hit.cwd);
+        }
+        let synced = materialize(&project, &WikiPrompts::default(), &hits, &roots).unwrap();
+        assert_eq!(synced.written.len(), 1);
+        let page_path = project.join(&synced.written[0]);
+        let written_at = fs::metadata(&page_path).unwrap().modified().unwrap();
+        let synced = materialize(&project, &WikiPrompts::default(), &hits, &roots).unwrap();
+        assert_eq!(synced.written.len(), 1);
+        assert_eq!(
+            fs::metadata(&page_path).unwrap().modified().unwrap(),
+            written_at
+        );
 
         let mut selected = load_config(&project).unwrap();
         selected.included.push(SessionRef {

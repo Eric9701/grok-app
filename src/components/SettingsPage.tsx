@@ -223,6 +223,7 @@ import { RuntimeSection } from "@/components/settings/RuntimeSection";
 import { AgentCliSection } from "@/components/settings/AgentCliSection";
 import { AtlasSection } from "@/components/settings/AtlasSection";
 import { DatabaseSection } from "@/components/settings/DatabaseSection";
+import { IssueBoardSettings } from "@/components/settings/IssueBoardSettings";
 import { WikiSection } from "@/components/settings/WikiSection";
 import { FleetListenCard } from "@/fleet/FleetListenCard";
 import { ShortcutsSection } from "@/components/settings/ShortcutsSection";
@@ -426,6 +427,8 @@ export function SettingsPage({
   onWinTaskbarOverlay,
   launchAtLogin = false,
   onLaunchAtLogin,
+  preventSleepWhileRunning = true,
+  onPreventSleepWhileRunning,
   windowAlwaysOnTop = false,
   onWindowAlwaysOnTop,
   notifyOnTurnDone = true,
@@ -1060,6 +1063,8 @@ export function SettingsPage({
   const wikiChromeVisible = featureMask.wiki;
   const agentCliVisible = featureMask.agentCli;
   const databaseChromeVisible = featureMask.database;
+  const issuesChromeVisible = featureMask.issues;
+  const fleetChromeVisible = featureMask.fleet;
 
   const navigateTo = useCallback(
     (
@@ -1104,7 +1109,8 @@ export function SettingsPage({
     if (section === "wiki" && !wikiChromeVisible) navigateTo("general");
     if (section === "database" && !databaseChromeVisible) navigateTo("general");
     if (section === "agent_cli" && !agentCliVisible) navigateTo("general");
-  }, [remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible, section, navigateTo]);
+    if (section === "issues" && !issuesChromeVisible) navigateTo("general");
+  }, [remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible, issuesChromeVisible, section, navigateTo]);
 
   const openSection = useCallback(
     (id: SettingsSectionId) => {
@@ -1175,11 +1181,13 @@ export function SettingsPage({
       if (!wikiChromeVisible && hit.entry.section === "wiki") return false;
       if (!databaseChromeVisible && hit.entry.section === "database") return false;
       if (!agentCliVisible && hit.entry.section === "agent_cli") return false;
+      if (!issuesChromeVisible && hit.entry.section === "issues") return false;
+      if (!fleetChromeVisible && hit.entry.id === "fleet.listen") return false;
       // 宠物入口已注释：设置搜索不再露出宠物。
       if (hit.entry.section === "pet") return false;
       return true;
     });
-  }, [trimmedQuery, t, tEn, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible]);
+  }, [trimmedQuery, t, tEn, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible, issuesChromeVisible, fleetChromeVisible]);
 
   const hitSections = useMemo(() => {
     if (!trimmedQuery) return null;
@@ -1192,13 +1200,14 @@ export function SettingsPage({
       if (!wikiChromeVisible && n.id === "wiki") return false;
       if (!databaseChromeVisible && n.id === "database") return false;
       if (!agentCliVisible && n.id === "agent_cli") return false;
+      if (!issuesChromeVisible && n.id === "issues") return false;
       // 宠物入口已注释：侧栏不展示「宠物」。
       if (n.id === "pet") return false;
       return true;
     });
     if (!hitSections) return [...base];
     return base.filter((n) => hitSections.has(n.id));
-  }, [hitSections, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible]);
+  }, [hitSections, remoteChromeVisible, wikiChromeVisible, databaseChromeVisible, agentCliVisible, issuesChromeVisible]);
 
   const personalNav = useMemo(
     () => nav.filter((n) => n.group === "personal"),
@@ -1678,6 +1687,8 @@ export function SettingsPage({
     onWinTaskbarOverlay,
     launchAtLogin,
     onLaunchAtLogin,
+    preventSleepWhileRunning,
+    onPreventSleepWhileRunning,
     windowAlwaysOnTop,
     onWindowAlwaysOnTop,
     notifyOnTurnDone,
@@ -2026,11 +2037,12 @@ export function SettingsPage({
         {section === "atlas" && (
           <>
             <AtlasSection />
-            <FleetListenCard />
+            {fleetChromeVisible ? <FleetListenCard /> : null}
           </>
         )}
         {section === "database" && databaseChromeVisible && <DatabaseSection />}
         {section === "wiki" && wikiChromeVisible && <WikiSection />}
+        {section === "issues" && issuesChromeVisible && <IssueBoardSettings />}
         {section === "agent_cli" && agentCliVisible && <AgentCliSection />}
         {section === "shortcuts" && <ShortcutsSection />}
         {section === "about" && <AboutSection />}

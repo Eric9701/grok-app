@@ -40,7 +40,9 @@ pub fn resolve(explicit: Option<&str>, resource_dir: Option<&Path>) -> Option<Pa
 }
 
 fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var(key).ok().and_then(|value| existing_file(value.trim()).map(PathBuf::from))
+    std::env::var(key)
+        .ok()
+        .and_then(|value| existing_file(value.trim()).map(PathBuf::from))
 }
 
 fn existing_file(path: &str) -> Option<&str> {

@@ -1,7 +1,7 @@
 /**
  * Desktop feature mask from atlas-server.
  * Bit 0 (1) fleet, bit 1 (2) wiki, bit 2 (4) remote, bit 3 (8) agent CLI,
- * bit 4 (16) database.
+ * bit 4 (16) database, bit 5 (32) tasks.
  * Fetched once at startup, again after a successful login or account switch.
  * The host returns 0 when the request fails. This module does the same.
  */
@@ -68,6 +68,7 @@ export function useFeatureMask(): {
   remote: boolean;
   agentCli: boolean;
   database: boolean;
+  issues: boolean;
 } {
   const [local, setLocal] = useState(snap);
   useEffect(() => {
@@ -88,5 +89,6 @@ export function useFeatureMask(): {
     remote: featureBit(mask, 2),
     agentCli: featureBit(mask, 3),
     database: featureBit(mask, 4),
+    issues: featureBit(mask, 5),
   };
 }

@@ -17,6 +17,7 @@ export type SettingsSectionId =
   | "atlas"
   | "database"
   | "wiki"
+  | "issues"
   | "agent_cli"
   | "shortcuts"
   | "about";
@@ -32,6 +33,7 @@ export const SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = [
   "atlas",
   "database",
   "wiki",
+  "issues",
   "agent_cli",
   "remote_im",
   "shortcuts",
@@ -94,6 +96,7 @@ export type SettingsNavIcon =
   | "cloud"
   | "database"
   | "wiki"
+  | "issues"
   | "agents"
   | "keyboard"
   | "info";

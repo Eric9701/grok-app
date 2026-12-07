@@ -1,6 +1,6 @@
 /**
- * Provider balance probe honesty helpers.
- * Phase 1: DeepSeek official balance only — never invent amounts.
+ * Provider balance / plan probe honesty helpers.
+ * DeepSeek official balance and Kimi Coding usage. Never invent amounts.
  */
 
 export type ProviderBalanceErrorKind =
@@ -11,11 +11,27 @@ export type ProviderBalanceErrorKind =
   | "host_only"
   | "other";
 
-/** Whether this channel can call DeepSeek's official balance API. */
+/** Official Kimi Coding root: host plus a `/coding` path. Id alone does not match. */
+export function isKimiCodingPlanTarget(baseUrl?: string | null): boolean {
+  const raw = (baseUrl ?? "").trim();
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    if (host !== "api.kimi.com" && host !== "api.kimi.ai") return false;
+    const path = url.pathname.replace(/\/+$/, "").toLowerCase();
+    return path === "/coding" || path.startsWith("/coding/");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this channel can query DeepSeek balance or Kimi Coding usage. */
 export function supportsProviderBalance(opts: {
   providerId?: string | null;
   baseUrl?: string | null;
 }): boolean {
+  if (isKimiCodingPlanTarget(opts.baseUrl)) return true;
   const host = hostFromBaseUrl(opts.baseUrl);
   if (host === "api.deepseek.com" || host.endsWith(".api.deepseek.com")) {
     return true;

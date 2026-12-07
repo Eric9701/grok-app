@@ -119,6 +119,7 @@ function props(
     onNavigateAutomations: () => undefined,
     onNavigateKanban: () => undefined,
     onNavigateFleet: () => undefined,
+    onNavigateIssues: () => undefined,
     onNavigateRemoteIm: () => undefined,
     showUserMenu: false,
     setShowUserMenu: () => undefined,
@@ -164,7 +165,7 @@ it("shows compact remain beside the name and opens the user menu from the identi
   expect(
     document.querySelector(".sidebar__footer-remain")?.textContent,
   ).toBe("89%");
-  expect(screen.getByText("Ada")).toBeTruthy();
+  expect(screen.getByText("u1")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(onSettings).toHaveBeenCalledTimes(1);
@@ -219,6 +220,46 @@ it("shows DeepSeek balance beside the name when the custom route is active", () 
     document.querySelector(".sidebar__footer-remain")?.textContent,
   ).toBe("9.55 CNY");
   expect(screen.getByText("DeepSeek")).toBeTruthy();
+});
+
+it("shows Kimi Coding remaining beside the name when that route is active", () => {
+  render(
+    <WorkbenchSidebar
+      {...props({
+        customRouteActive: true,
+        activeCustomProvider: {
+          ...deepseekProvider(),
+          id: "kimi-coding",
+          name: "Kimi",
+          model: "kimi-for-coding",
+          baseUrl: "https://api.kimi.com/coding/v1",
+        },
+        providerBalanceCache: {
+          providerId: "kimi-coding",
+          fetchedAt: Date.now(),
+          result: {
+            kind: "plan",
+            provider: "kimi",
+            endpoint: "https://api.kimi.com/coding/v1/usages",
+            ok: true,
+            latencyMs: 8,
+            tiers: [
+              {
+                name: "five_hour",
+                remaining: "40",
+                limit: "100",
+                resetsAt: "2026-12-03T10:00:00Z",
+              },
+            ],
+          },
+        },
+      })}
+    />,
+  );
+
+  const remain = document.querySelector(".sidebar__footer-remain")?.textContent;
+  expect(remain).toContain("5-hour");
+  expect(remain).toContain("40%");
 });
 
 it("puts the full SuperGrok quota card at the top of the open user menu", () => {

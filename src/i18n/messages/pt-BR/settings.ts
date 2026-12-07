@@ -263,6 +263,8 @@ export const ptBRSettings = {
   "settings.winTaskbarOverlayDesc": "Quando um chat termina uma resposta em segundo plano, pintar uma contagem no botão da barra de tarefas do Windows (1–9 como dígito, 10+ como plus). Desligado por padrão. Independente do selo de não lidas do dock/bandeja. Sem efeito no macOS ou Linux.",
   "settings.launchAtLogin": "Iniciar ao entrar",
   "settings.launchAtLoginDesc": "Iniciar o Atlas automaticamente quando você entrar neste computador (itens de login do SO / Launch Agent no macOS). As tarefas agendadas só rodam enquanto o app está aberto ou na bandeja — iniciar ao entrar ajuda a retomá-las após o reboot. Não há um daemon em segundo plano separado.",
+  "settings.keepAwakeWhileRunning": "Manter acordado enquanto uma tarefa roda",
+  "settings.keepAwakeWhileRunningDesc": "Enquanto um turno de conversa, um agendamento, uma tarefa do quadro ou uma tarefa local da frota está em andamento, o computador não entra em suspensão por inatividade. A tela pode apagar. O bloqueio sai quando o turno termina ou o app espera a sua confirmação. Fechar a tampa ainda pode suspender. Ligado por padrão, na bateria e na tomada.",
   "settings.windowAlwaysOnTop": "Manter a janela no topo",
   "settings.windowAlwaysOnTopDesc": "Manter a janela do Atlas acima de outros apps. Desligado por padrão. Só no desktop.",
   "settings.reopenLastSession": "Reabrir o último chat na inicialização",

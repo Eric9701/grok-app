@@ -35,7 +35,10 @@ pub fn record(app: &AppHandle, mut body: Value) -> Result<ApprovalNotice, String
     }
     let notice = ApprovalNotice {
         id: id.clone(),
-        connection_id: body.get("connectionId").and_then(|v| v.as_str()).map(str::to_string),
+        connection_id: body
+            .get("connectionId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         connection_name: body
             .get("connectionName")
             .and_then(|v| v.as_str())
@@ -44,9 +47,19 @@ pub fn record(app: &AppHandle, mut body: Value) -> Result<ApprovalNotice, String
             .get("database")
             .and_then(|v| v.as_str())
             .map(str::to_string),
-        query: body.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        query_kind: body.get("queryKind").and_then(|v| v.as_str()).map(str::to_string),
-        created_at: body.get("createdAt").and_then(|v| v.as_str()).map(str::to_string),
+        query: body
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        query_kind: body
+            .get("queryKind")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        created_at: body
+            .get("createdAt")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
     };
     {
         let mut pending = PENDING.lock();

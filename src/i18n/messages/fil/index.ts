@@ -17,6 +17,7 @@ import { filAutomations } from "./automations";
 import { filFeatures } from "./features";
 import { filKanban } from "./kanban";
 import { filFleet } from "./fleet";
+import { filIssueBoard } from "./issueBoard";
 import { filWiki } from "./wiki";
 import { filDatabase } from "./database";
 import { filSettings } from "./settings";
@@ -49,6 +50,7 @@ export const fil: Record<MessageKey, string> = {
   ...filFeatures,
   ...filKanban,
   ...filFleet,
+  ...filIssueBoard,
   ...filWiki,
   ...filDatabase,
   ...filSettings,

@@ -113,6 +113,13 @@ export const SETTINGS_NAV: readonly SettingsNavDef[] = [
     tabs: [],
   },
   {
+    id: "issues",
+    icon: "issues",
+    labelKey: "settings.nav.issues",
+    group: "system",
+    tabs: [],
+  },
+  {
     id: "agent_cli",
     icon: "agents",
     labelKey: "settings.nav.agentCli",

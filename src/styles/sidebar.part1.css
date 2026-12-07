@@ -214,6 +214,7 @@ button:disabled {
 .perm-bar__btn:focus-visible,
 .ask-user-bar--collapsed:focus-visible,
 .ask-user-bar__minimize:focus-visible,
+.ask-user-bar__remaining:focus-visible,
 .modal-actions .btn:focus-visible,
 .modal-close:focus-visible {
   outline: 2px solid var(--border-focus, #6b8cff);

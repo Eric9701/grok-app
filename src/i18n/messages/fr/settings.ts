@@ -263,6 +263,8 @@ export const frSettings = {
   "settings.winTaskbarOverlayDesc": "Lorsqu’une conversation termine une réponse en arrière-plan, peindre un compteur sur le bouton de la barre des tâches Windows (1–9 en chiffre, 10+ en plus). Désactivé par défaut. Indépendant du badge de non lus du dock/tiroir. Sans effet sur macOS ou Linux.",
   "settings.launchAtLogin": "Lancer à la connexion",
   "settings.launchAtLoginDesc": "Démarrer Atlas automatiquement à l’ouverture de session de cet ordinateur (éléments de connexion OS / Launch Agent sur macOS). Les tâches planifiées ne s’exécutent que tant que l’app est ouverte ou dans le tiroir — lancer à la connexion aide à reprendre après un redémarrage. Il n’y a pas de démon d’arrière-plan séparé.",
+  "settings.keepAwakeWhileRunning": "Rester éveillé pendant une tâche",
+  "settings.keepAwakeWhileRunningDesc": "Pendant un tour de conversation, une planification, une tâche du tableau ou une tâche locale de flotte, l’ordinateur ne se met pas en veille pour inactivité. L’écran peut s’éteindre. Le verrou se lève à la fin du tour ou quand l’app attend votre confirmation. Fermer le capot peut quand même mettre en veille. Activé par défaut, sur batterie comme sur secteur.",
   "settings.windowAlwaysOnTop": "Garder la fenêtre au premier plan",
   "settings.windowAlwaysOnTopDesc": "Garder la fenêtre Atlas au-dessus des autres apps. Désactivé par défaut. Bureau uniquement.",
   "settings.reopenLastSession": "Rouvrir la dernière conversation au démarrage",

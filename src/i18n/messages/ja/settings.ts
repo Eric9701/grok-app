@@ -263,6 +263,8 @@ export const jaSettings = {
   "settings.winTaskbarOverlayDesc": "バックグラウンドでチャットの返信が終わると、Windows タスクバーボタンに件数を描きます（1–9 は数字、10+ はプラス）。既定はオフ。Dock/トレイの未読バッジとは独立しています。macOS と Linux では無効です。",
   "settings.launchAtLogin": "ログイン時に起動",
   "settings.launchAtLoginDesc": "このコンピュータにログインしたとき Atlas を自動起動します（OS のログイン項目 / macOS の Launch Agent）。スケジュールタスクはアプリが開いているかトレイにあるときだけ動きます — ログイン時起動は再起動後の再開に役立ちます。別のバックグラウンドデーモンはありません。",
+  "settings.keepAwakeWhileRunning": "作業中はスリープしない",
+  "settings.keepAwakeWhileRunningDesc": "チャットのターン、スケジュール、タスク帳、またはこのマシンのフリート作業の実行中は、コンピューターがアイドルでスリープしません。画面は消えてかまいません。ターンが終わるか、確認待ちになると解除します。ノートのふたを閉じるとスリープすることがあります。初期状態はオン。電源接続とバッテリーで同じです。",
   "settings.windowAlwaysOnTop": "ウィンドウを最前面に保つ",
   "settings.windowAlwaysOnTopDesc": "Atlas ウィンドウをほかのアプリの上に保ちます。既定はオフ。デスクトップのみ。",
   "settings.reopenLastSession": "起動時に最後のチャットを開く",

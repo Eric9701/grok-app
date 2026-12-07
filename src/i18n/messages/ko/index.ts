@@ -17,6 +17,7 @@ import { koAutomations } from "./automations";
 import { koFeatures } from "./features";
 import { koKanban } from "./kanban";
 import { koFleet } from "./fleet";
+import { koIssueBoard } from "./issueBoard";
 import { koWiki } from "./wiki";
 import { koDatabase } from "./database";
 import { koSettings } from "./settings";
@@ -49,6 +50,7 @@ export const ko: Record<MessageKey, string> = {
   ...koFeatures,
   ...koKanban,
   ...koFleet,
+  ...koIssueBoard,
   ...koWiki,
   ...koDatabase,
   ...koSettings,

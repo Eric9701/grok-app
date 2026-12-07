@@ -99,6 +99,7 @@ impl SessionManager {
         for a in bg_actions {
             self.apply_stall_tick_action(app, Some(a));
         }
+        self.sync_wake_lock();
     }
 
     /// Per-session stall tick decision (mutates session when healing).

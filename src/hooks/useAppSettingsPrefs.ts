@@ -79,6 +79,8 @@ export function useAppSettingsPrefs() {
   const [closeToTray, setCloseToTray] = useState(true);
   const [keepTrayForSchedules, setKeepTrayForSchedules] = useState(true);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
+  const [preventSleepWhileRunning, setPreventSleepWhileRunning] =
+    useState(true);
   const [notifyOnTurnDone, setNotifyOnTurnDone] = useState(true);
   const [notifyOnPermission, setNotifyOnPermission] = useState(true);
   const notifyPrefsRef = useRef({
@@ -149,6 +151,7 @@ export function useAppSettingsPrefs() {
     setCloseToTray(p.closeToTray);
     setKeepTrayForSchedules(p.keepTrayForSchedules);
     setLaunchAtLogin(p.launchAtLogin);
+    setPreventSleepWhileRunning(p.preventSleepWhileRunning);
     setNotifyOnTurnDone(p.notifyOnTurnDone);
     setNotifyOnPermission(p.notifyOnPermission);
     setLastSessionId(p.lastSessionId);
@@ -262,6 +265,8 @@ export function useAppSettingsPrefs() {
     setKeepTrayForSchedules,
     launchAtLogin,
     setLaunchAtLogin,
+    preventSleepWhileRunning,
+    setPreventSleepWhileRunning,
     notifyOnTurnDone,
     setNotifyOnTurnDone,
     notifyOnPermission,

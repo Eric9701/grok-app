@@ -6,6 +6,8 @@ export type FleetMachine = {
   agentId: string;
   online: boolean;
   local: boolean;
+  /** Last peer address seen for a remote worker. Empty for this machine. */
+  address?: string;
 };
 
 export type FleetStatus = {
@@ -100,6 +102,73 @@ export function fleetModels() {
 
 export function fleetCancel(id: string) {
   return invoke<void>("fleet_cancel", { id });
+}
+
+export type FleetConversation = {
+  id: string;
+  agentId: string;
+  cwd: string;
+  model: string;
+  remoteSessionId: string;
+  sessionStale: boolean;
+  title: string;
+  status: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+};
+
+export type FleetTranscriptEntry = {
+  turnId: string;
+  role: string;
+  text?: string;
+  step?: FleetStep | null;
+  failureReason?: string | null;
+};
+
+export type FleetConversationTrace = {
+  id: string;
+  agentId: string;
+  cwd: string;
+  model: string;
+  remoteSessionId: string;
+  sessionStale: boolean;
+  title: string;
+  status: string;
+  online: boolean;
+  waiting: boolean;
+  entries: FleetTranscriptEntry[];
+  liveSteps: FleetStep[];
+};
+
+export function fleetConversations() {
+  return invoke<FleetConversation[]>("fleet_conversations");
+}
+
+export function fleetConversationOpen(agentId: string, cwd?: string) {
+  return invoke<FleetConversation>("fleet_conversation_open", {
+    agentId,
+    cwd: cwd ?? null,
+  });
+}
+
+export function fleetConversationCreate(agentId: string, cwd: string) {
+  return invoke<FleetConversation>("fleet_conversation_create", { agentId, cwd });
+}
+
+export function fleetConversationSend(id: string, prompt: string, model: string) {
+  return invoke<FleetConversation>("fleet_conversation_send", { id, prompt, model });
+}
+
+export function fleetConversationTrace(id: string) {
+  return invoke<FleetConversationTrace>("fleet_conversation_trace", { id });
+}
+
+export function fleetMachineRemove(agentId: string) {
+  return invoke<void>("fleet_machine_remove", { agentId });
+}
+
+export function fleetWorkerModels(agentId: string) {
+  return invoke<FleetModels>("fleet_worker_models", { agentId });
 }
 
 export function fleetListenApply(

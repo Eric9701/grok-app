@@ -5,6 +5,7 @@ import "@/test/jsdomStubs";
 import { createT } from "@/i18n";
 import type { FleetTask } from "@/lib/api/fleet";
 import { FleetBoard } from "./FleetBoard";
+import { FleetConversation } from "./FleetConversation";
 import { preferredAgent } from "./pickAgent";
 
 afterEach(() => {
@@ -97,7 +98,7 @@ describe("FleetBoard", () => {
     expect(screen.getByText(tr("fleet.machinesEmpty"))).toBeTruthy();
   });
 
-  it("fills the machine name from a roster row", () => {
+  it("selects a remote row and the local row for the dispatch form", () => {
     const onAgentId = vi.fn();
     render(
       <FleetBoard
@@ -132,8 +133,18 @@ describe("FleetBoard", () => {
         onCloseTrace={() => {}}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /worker-2/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^worker-2/ }));
     expect(onAgentId).toHaveBeenCalledWith("worker-2");
+    expect(
+      screen.queryByRole("button", { name: tr("fleet.removeMachine", { agent: "local" }) }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: tr("fleet.removeMachine", { agent: "worker-2" }) }),
+    );
+    expect(screen.getByRole("dialog", { name: tr("fleet.removeTitle") })).toBeTruthy();
+    expect(onAgentId).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /本机/ }));
+    expect(onAgentId).toHaveBeenCalledWith("local");
   });
 
   it("marks a queued task that is waiting on the same machine", () => {
@@ -231,6 +242,101 @@ describe("FleetBoard", () => {
     expect(screen.getByText("grok-4.7")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: tr("fleet.modelRefresh") }));
     expect(onRefreshModels).toHaveBeenCalledOnce();
+  });
+
+  it("shows a user bubble, assistant markdown, and the waiting line", () => {
+    render(
+      <FleetConversation
+        tr={tr}
+        locale="zh"
+        trace={{
+          id: "c1",
+          agentId: "worker-2",
+          cwd: "/data/proj",
+          model: "",
+          remoteSessionId: "sess",
+          sessionStale: false,
+          title: "hello",
+          status: "running",
+          online: true,
+          waiting: true,
+          entries: [
+            { turnId: "t1", role: "user", text: "hello remote" },
+            {
+              turnId: "t1",
+              role: "assistant",
+              step: {
+                kind: "message",
+                text: "reply **ready**",
+              },
+            },
+          ],
+          liveSteps: [],
+        }}
+        draftCwd=""
+        models={[]}
+        modelId=""
+        modelsBusy={false}
+        modelsFromWorker={false}
+        busy={false}
+        onDraftCwd={() => {}}
+        onOpenCwd={() => {}}
+        onModelId={() => {}}
+        onRefreshModels={() => {}}
+        prompt=""
+        onPrompt={() => {}}
+        onSend={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const user = screen.getByText("hello remote");
+    expect(user.className).toContain("user-msg-body__text");
+    expect(user.closest(".lobe-chat-bubble")).toBeTruthy();
+    expect(screen.getByText("ready").tagName).toBe("STRONG");
+    expect(screen.getByText(tr("fleet.waiting"))).toBeTruthy();
+  });
+
+  it("hides the composer when a saved conversation is offline", () => {
+    render(
+      <FleetConversation
+        tr={tr}
+        locale="zh"
+        readOnly
+        trace={{
+          id: "c1",
+          agentId: "worker-2",
+          cwd: "/data/proj",
+          model: "",
+          remoteSessionId: "sess",
+          sessionStale: true,
+          title: "hello",
+          status: "offline",
+          online: false,
+          waiting: false,
+          entries: [{ turnId: "t1", role: "user", text: "hello remote" }],
+          liveSteps: [],
+        }}
+        draftCwd=""
+        models={[]}
+        modelId=""
+        modelsBusy={false}
+        modelsFromWorker={false}
+        busy={false}
+        onDraftCwd={() => {}}
+        onOpenCwd={() => {}}
+        onModelId={() => {}}
+        onRefreshModels={() => {}}
+        prompt="next"
+        onPrompt={() => {}}
+        onSend={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText(tr("fleet.offlineHistory"))).toBeTruthy();
+    expect(screen.getByText("hello remote")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: tr("fleet.send") })).toBeNull();
+    expect(screen.queryByText(tr("fleet.autoApprove"))).toBeNull();
+    expect(screen.queryByText(tr("fleet.sessionStale"))).toBeNull();
   });
 });
 

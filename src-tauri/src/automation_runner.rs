@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use chrono::{Datelike, Duration as ChronoDuration, Local, Utc, Weekday};
+use chrono::{Duration as ChronoDuration, Utc};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
@@ -568,75 +568,28 @@ pub fn is_due(auto: &Automation, now: chrono::DateTime<Utc>) -> bool {
     false
 }
 
+/// Chat schedules and the wiki session schedule both count as a reason to stay up.
+pub fn any_schedule_keep_alive(automation_enabled: bool, wiki_schedule_enabled: bool) -> bool {
+    automation_enabled || wiki_schedule_enabled
+}
+
 /// Next local wall-clock occurrence for the automation schedule.
 pub fn compute_next_run_at(
     auto: &Automation,
     after: chrono::DateTime<Utc>,
 ) -> Option<chrono::DateTime<Utc>> {
-    let (hour, minute) = parse_hhmm(&auto.time)?;
-    let local_after = after.with_timezone(&Local);
-    let freq = auto.frequency.to_ascii_lowercase();
-
-    // Search up to 14 days ahead for a matching slot.
-    for day_offset in 0..14 {
-        let day = local_after.date_naive() + ChronoDuration::days(day_offset);
-        let candidate = day
-            .and_hms_opt(hour, minute, 0)?
-            .and_local_timezone(Local)
-            .single()?;
-        if candidate <= local_after {
-            continue;
-        }
-        let wd = candidate.weekday();
-        let ok = match freq.as_str() {
-            "once" | "daily" => true,
-            "weekdays" => {
-                matches!(
-                    wd,
-                    Weekday::Mon | Weekday::Tue | Weekday::Wed | Weekday::Thu | Weekday::Fri
-                )
-            }
-            "weekly" => {
-                if auto.weekdays.is_empty() {
-                    true
-                } else {
-                    let js = weekday_to_js(wd);
-                    auto.weekdays.contains(&js)
-                }
-            }
-            _ => true,
-        };
-        if ok {
-            return Some(candidate.with_timezone(&Utc));
-        }
-    }
-    None
+    crate::schedule_clock::compute_next_run_at(
+        &crate::schedule_clock::WallClock {
+            frequency: auto.frequency.clone(),
+            time: auto.time.clone(),
+            weekdays: auto.weekdays.clone(),
+        },
+        after,
+    )
 }
 
-fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
-    let parts: Vec<_> = s.trim().split(':').collect();
-    if parts.len() < 2 {
-        return None;
-    }
-    let h: u32 = parts[0].parse().ok()?;
-    let m: u32 = parts[1].parse().ok()?;
-    if h > 23 || m > 59 {
-        return None;
-    }
-    Some((h, m))
-}
-
-fn weekday_to_js(wd: Weekday) -> u8 {
-    // JS: 0=Sun … 6=Sat
-    match wd {
-        Weekday::Sun => 0,
-        Weekday::Mon => 1,
-        Weekday::Tue => 2,
-        Weekday::Wed => 3,
-        Weekday::Thu => 4,
-        Weekday::Fri => 5,
-        Weekday::Sat => 6,
-    }
+fn parse_hhmm(text: &str) -> Option<(u32, u32)> {
+    crate::schedule_clock::parse_hhmm(text)
 }
 
 #[cfg(test)]
@@ -704,6 +657,16 @@ mod tests {
         assert!(!should_hide_to_tray_on_close(false, false, true));
         assert!(!should_hide_to_tray_on_close(false, true, false));
         assert!(should_hide_to_tray_on_close(false, true, true));
+        assert!(should_hide_to_tray_on_close(
+            false,
+            true,
+            any_schedule_keep_alive(false, true),
+        ));
+        assert!(!should_hide_to_tray_on_close(
+            false,
+            true,
+            any_schedule_keep_alive(false, false),
+        ));
     }
 
     #[test]

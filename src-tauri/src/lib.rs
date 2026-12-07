@@ -14,6 +14,8 @@ mod atlas_endpoints;
 
 mod atlas_relay_agent;
 mod fleet;
+mod issue_board;
+mod issue_board_bridge;
 mod pdf_text;
 mod tabularis;
 mod wiki;
@@ -61,6 +63,10 @@ mod app_update;
 mod audit_ledger;
 
 mod automation_runner;
+
+mod schedule_clock;
+
+mod wiki_schedule;
 
 mod batch_agents;
 
@@ -258,6 +264,8 @@ mod host_runtime;
 mod win_crash;
 
 mod updater;
+
+mod wake_lock;
 
 mod image_thumb;
 mod video_poster;
@@ -970,6 +978,12 @@ pub fn run() {
 
                 mgr.start_stream_stall_watchdog(app.handle().clone());
 
+                crate::wake_lock::set_enabled(
+                    crate::store::load_settings().prevent_sleep_while_running,
+                );
+                crate::session_manager::register_wake_source(&mgr);
+                mgr.sync_wake_lock();
+
                 // Prewarm competes with frontend probeCli (`grok --version`) if
                 // both spawn at t=0. Delay so first paint + gate probe win.
                 {
@@ -989,12 +1003,14 @@ pub fn run() {
                     automation_runner::start_oneshot(app.handle().clone(), mgr);
                 } else {
                     automation_runner::start(app.handle().clone(), mgr);
+                    wiki_schedule::start(app.handle().clone());
                 }
 
                 // PR monitors: poll mounted PRs while the process lives (tray
                 // included) and emit `pr-monitor://update` on real changes.
                 // Mounts are UI-driven and not persisted.
                 pr_monitor::start(app.handle().clone());
+                issue_board_bridge::start(app.handle().clone());
             }
 
             // LaunchAgent / helper / oneshot: open into tray so schedules fire without focus steal.
@@ -1155,6 +1171,7 @@ pub fn run() {
                 pet_window::persist_pet_window_pos(app);
 
                 crate::host_runtime::on_process_shutdown();
+                crate::wake_lock::clear();
                 crate::tabularis::lifecycle::stop_blocking(app);
 
                 if let Some(host) = app.try_state::<Arc<MirrorHost>>() {
@@ -1299,7 +1316,10 @@ pub(crate) fn handle_main_window_close(app: &tauri::AppHandle) {
     use tauri::{Emitter, Manager};
 
     let settings = store::load_settings();
-    let any_enabled = store::load_automations().iter().any(|a| a.enabled);
+    let any_enabled = automation_runner::any_schedule_keep_alive(
+        store::load_automations().iter().any(|a| a.enabled),
+        settings.wiki_session_schedule.enabled,
+    );
     let hide = automation_runner::should_hide_to_tray_on_close(
         settings.close_to_tray,
         settings.keep_tray_for_schedules,

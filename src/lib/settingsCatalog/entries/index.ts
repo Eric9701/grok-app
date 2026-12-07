@@ -3,6 +3,7 @@ import { ABOUT_ENTRIES } from "./about";
 import { AGENT_CLI_ENTRIES } from "./agentCli";
 import { ATLAS_ENTRIES } from "./atlas";
 import { DATABASE_ENTRIES } from "./database";
+import { ISSUE_ENTRIES } from "./issues";
 import { WIKI_ENTRIES } from "./wiki";
 import { FLEET_ENTRIES } from "./fleet";
 import { ACCOUNT_ENTRIES } from "./account";
@@ -33,6 +34,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   ...ATLAS_ENTRIES,
   ...DATABASE_ENTRIES,
   ...WIKI_ENTRIES,
+  ...ISSUE_ENTRIES,
   ...FLEET_ENTRIES,
   ...AGENT_CLI_ENTRIES,
   ...REMOTE_IM_ENTRIES,

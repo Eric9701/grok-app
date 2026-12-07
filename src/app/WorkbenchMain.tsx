@@ -5,6 +5,7 @@
  */
 import type { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 import { createPortal } from "react-dom";
+import { IssueRunNotice } from "@/issues/IssueRunNotice";
 import { Tip } from "@/components/ui/tooltip";
 import { OpenLocationButton } from "@/components/OpenLocationButton";
 import { AtlasCloudSlot } from "@/components/AtlasCloudPane";
@@ -16,6 +17,7 @@ import { BottomTerminalToggle } from "@/components/bottom-terminal/BottomTermina
 import { PaneToggleButton } from "@/components/PaneToggleButton";
 import {
   IconAttach,
+  IconClipboardList,
   IconClock,
   IconDatabase,
   IconDeviceDesktop,
@@ -179,6 +181,7 @@ export function WorkbenchMain(props: WorkbenchMainProps) {
 
   return (
     <>
+      <IssueRunNotice locale={locale} />
       {!phoneLayout ? (
         <PaneToggleButton
           side="left"
@@ -319,6 +322,17 @@ export function WorkbenchMain(props: WorkbenchMainProps) {
               ) : null}
               <h1 className="main__title" data-tauri-drag-region={dragRegion}>
                 {tr("fleet.title")}
+              </h1>
+            </>
+          ) : mainPane === "issues" && featureMask.issues ? (
+            <>
+              {!phoneLayout ? (
+                <span className="main__title-icon">
+                  <IconClipboardList size={16} />
+                </span>
+              ) : null}
+              <h1 className="main__title" data-tauri-drag-region={dragRegion}>
+                {tr("issueBoard.title")}
               </h1>
             </>
           ) : mainPane === "wiki" && featureMask.wiki ? (

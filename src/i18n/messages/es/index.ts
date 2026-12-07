@@ -17,6 +17,7 @@ import { esAutomations } from "./automations";
 import { esFeatures } from "./features";
 import { esKanban } from "./kanban";
 import { esFleet } from "./fleet";
+import { esIssueBoard } from "./issueBoard";
 import { esWiki } from "./wiki";
 import { esDatabase } from "./database";
 import { esSettings } from "./settings";
@@ -49,6 +50,7 @@ export const es: Record<MessageKey, string> = {
   ...esFeatures,
   ...esKanban,
   ...esFleet,
+  ...esIssueBoard,
   ...esWiki,
   ...esDatabase,
   ...esSettings,

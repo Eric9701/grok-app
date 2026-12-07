@@ -3,7 +3,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
-import { useGitDirtyStatus } from "./useGitDirtyStatus";
+import {
+  GIT_DIRTY_FOCUS_DEBOUNCE_MS,
+  GIT_DIRTY_POLL_BUSY_MS,
+  GIT_DIRTY_POLL_IDLE_MS,
+  shouldRunFocusGitRefresh,
+  useGitDirtyStatus,
+} from "./useGitDirtyStatus";
 
 vi.mock("@/lib/api", () => ({
   isTauri: () => true,
@@ -21,6 +27,7 @@ function dirtyFile(path: string) {
 describe("useGitDirtyStatus", () => {
   afterEach(() => {
     vi.clearAllMocks();
+    vi.useRealTimers();
   });
 
   it("summarizes dirty files for the bound project", async () => {
@@ -36,6 +43,9 @@ describe("useGitDirtyStatus", () => {
     });
     expect(result.current.gitDirtySummary?.count).toBe(2);
     expect(result.current.gitDirtySummary?.label).toContain("2");
+    expect(gitStatusMock).toHaveBeenCalledWith("/repo", {
+      includeUntracked: false,
+    });
   });
 
   it("clears to null when no project is bound", async () => {
@@ -70,5 +80,20 @@ describe("useGitDirtyStatus", () => {
     await vi.waitFor(() => {
       expect(onStatus).toHaveBeenCalledWith("/repo", raw);
     });
+  });
+
+  it("uses soft idle / busy poll cadences", () => {
+    expect(GIT_DIRTY_POLL_BUSY_MS).toBe(8_000);
+    expect(GIT_DIRTY_POLL_IDLE_MS).toBe(45_000);
+    expect(GIT_DIRTY_POLL_BUSY_MS).toBeLessThan(GIT_DIRTY_POLL_IDLE_MS);
+    expect(GIT_DIRTY_FOCUS_DEBOUNCE_MS).toBe(1_500);
+  });
+
+  it("focus refresh cooldown ignores flicker then allows later refresh", () => {
+    expect(shouldRunFocusGitRefresh(0, 10_000)).toBe(true);
+    expect(shouldRunFocusGitRefresh(10_000, 10_100)).toBe(false);
+    expect(
+      shouldRunFocusGitRefresh(10_000, 10_000 + GIT_DIRTY_FOCUS_DEBOUNCE_MS),
+    ).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import { trExtensions } from "./extensions";
 import { trFeatures } from "./features";
 import { trKanban } from "./kanban";
 import { trFleet } from "./fleet";
+import { trIssueBoard } from "./issueBoard";
 import { trWiki } from "./wiki";
 import { trDatabase } from "./database";
 import { trProject } from "./project";
@@ -42,6 +43,7 @@ export const tr: Record<MessageKey, string> = {
   ...trFeatures,
   ...trKanban,
   ...trFleet,
+  ...trIssueBoard,
   ...trWiki,
   ...trDatabase,
   ...trProject,

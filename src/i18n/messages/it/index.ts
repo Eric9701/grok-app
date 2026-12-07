@@ -17,6 +17,7 @@ import { itAutomations } from "./automations";
 import { itFeatures } from "./features";
 import { itKanban } from "./kanban";
 import { itFleet } from "./fleet";
+import { itIssueBoard } from "./issueBoard";
 import { itWiki } from "./wiki";
 import { itDatabase } from "./database";
 import { itSettings } from "./settings";
@@ -49,6 +50,7 @@ export const it: Record<MessageKey, string> = {
   ...itFeatures,
   ...itKanban,
   ...itFleet,
+  ...itIssueBoard,
   ...itWiki,
   ...itDatabase,
   ...itSettings,

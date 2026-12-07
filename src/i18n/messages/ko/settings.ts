@@ -265,6 +265,8 @@ export const koSettings = {
   "settings.winTaskbarOverlayDesc": "대화가 백그라운드에서 응답을 마치면 Windows 작업 표시줄 단추에 개수를 그립니다(1–9는 숫자, 10+는 더하기). 기본값은 끔. Dock/트레이 읽지 않음 배지와는 별개입니다. macOS와 Linux에서는 효과가 없습니다.",
   "settings.launchAtLogin": "로그인 시 실행",
   "settings.launchAtLoginDesc": "이 컴퓨터에 로그인할 때 Atlas을 자동으로 시작합니다(OS 로그인 항목 / macOS Launch Agent). 예약된 작업은 앱이 열려 있거나 트레이에 있을 때만 실행됩니다 — 로그인 시 실행은 재부팅 후 재개에 도움이 됩니다. 별도 백그라운드 데몬은 없습니다.",
+  "settings.keepAwakeWhileRunning": "작업 중에는 절전하지 않음",
+  "settings.keepAwakeWhileRunningDesc": "대화 턴, 예약, 작업 장부 또는 이 컴퓨터의 플릿 작업이 실행 중일 때 컴퓨터는 유휴 절전에 들어가지 않습니다. 화면은 꺼질 수 있습니다. 턴이 끝나거나 확인을 기다리면 잠금이 풀립니다. 노트북 덮개를 닫으면 여전히 절전될 수 있습니다. 기본값은 켜짐이며, 전원과 배터리가 같습니다.",
   "settings.windowAlwaysOnTop": "창을 항상 위",
   "settings.windowAlwaysOnTopDesc": "Atlas 창을 다른 앱 위에 유지합니다. 기본값은 꺼짐입니다. 데스크톱 전용.",
   "settings.reopenLastSession": "시작 시 마지막 대화 다시 열기",

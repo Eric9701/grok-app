@@ -64,6 +64,14 @@ describe("resolveWorkbenchHash", () => {
       kind: "pane",
       pane: "fleet",
     });
+    expect(resolveWorkbenchHash("#/issues")).toEqual({
+      kind: "pane",
+      pane: "issues",
+    });
+    expect(resolveWorkbenchHash("#/issues/board")).toEqual({
+      kind: "pane",
+      pane: "issues",
+    });
   });
 
   it("bare settings hash restores last route", () => {

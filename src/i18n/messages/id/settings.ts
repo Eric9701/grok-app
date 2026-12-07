@@ -263,6 +263,8 @@ export const idSettings = {
   "settings.winTaskbarOverlayDesc": "Saat obrolan menyelesaikan balasan di latar, tampilkan hitungan pada tombol taskbar Windows (1–9 sebagai angka, 10+ sebagai plus). Mati secara default. Terpisah dari lencana belum dibaca dock/baki. Tidak berpengaruh di macOS atau Linux.",
   "settings.launchAtLogin": "Jalankan saat masuk",
   "settings.launchAtLoginDesc": "Mulai Atlas secara otomatis saat Anda masuk ke komputer ini (item masuk OS / Launch Agent di macOS). Tugas terjadwal hanya berjalan saat aplikasi terbuka atau di baki — jalankan saat masuk membantu mereka dilanjutkan setelah reboot. Tidak ada daemon latar terpisah.",
+  "settings.keepAwakeWhileRunning": "Tetap terjaga saat tugas berjalan",
+  "settings.keepAwakeWhileRunningDesc": "Saat giliran obrolan, jadwal, tugas papan, atau tugas armada lokal sedang berjalan, komputer tidak tidur karena diam. Layar tetap boleh mati. Kunci dilepas saat giliran selesai atau aplikasi menunggu konfirmasi Anda. Menutup tutup laptop tetap bisa menidurkan mesin. Nyala secara bawaan, baik di baterai maupun di listrik.",
   "settings.windowAlwaysOnTop": "Jaga jendela di atas",
   "settings.windowAlwaysOnTopDesc": "Jaga jendela Atlas di atas aplikasi lain. Mati secara bawaan. Hanya desktop.",
   "settings.reopenLastSession": "Buka ulang obrolan terakhir saat mulai",

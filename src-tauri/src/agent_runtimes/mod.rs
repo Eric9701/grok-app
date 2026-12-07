@@ -3,6 +3,7 @@
 //! stream-json. Config lives in `agent-runtimes.json`.
 
 mod claude_settings;
+pub mod cursor_model;
 mod translate;
 
 use std::cell::RefCell;
@@ -464,17 +465,29 @@ pub async fn spawn_acp_pipe(
     cwd: &Path,
     app_session_id: Option<&str>,
 ) -> Result<AcpPipe, String> {
+    spawn_acp_pipe_with(profile, cwd, app_session_id, &[]).await
+}
+
+/// Same spawn as [`spawn_acp_pipe`], plus arguments appended after the CLI's own.
+/// Issue-board runs use this to pass Claude a per-run MCP file.
+pub async fn spawn_acp_pipe_with(
+    profile: &RuntimeProfile,
+    cwd: &Path,
+    app_session_id: Option<&str>,
+    extra_args: &[String],
+) -> Result<AcpPipe, String> {
     let mut profile = profile.clone();
     if profile.kind == "claude" && profile.model.trim().is_empty() {
         apply_claude_settings_model(&mut profile, cwd);
     }
     let binary = resolve_binary(&profile)?;
     let resume = app_session_id.and_then(cli_session_for);
-    let args = match profile.kind.as_str() {
+    let mut args = match profile.kind.as_str() {
         "atlas" => atlas_stdio_args(&profile.model),
         "cursor" => cursor_acp_args(),
         _ => stream_json_args(&profile, resume.as_deref()),
     };
+    args.extend(extra_args.iter().cloned());
     let mut cmd = Command::new(&binary);
     cmd.args(&args);
     if profile.kind == "atlas" {

@@ -186,7 +186,7 @@ Host must rebind both sides on every switch and before each ACP spawn (`prepare_
 | `providers_ping` | `GET {base}/models` RTT |
 | `providers_list_models` | Fetch remote model ids |
 | `providers_test_model` | Per-model probe: one tiny non-streaming inference request to `{base}/chat/completions` (\| `/responses` \| `/v1/messages` by `api_backend`); success = HTTP 2xx |
-| `providers_balance` | Account balance / plan probe (Phase 1: **DeepSeek only**) |
+| `providers_balance` | Remaining quota: DeepSeek balance, or Kimi Coding 5-hour / weekly / monthly usage |
 | `providers_cc_switch_scan` | Read-only scan of local **CC Switch** Grok Build providers |
 | `providers_cc_switch_import` | Import selected CC Switch rows into shared `~/.atlas/config.toml` |
 | `providers_atlas_model_add` | Append one `[model.<id>]` to shared `~/.atlas/config.toml`; reject a duplicate section id |
@@ -196,18 +196,20 @@ Host must rebind both sides on every switch and before each ACP spawn (`prepare_
 | `editors_list` | Detected local IDEs |
 | `open_in_editor` | Open path in chosen editor |
 
-### Balance probe (Phase 1: DeepSeek)
+### Balance / plan probe (DeepSeek and Kimi Coding)
 
-| Item | Detail |
-|------|--------|
-| When | Channel id/host is DeepSeek (`deepseek` / `api.deepseek.com`) — **not** DeepSeek models on OpenCode Go / 火山方舟 |
-| Endpoint | `GET https://api.deepseek.com/user/balance` (origin root; strip `/v1` from stored base) |
-| Auth | Bearer `api_key` from agent-home (or form draft) |
-| UI | Settings → Custom providers **Check balance** (full lines); expanded-sidebar pin chip `110.00 CNY` when active |
-| Cache | Session memory, 5 min TTL; refresh on UserMenu open / explicit button; no disk, no polling |
-| Honesty | Never invent `0.00` on failure; amounts stay **strings** |
+Both adapters share `providers_balance`, the sidebar footer, and the user-menu refresh. Session memory, 5 min TTL; refresh on UserMenu open or the explicit button; no disk, no polling. A failed refresh keeps the last successful snapshot and never invents `0.00` or `0%`.
 
-Wire shape (confirmed):
+| Item | DeepSeek | Kimi Coding |
+|------|----------|-------------|
+| When | Host is `api.deepseek.com` (or a subdomain), or the channel id is `deepseek` / `deepseek-*` / `*-deepseek`. An id match with a non-DeepSeek host still calls the official balance URL. Not DeepSeek models on OpenCode Go / 火山方舟 | Host is exactly `api.kimi.com` or `api.kimi.ai` **and** the path is `/coding` or starts with `/coding/`. A channel id that merely contains `kimi` does not match. Relays and `api.moonshot.cn` are unsupported |
+| Endpoint | `GET https://api.deepseek.com/user/balance` (origin root; strip `/v1` from stored base) | `GET {stored base}/usages` (trailing slash stripped). The host is not rewritten |
+| Auth | Bearer `api_key` from agent-home (or form draft). Empty key does not send a request | Same |
+| Result | `kind: "balance"`, currency rows as strings | `kind: "plan"`, tiers `five_hour` (from `limits[].detail`), `weekly` (from `usage`), and `monthly` (from `usages.limit_month_total`, or `limit_month_code` only when the total ratio is absent). A count tier missing `limit` or `remaining` is dropped. Monthly keeps the original `used_ratio` string and does not invent a request count |
+| UI | Settings → General → Available models shows `110.00 CNY` on the matching row, plus how long ago the probe ran. The sidebar chip and provider editor still show the amount when that channel is the active custom route | Settings → General → Available models shows each window as `5小时: 15%` with a countdown (`51m`, `1h8m`, `4d23h`) and the probe age (`1分钟前`). The percent is used, not remaining. Used ≥ 80% is red. A failed probe is a warning icon only. The sidebar chip still shows the remaining line when that channel is the active custom route |
+| Catalog | A row is probed by its `[model.<id>]` in agent-home, then `~/.atlas/config.toml`. `ENC(...)` is decrypted with the shared managed-model secret (SHA-256 of `atlas-managed-model-secret-v1`, or `ATLAS_MODEL_SECRET_KEY` / `ATLAS_ADMIN_MODEL_SECRET_KEY`) and used only as this probe's bearer. A failed decrypt is a missing key. The plaintext is not returned to the UI. Other models stay blank | Same |
+
+DeepSeek wire shape (confirmed):
 
 ```json
 {
@@ -223,7 +225,22 @@ Wire shape (confirmed):
 }
 ```
 
-Future providers (Coding Plan quotas, etc.) add adapters under the same `providers_balance` command.
+Kimi Coding wire shape (amounts may be strings or numbers; stored as strings):
+
+```json
+{
+  "limits": [
+    { "detail": { "limit": 100, "remaining": 40, "resetTime": "2026-12-03T10:00:00Z" } }
+  ],
+  "usage": { "limit": "1000", "remaining": 250, "resetTime": 1764756000 },
+  "usages": {
+    "limit_month_total": { "used_ratio": 0.1505, "reset_time": "2026-12-07T00:00:00Z" },
+    "limit_month_code": { "used_ratio": 0.9, "reset_time": "2026-12-07T00:00:00Z" }
+  }
+}
+```
+
+Further vendors add adapters under the same `providers_balance` command. Moonshot pay-as-you-go balance, Zhipu, MiniMax, and Volcengine Ark are not included.
 
 **Live apply (#376):** Do **not** only park the live agent (`session_disconnect`) after provider edits — parked processes keep old OIDC/`config.toml` in memory. Host `recycle_all_agents(..., "provider_route")` after route-affecting writes. Settings UI always clears “Saving…” in `finally` and soft-fails apply errors with a toast (config is already on disk).
 

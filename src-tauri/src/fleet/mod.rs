@@ -27,7 +27,8 @@ use protocol::{
     session_id_from_result, session_new_line, session_prompt_line, session_set_model_line,
     validate_listen, worker_command, InFrame, LineEvent, Step, DEFAULT_BIND, LOCAL_AGENT,
 };
-use schedule::{is_terminal, TaskRecord, GRACE_MS, MAX_TERMINAL};
+use schedule::{is_chat, is_terminal, take_terminal_chats, TaskRecord, GRACE_MS, MAX_TERMINAL};
+use store::{ConversationRecord, TranscriptEntry};
 
 const MAX_WORKERS: usize = 32;
 static RPC: AtomicU64 = AtomicU64::new(1);
@@ -38,14 +39,23 @@ struct WorkerSlot {
     stop: Arc<AtomicBool>,
 }
 
+struct WorkerModels {
+    models: Vec<protocol::ListedModel>,
+    current_model_id: String,
+}
+
 struct Hub {
     dir: PathBuf,
+    conv_dir: PathBuf,
     tasks: Vec<TaskRecord>,
+    conversations: Vec<ConversationRecord>,
     steps: HashMap<String, Vec<Step>>,
     dirty: HashSet<String>,
     cancel: HashMap<String, Arc<AtomicBool>>,
     kick: Arc<Notify>,
     workers: HashMap<String, WorkerSlot>,
+    last_address: HashMap<String, String>,
+    models_by_agent: HashMap<String, WorkerModels>,
     next_gen: u64,
     enabled: bool,
     saved_bind: String,
@@ -60,12 +70,16 @@ impl Hub {
     fn new() -> Self {
         Self {
             dir: store::tasks_dir(),
+            conv_dir: store::conversations_dir(),
             tasks: Vec::new(),
+            conversations: Vec::new(),
             steps: HashMap::new(),
             dirty: HashSet::new(),
             cancel: HashMap::new(),
             kick: Arc::new(Notify::new()),
             workers: HashMap::new(),
+            last_address: HashMap::new(),
+            models_by_agent: HashMap::new(),
             next_gen: 0,
             enabled: false,
             saved_bind: DEFAULT_BIND.into(),
@@ -176,6 +190,9 @@ async fn next_matching(
                         InFrame::Permission { id, option_id } => {
                             let _ = out.send(permission_result_line(id, &option_id));
                         }
+                        InFrame::Initialize { id } => {
+                            let _ = out.send(protocol::initialize_result_line(id));
+                        }
                         _ => {}
                     },
                     Some(LineEvent::Closed) | None => return Seen::Disconnected,
@@ -199,6 +216,8 @@ async fn drive(
     cancel: &AtomicBool,
     stop: &AtomicBool,
     initialize: bool,
+    resume_session: &str,
+    set_model: bool,
     on_step: &mut impl FnMut(Step),
     on_session: &mut impl FnMut(&str, &str),
 ) -> DriveEnd {
@@ -228,37 +247,42 @@ async fn drive(
     if cancel.load(Ordering::Relaxed) {
         return DriveEnd::Cancelled;
     }
-    let new_id = next_rpc();
-    if out.send(session_new_line(new_id, &task.cwd)).is_err() {
-        return DriveEnd::Disconnected;
-    }
-    let created = match next_matching(
-        out,
-        lines,
-        cancel,
-        stop,
-        new_id,
-        Some(Instant::now() + Duration::from_secs(30)),
-        on_step,
-    )
-    .await
-    {
-        Seen::Result(result) => result,
-        Seen::Error(message) => return env_failed(message),
-        Seen::Cancelled => return DriveEnd::Cancelled,
-        Seen::Disconnected => return DriveEnd::Disconnected,
-        Seen::TimedOut => return env_failed("session/new timed out"),
+    let (session_id, session_rpc) = if resume_session.is_empty() {
+        let new_id = next_rpc();
+        if out.send(session_new_line(new_id, &task.cwd)).is_err() {
+            return DriveEnd::Disconnected;
+        }
+        let created = match next_matching(
+            out,
+            lines,
+            cancel,
+            stop,
+            new_id,
+            Some(Instant::now() + Duration::from_secs(30)),
+            on_step,
+        )
+        .await
+        {
+            Seen::Result(result) => result,
+            Seen::Error(message) => return env_failed(message),
+            Seen::Cancelled => return DriveEnd::Cancelled,
+            Seen::Disconnected => return DriveEnd::Disconnected,
+            Seen::TimedOut => return env_failed("session/new timed out"),
+        };
+        let session_id = session_id_from_result(&created);
+        if session_id.is_empty() {
+            return env_failed("missing session id");
+        }
+        (session_id, new_id.to_string())
+    } else {
+        (resume_session.to_string(), "resume".into())
     };
-    let session_id = session_id_from_result(&created);
-    if session_id.is_empty() {
-        return env_failed("missing session id");
-    }
-    on_session(&session_id, &new_id.to_string());
+    on_session(&session_id, &session_rpc);
     if cancel.load(Ordering::Relaxed) {
         let _ = out.send(session_cancel_line(&session_id));
         return DriveEnd::Cancelled;
     }
-    if !task.model.is_empty() {
+    if set_model && !task.model.is_empty() {
         let set_id = next_rpc();
         if out
             .send(session_set_model_line(set_id, &session_id, &task.model))
@@ -369,44 +393,66 @@ fn cancel_flag(id: &str) -> Arc<AtomicBool> {
 
 fn apply_end(id: &str, end: DriveEnd) {
     let (dir, dropped) = with_hub(|h| {
-        let Some(task) = h.tasks.iter_mut().find(|task| task.id == id) else {
-            return (h.dir.clone(), Vec::new());
-        };
-        if is_terminal(&task.status) {
-            return (h.dir.clone(), Vec::new());
-        }
-        let now = now_ms();
-        match &end {
-            DriveEnd::Completed { session_id } => {
-                task.status = "completed".into();
-                if !session_id.is_empty() {
-                    task.session_id = session_id.clone();
+        let snap = {
+            let Some(task) = h.tasks.iter_mut().find(|task| task.id == id) else {
+                return (h.dir.clone(), Vec::new());
+            };
+            if is_terminal(&task.status) {
+                return (h.dir.clone(), Vec::new());
+            }
+            let now = now_ms();
+            match &end {
+                DriveEnd::Completed { session_id } => {
+                    task.status = "completed".into();
+                    if !session_id.is_empty() {
+                        task.session_id = session_id.clone();
+                    }
+                    task.finished_at_ms = Some(now);
+                    task.unreachable = false;
                 }
-                task.finished_at_ms = Some(now);
-                task.unreachable = false;
+                DriveEnd::Failed { reason, message } => {
+                    task.status = "failed".into();
+                    task.failure_reason = Some(reason.clone());
+                    task.error = Some(message.clone());
+                    task.finished_at_ms = Some(now);
+                    task.unreachable = false;
+                }
+                DriveEnd::Cancelled => {
+                    task.status = "cancelled".into();
+                    task.finished_at_ms = Some(now);
+                    task.unreachable = false;
+                }
+                DriveEnd::Disconnected => {
+                    task.unreachable = true;
+                    task.unreachable_at_ms = Some(now);
+                }
             }
-            DriveEnd::Failed { reason, message } => {
-                task.status = "failed".into();
-                task.failure_reason = Some(reason.clone());
-                task.error = Some(message.clone());
-                task.finished_at_ms = Some(now);
-                task.unreachable = false;
-            }
-            DriveEnd::Cancelled => {
-                task.status = "cancelled".into();
-                task.finished_at_ms = Some(now);
-                task.unreachable = false;
-            }
-            DriveEnd::Disconnected => {
-                task.unreachable = true;
-                task.unreachable_at_ms = Some(now);
-            }
-        }
-        let snap = task.clone();
+            task.clone()
+        };
+        let steps = h.steps.get(id).cloned().unwrap_or_default();
         let dir = h.dir.clone();
+        if is_chat(&snap) {
+            let finished = is_terminal(&snap.status);
+            fold_chat_turn(h, &snap, &steps, &end, finished);
+            if finished {
+                h.tasks.retain(|task| task.id != id);
+                h.steps.remove(id);
+                h.dirty.remove(id);
+                h.cancel.remove(id);
+                h.kick.notify_waiters();
+                return (dir, vec![id.to_string()]);
+            }
+            let _ = store::save_task(&dir, &snap);
+            if !steps.is_empty() {
+                let _ = store::write_steps(&dir, id, &steps);
+                h.dirty.remove(id);
+            }
+            h.kick.notify_waiters();
+            return (dir, Vec::new());
+        }
         let _ = store::save_task(&dir, &snap);
-        if let Some(steps) = h.steps.get(id) {
-            let _ = store::write_steps(&dir, id, steps);
+        if !steps.is_empty() {
+            let _ = store::write_steps(&dir, id, &steps);
             h.dirty.remove(id);
         }
         let dropped = if is_terminal(&snap.status) {
@@ -427,6 +473,143 @@ fn apply_end(id: &str, end: DriveEnd) {
     }
 }
 
+/// A finished conversation turn keeps its remote session only when the prompt
+/// completed. Failure, cancel, and disconnect make the next message open a
+/// new remote session instead of reusing a half-finished ACP call.
+fn apply_chat_end(conversation: &mut ConversationRecord, task: &TaskRecord, end: &DriveEnd) {
+    match end {
+        DriveEnd::Completed { session_id } => {
+            let kept = if !session_id.is_empty() {
+                session_id.clone()
+            } else {
+                task.session_id.clone()
+            };
+            if !kept.is_empty() {
+                conversation.remote_session_id = kept;
+            }
+            conversation.session_stale = false;
+            conversation.applied_model = task.model.clone();
+            conversation.status = "idle".into();
+        }
+        DriveEnd::Disconnected => {
+            conversation.session_stale = true;
+            conversation.status = "offline".into();
+        }
+        DriveEnd::Failed { .. } => {
+            conversation.session_stale = true;
+            conversation.status = "idle".into();
+        }
+        DriveEnd::Cancelled => {
+            if !task.session_id.is_empty() {
+                conversation.session_stale = true;
+            }
+            conversation.status = "idle".into();
+        }
+    }
+    conversation.updated_at_ms = now_ms();
+}
+
+fn fold_chat_turn(
+    h: &mut Hub,
+    task: &TaskRecord,
+    steps: &[Step],
+    end: &DriveEnd,
+    write_transcript: bool,
+) {
+    let Some(conversation_id) = task.conversation_id.clone() else {
+        return;
+    };
+    let Some(conversation) = h
+        .conversations
+        .iter_mut()
+        .find(|conversation| conversation.id == conversation_id)
+    else {
+        return;
+    };
+    apply_chat_end(conversation, task, end);
+    let saved = conversation.clone();
+    let conv_dir = h.conv_dir.clone();
+    let _ = store::save_conversation(&conv_dir, &saved);
+    if !write_transcript {
+        return;
+    }
+    let mut extra = Vec::new();
+    for step in steps {
+        extra.push(TranscriptEntry {
+            turn_id: task.id.clone(),
+            role: "assistant".into(),
+            text: String::new(),
+            step: Some(step.clone()),
+            failure_reason: None,
+        });
+    }
+    let failure = match end {
+        DriveEnd::Failed { reason, .. } => Some(reason.clone()),
+        DriveEnd::Cancelled => Some("cancelled".into()),
+        _ => None,
+    };
+    if let Some(reason) = failure {
+        extra.push(TranscriptEntry {
+            turn_id: task.id.clone(),
+            role: "failure".into(),
+            text: String::new(),
+            step: None,
+            failure_reason: Some(reason),
+        });
+    }
+    if !extra.is_empty() {
+        let _ = store::append_transcript(&conv_dir, &conversation_id, &extra);
+    }
+}
+
+/// Read the conversation at claim time. A stale or missing remote session
+/// starts with `session/new`. A model change on a live session sends
+/// `session/set_model` before the next prompt.
+fn chat_drive_plan(task: &TaskRecord) -> (String, bool) {
+    let set_if_model = !task.model.is_empty();
+    if !is_chat(task) {
+        return (String::new(), set_if_model);
+    }
+    let Some(conversation_id) = task.conversation_id.as_deref() else {
+        return (String::new(), set_if_model);
+    };
+    with_hub(|h| {
+        let Some(conversation) = h
+            .conversations
+            .iter()
+            .find(|conversation| conversation.id == conversation_id)
+        else {
+            return (String::new(), set_if_model);
+        };
+        if conversation.session_stale || conversation.remote_session_id.is_empty() {
+            return (String::new(), set_if_model);
+        }
+        let changed = set_if_model && task.model != conversation.applied_model;
+        (conversation.remote_session_id.clone(), changed)
+    })
+}
+
+fn stale_agent_conversations(agent_id: &str) {
+    with_hub(|h| {
+        let now = now_ms();
+        let conv_dir = h.conv_dir.clone();
+        for conversation in &mut h.conversations {
+            if conversation.agent_id != agent_id || conversation.remote_session_id.is_empty() {
+                continue;
+            }
+            if conversation.session_stale && conversation.status == "offline" {
+                continue;
+            }
+            conversation.session_stale = true;
+            if conversation.status != "running" {
+                conversation.status = "offline".into();
+            }
+            conversation.updated_at_ms = now;
+            let _ = store::save_conversation(&conv_dir, conversation);
+        }
+    });
+}
+
 async fn local_loop(stop: Arc<AtomicBool>) {
     let kick = with_hub(|h| h.kick.clone());
     loop {
@@ -442,6 +625,7 @@ async fn local_loop(stop: Arc<AtomicBool>) {
                     message: reason,
                 },
                 Ok(mut pipe) => {
+                    let _wake = crate::wake_lock::retain_hold("fleet-local");
                     let mut on_step = |step| note_step(&task_id, step);
                     let mut on_session =
                         |sid: &str, rpc: &str| mark_task_running(&task_id, sid, rpc);
@@ -452,6 +636,8 @@ async fn local_loop(stop: Arc<AtomicBool>) {
                         &cancel,
                         &stop,
                         true,
+                        "",
+                        !task.model.is_empty(),
                         &mut on_step,
                         &mut on_session,
                     )
@@ -471,22 +657,89 @@ async fn local_loop(stop: Arc<AtomicBool>) {
     with_hub(|h| h.local_running = false);
 }
 
+enum Handshake {
+    Ready(WorkerModels),
+    /// Socket is still open; `initialize` did not finish. `id` is the request
+    /// still in flight so a late result can complete it.
+    Pending {
+        id: u64,
+    },
+    Gone,
+}
+
+fn remember_worker_models(agent_id: &str, result: &Value) {
+    let (models, current_model_id) = models_from_acp_result(result);
+    with_hub(|h| {
+        h.models_by_agent.insert(
+            agent_id.to_string(),
+            WorkerModels {
+                models,
+                current_model_id,
+            },
+        );
+    });
+}
+
 async fn worker_loop(
     agent_id: &str,
     out: &mpsc::UnboundedSender<String>,
     lines: &mut mpsc::UnboundedReceiver<LineEvent>,
     stop: &AtomicBool,
+    mut initialized: bool,
 ) {
     let kick = with_hub(|h| h.kick.clone());
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        if !initialized {
+            match handshake(out, lines, stop).await {
+                Handshake::Ready(models) => {
+                    with_hub(|h| {
+                        h.models_by_agent.insert(agent_id.to_string(), models);
+                    });
+                    let _ = out.send(protocol::relay_ready_line());
+                    tracing::info!(target: "fleet", agent = %agent_id, "worker handshake ready");
+                    initialized = true;
+                }
+                Handshake::Gone => break,
+                Handshake::Pending { id } => {
+                    tracing::info!(target: "fleet", agent = %agent_id, "worker handshake still open");
+                    let mut late: Option<Value> = None;
+                    tokio::select! {
+                        _ = kick.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                        ev = lines.recv() => {
+                            match ev {
+                                Some(LineEvent::Closed) | None => break,
+                                Some(LineEvent::Line(line)) => match parse_incoming(&line) {
+                                    InFrame::Initialize { id: req } => {
+                                        let _ = out.send(protocol::initialize_result_line(req));
+                                    }
+                                    InFrame::Result { id: rid, result } if rid == id => {
+                                        late = Some(result);
+                                    }
+                                    _ => {}
+                                },
+                            }
+                        }
+                    }
+                    if let Some(result) = late {
+                        remember_worker_models(agent_id, &result);
+                        let _ = out.send(protocol::relay_ready_line());
+                        tracing::info!(target: "fleet", agent = %agent_id, "worker handshake ready");
+                        initialized = true;
+                    }
+                    continue;
+                }
+            }
+        }
         if let Some(task) = claim_for(agent_id) {
             let cancel = cancel_flag(&task.id);
             let task_id = task.id.clone();
             let mut on_step = |step| note_step(&task_id, step);
             let mut on_session = |sid: &str, rpc: &str| mark_task_running(&task_id, sid, rpc);
+            let (resume, set_model) = chat_drive_plan(&task);
             let end = drive(
                 &task,
                 out,
@@ -494,6 +747,8 @@ async fn worker_loop(
                 &cancel,
                 stop,
                 false,
+                &resume,
+                set_model,
                 &mut on_step,
                 &mut on_session,
             )
@@ -511,7 +766,12 @@ async fn worker_loop(
             ev = lines.recv() => {
                 match ev {
                     Some(LineEvent::Closed) | None => break,
-                    Some(LineEvent::Line(_)) => {}
+                    Some(LineEvent::Line(line)) => {
+                        if let protocol::InFrame::Initialize { id } = protocol::parse_incoming(&line)
+                        {
+                            let _ = out.send(protocol::initialize_result_line(id));
+                        }
+                    }
                 }
             }
         }
@@ -522,29 +782,37 @@ async fn handshake(
     out: &mpsc::UnboundedSender<String>,
     lines: &mut mpsc::UnboundedReceiver<LineEvent>,
     stop: &AtomicBool,
-) -> bool {
+) -> Handshake {
     let id = next_rpc();
     if out.send(initialize_line(id)).is_err() {
-        return false;
+        return Handshake::Gone;
     }
     let cancel = AtomicBool::new(false);
     let mut on_step = |_: Step| {};
-    matches!(
-        next_matching(
-            out,
-            lines,
-            &cancel,
-            stop,
-            id,
-            Some(Instant::now() + Duration::from_secs(30)),
-            &mut on_step,
-        )
-        .await,
-        Seen::Result(_)
+    match next_matching(
+        out,
+        lines,
+        &cancel,
+        stop,
+        id,
+        Some(Instant::now() + Duration::from_secs(30)),
+        &mut on_step,
     )
+    .await
+    {
+        Seen::Result(result) => {
+            let (models, current_model_id) = models_from_acp_result(&result);
+            Handshake::Ready(WorkerModels {
+                models,
+                current_model_id,
+            })
+        }
+        Seen::Disconnected => Handshake::Gone,
+        _ => Handshake::Pending { id },
+    }
 }
 
-pub(crate) async fn accept_worker(agent_id: String, socket: WebSocket) {
+pub(crate) async fn accept_worker(agent_id: String, address: String, socket: WebSocket) {
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (line_tx, mut line_rx) = mpsc::unbounded_channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -554,6 +822,9 @@ pub(crate) async fn accept_worker(agent_id: String, socket: WebSocket) {
         }
         h.next_gen = h.next_gen.saturating_add(1);
         let gen = h.next_gen;
+        if !address.is_empty() {
+            h.last_address.insert(agent_id.clone(), address);
+        }
         if let Some(old) = h.workers.insert(
             agent_id.clone(),
             WorkerSlot {
@@ -574,11 +845,14 @@ pub(crate) async fn accept_worker(agent_id: String, socket: WebSocket) {
     let pump = tokio::spawn(async move {
         ws_server::pump(socket, out_rx, line_tx, stop_pump).await;
     });
-    if handshake(&out_tx, &mut line_rx, &stop).await {
-        worker_loop(&agent_id, &out_tx, &mut line_rx, &stop).await;
+    stale_agent_conversations(&agent_id);
+    let still_ours = with_hub(|h| h.workers.get(&agent_id).map(|slot| slot.gen) == Some(gen));
+    if still_ours {
+        worker_loop(&agent_id, &out_tx, &mut line_rx, &stop, false).await;
     }
     stop.store(true, Ordering::Relaxed);
     drop(out_tx);
+    stale_agent_conversations(&agent_id);
     with_hub(|h| {
         if h.workers.get(&agent_id).map(|slot| slot.gen) == Some(gen) {
             h.workers.remove(&agent_id);
@@ -618,6 +892,7 @@ fn expire_now() {
             .collect();
         let now = now_ms();
         let created = schedule::expire_unreachable(&mut h.tasks, now, GRACE_MS);
+        let chats = take_terminal_chats(&mut h.tasks);
         let dropped = schedule::prune_terminal(&mut h.tasks, MAX_TERMINAL);
         let saves: Vec<TaskRecord> = h
             .tasks
@@ -629,11 +904,33 @@ fn expire_now() {
             })
             .cloned()
             .collect();
+        let mut chat_ids = Vec::new();
+        for task in chats {
+            let steps = h
+                .steps
+                .get(&task.id)
+                .cloned()
+                .unwrap_or_else(|| store::load_steps(&h.dir, &task.id));
+            let end = DriveEnd::Failed {
+                reason: task
+                    .failure_reason
+                    .clone()
+                    .unwrap_or_else(|| "runtime_offline".into()),
+                message: task.error.clone().unwrap_or_default(),
+            };
+            fold_chat_turn(h, &task, &steps, &end, true);
+            h.steps.remove(&task.id);
+            h.dirty.remove(&task.id);
+            h.cancel.remove(&task.id);
+            chat_ids.push(task.id);
+        }
         for id in &dropped {
             h.steps.remove(id);
             h.dirty.remove(id);
             h.cancel.remove(id);
         }
+        let mut dropped = dropped;
+        dropped.extend(chat_ids);
         (h.dir.clone(), saves, dropped, !created.is_empty())
     });
     for task in saves {
@@ -753,14 +1050,34 @@ pub async fn restore_and_listen() {
         return;
     }
     let dir = store::tasks_dir();
+    let conv_dir = store::conversations_dir();
     let mut tasks = store::load_tasks(&dir);
     schedule::mark_restored_unreachable(&mut tasks, now_ms());
+    let mut conversations = store::load_conversations(&conv_dir);
+    let interrupted: Vec<String> = tasks
+        .iter()
+        .filter(|task| is_chat(task) && task.unreachable)
+        .filter_map(|task| task.conversation_id.clone())
+        .collect();
+    for conversation in &mut conversations {
+        if conversation.status == "running" || interrupted.iter().any(|id| id == &conversation.id) {
+            conversation.session_stale = true;
+            conversation.status = "offline".into();
+            let _ = store::save_conversation(&conv_dir, conversation);
+        }
+    }
+    let finished_chats = take_terminal_chats(&mut tasks);
+    for task in &finished_chats {
+        let _ = store::delete_task_files(&dir, &task.id);
+    }
     for task in &tasks {
         let _ = store::save_task(&dir, task);
     }
     with_hub(|h| {
         h.dir = dir;
+        h.conv_dir = conv_dir;
         h.tasks = tasks;
+        h.conversations = conversations;
         h.local_running = true;
     });
     let stop = Arc::new(AtomicBool::new(false));
@@ -790,6 +1107,7 @@ pub struct MachineDto {
     pub agent_id: String,
     pub online: bool,
     pub local: bool,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -911,16 +1229,29 @@ pub fn fleet_status() -> FleetStatus {
                 ids.push(id.clone());
             }
         }
+        for conversation in &h.conversations {
+            if !ids.iter().any(|have| have == &conversation.agent_id) {
+                ids.push(conversation.agent_id.clone());
+            }
+        }
         let machines = ids
             .into_iter()
-            .map(|id| MachineDto {
-                online: if id == LOCAL_AGENT {
-                    h.local_running
+            .map(|id| {
+                let address = if id == LOCAL_AGENT {
+                    String::new()
                 } else {
-                    h.workers.contains_key(&id)
-                },
-                local: id == LOCAL_AGENT,
-                agent_id: id,
+                    h.last_address.get(&id).cloned().unwrap_or_default()
+                };
+                MachineDto {
+                    online: if id == LOCAL_AGENT {
+                        h.local_running
+                    } else {
+                        h.workers.contains_key(&id)
+                    },
+                    local: id == LOCAL_AGENT,
+                    address,
+                    agent_id: id,
+                }
             })
             .collect();
         FleetStatus {
@@ -938,6 +1269,7 @@ pub fn fleet_status() -> FleetStatus {
 pub fn fleet_tasks() -> Vec<TaskDto> {
     with_hub(|h| {
         let mut tasks = h.tasks.clone();
+        tasks.retain(|task| !is_chat(task));
         tasks.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
         tasks.iter().map(task_dto).collect()
     })
@@ -1100,31 +1432,48 @@ pub fn fleet_dispatch(
 #[tauri::command]
 pub fn fleet_cancel(id: String) -> Result<(), String> {
     let dropped = with_hub(|h| {
-        let task = h
-            .tasks
-            .iter_mut()
-            .find(|task| task.id == id)
-            .ok_or_else(|| "not_found".to_string())?;
-        if is_terminal(&task.status) {
-            return Err("already_finished".to_string());
-        }
-        if task.status == "queued" {
-            task.status = "cancelled".into();
-            task.finished_at_ms = Some(now_ms());
-            let snap = task.clone();
-            let _ = store::save_task(&h.dir, &snap);
-            let dropped = schedule::prune_terminal(&mut h.tasks, MAX_TERMINAL);
-            for dropped_id in &dropped {
-                h.steps.remove(dropped_id);
-                h.cancel.remove(dropped_id);
+        let queued = {
+            let task = h
+                .tasks
+                .iter_mut()
+                .find(|task| task.id == id)
+                .ok_or_else(|| "not_found".to_string())?;
+            if is_terminal(&task.status) {
+                return Err("already_finished".to_string());
             }
-            return Ok(dropped);
+            if task.status != "queued" {
+                None
+            } else {
+                task.status = "cancelled".into();
+                task.finished_at_ms = Some(now_ms());
+                Some(task.clone())
+            }
+        };
+        let Some(snap) = queued else {
+            h.cancel
+                .entry(id)
+                .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+                .store(true, Ordering::Relaxed);
+            return Ok(Vec::new());
+        };
+        let steps = h.steps.get(&snap.id).cloned().unwrap_or_default();
+        if is_chat(&snap) {
+            fold_chat_turn(h, &snap, &steps, &DriveEnd::Cancelled, true);
+        } else {
+            let _ = store::save_task(&h.dir, &snap);
         }
-        h.cancel
-            .entry(id)
-            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-            .store(true, Ordering::Relaxed);
-        Ok(Vec::new())
+        let chats = take_terminal_chats(&mut h.tasks);
+        let mut dropped = schedule::prune_terminal(&mut h.tasks, MAX_TERMINAL);
+        for chat in chats {
+            h.steps.remove(&chat.id);
+            h.cancel.remove(&chat.id);
+            dropped.push(chat.id);
+        }
+        for dropped_id in &dropped {
+            h.steps.remove(dropped_id);
+            h.cancel.remove(dropped_id);
+        }
+        Ok(dropped)
     })?;
     let dir = with_hub(|h| h.dir.clone());
     for dropped_id in dropped {
@@ -1154,10 +1503,382 @@ pub async fn fleet_listen_apply(
     Ok(restart_listener(enabled, bind, token, sample_agent_id).await)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationDto {
+    pub id: String,
+    pub agent_id: String,
+    pub cwd: String,
+    pub model: String,
+    pub remote_session_id: String,
+    pub session_stale: bool,
+    pub title: String,
+    pub status: String,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationTraceDto {
+    pub id: String,
+    pub agent_id: String,
+    pub cwd: String,
+    pub model: String,
+    pub remote_session_id: String,
+    pub session_stale: bool,
+    pub title: String,
+    pub status: String,
+    pub online: bool,
+    pub waiting: bool,
+    pub entries: Vec<TranscriptEntry>,
+    pub live_steps: Vec<Step>,
+}
+
+fn conversation_dto(conversation: &ConversationRecord) -> ConversationDto {
+    ConversationDto {
+        id: conversation.id.clone(),
+        agent_id: conversation.agent_id.clone(),
+        cwd: conversation.cwd.clone(),
+        model: conversation.model.clone(),
+        remote_session_id: conversation.remote_session_id.clone(),
+        session_stale: conversation.session_stale,
+        title: conversation.title.clone(),
+        status: conversation.status.clone(),
+        created_at_ms: conversation.created_at_ms,
+        updated_at_ms: conversation.updated_at_ms,
+    }
+}
+
+fn latest_conversation<'a>(
+    items: &'a [ConversationRecord],
+    agent: &str,
+    cwd: Option<&str>,
+) -> Option<&'a ConversationRecord> {
+    items
+        .iter()
+        .filter(|conversation| {
+            conversation.agent_id == agent && cwd.map(|cwd| conversation.cwd == cwd).unwrap_or(true)
+        })
+        .max_by_key(|conversation| conversation.updated_at_ms)
+}
+
+fn blank_conversation(agent_id: String) -> ConversationDto {
+    ConversationDto {
+        id: String::new(),
+        agent_id,
+        cwd: String::new(),
+        model: String::new(),
+        remote_session_id: String::new(),
+        session_stale: false,
+        title: String::new(),
+        status: "idle".into(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }
+}
+
+#[tauri::command]
+pub fn fleet_conversations() -> Vec<ConversationDto> {
+    with_hub(|h| {
+        let mut items = h.conversations.clone();
+        items.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        items.iter().map(conversation_dto).collect()
+    })
+}
+
+/// Open the newest conversation for a remote machine. An empty cwd returns
+/// that conversation, or a blank draft when the machine has none yet.
+/// A cwd creates one when that directory has no conversation.
+#[tauri::command]
+pub fn fleet_conversation_open(
+    agent_id: String,
+    cwd: Option<String>,
+) -> Result<ConversationDto, String> {
+    let agent = protocol::remote_agent_id(&agent_id).map_err(|_| "empty_agent".to_string())?;
+    let cwd = cwd.unwrap_or_default();
+    let cwd = cwd.trim().to_string();
+    with_hub(|h| {
+        if cwd.is_empty() {
+            if let Some(conversation) = latest_conversation(&h.conversations, &agent, None) {
+                return Ok(conversation_dto(conversation));
+            }
+            return Ok(blank_conversation(agent));
+        }
+        if !remote_cwd_ok(&cwd) {
+            return Err("cwd_not_absolute".into());
+        }
+        if let Some(conversation) =
+            latest_conversation(&h.conversations, &agent, Some(cwd.as_str()))
+        {
+            return Ok(conversation_dto(conversation));
+        }
+        let now = now_ms();
+        let conversation = ConversationRecord {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            agent_id: agent,
+            cwd,
+            model: String::new(),
+            remote_session_id: String::new(),
+            session_stale: false,
+            applied_model: String::new(),
+            title: String::new(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            status: "idle".into(),
+        };
+        store::save_conversation(&h.conv_dir, &conversation)?;
+        let dto = conversation_dto(&conversation);
+        h.conversations.push(conversation);
+        Ok(dto)
+    })
+}
+
+/// Always starts a new conversation. An existing directory match stays as history.
+#[tauri::command]
+pub fn fleet_conversation_create(agent_id: String, cwd: String) -> Result<ConversationDto, String> {
+    let agent = protocol::remote_agent_id(&agent_id).map_err(|_| "empty_agent".to_string())?;
+    let cwd = cwd.trim().to_string();
+    if !remote_cwd_ok(&cwd) {
+        return Err("cwd_not_absolute".into());
+    }
+    with_hub(|h| {
+        if !h.workers.contains_key(&agent) {
+            return Err("machine_offline".into());
+        }
+        let now = now_ms();
+        let conversation = ConversationRecord {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            agent_id: agent,
+            cwd,
+            model: String::new(),
+            remote_session_id: String::new(),
+            session_stale: false,
+            applied_model: String::new(),
+            title: String::new(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            status: "idle".into(),
+        };
+        store::save_conversation(&h.conv_dir, &conversation)?;
+        let dto = conversation_dto(&conversation);
+        h.conversations.push(conversation);
+        Ok(dto)
+    })
+}
+
+#[tauri::command]
+pub fn fleet_conversation_send(
+    id: String,
+    prompt: String,
+    model: String,
+) -> Result<ConversationDto, String> {
+    let model = normalize_model_id(&model).map_err(|_| "invalid_model".to_string())?;
+    let prompt = prompt.trim().to_string();
+    if prompt.is_empty() {
+        return Err("empty_prompt".into());
+    }
+    if id.trim().is_empty() {
+        return Err("not_found".into());
+    }
+    with_hub(|h| {
+        let now = now_ms();
+        let task_id = uuid::Uuid::new_v4().simple().to_string();
+        let (agent_id, cwd, title) = {
+            let conversation = h
+                .conversations
+                .iter_mut()
+                .find(|conversation| conversation.id == id)
+                .ok_or_else(|| "not_found".to_string())?;
+            if !remote_cwd_ok(&conversation.cwd) {
+                return Err("cwd_not_absolute".into());
+            }
+            if !h.workers.contains_key(&conversation.agent_id) {
+                return Err("machine_offline".into());
+            }
+            conversation.model = model.clone();
+            conversation.status = "running".into();
+            conversation.updated_at_ms = now;
+            if conversation.title.is_empty() {
+                conversation.title = preview_text(&prompt);
+            }
+            (
+                conversation.agent_id.clone(),
+                conversation.cwd.clone(),
+                conversation.title.clone(),
+            )
+        };
+        let mut task = schedule::new_task(&task_id, &agent_id, &cwd, &prompt, now);
+        task.kind = "chat".into();
+        task.conversation_id = Some(id.clone());
+        task.model = model;
+        let conversation = h
+            .conversations
+            .iter()
+            .find(|conversation| conversation.id == id)
+            .cloned()
+            .ok_or_else(|| "not_found".to_string())?;
+        store::save_conversation(&h.conv_dir, &conversation)?;
+        store::append_transcript(
+            &h.conv_dir,
+            &id,
+            &[TranscriptEntry {
+                turn_id: task_id,
+                role: "user".into(),
+                text: prompt,
+                step: None,
+                failure_reason: None,
+            }],
+        )?;
+        let _ = store::save_task(&h.dir, &task);
+        h.tasks.push(task);
+        h.kick.notify_waiters();
+        Ok(ConversationDto {
+            title,
+            ..conversation_dto(&conversation)
+        })
+    })
+}
+
+#[tauri::command]
+pub fn fleet_conversation_trace(id: String) -> Result<ConversationTraceDto, String> {
+    let packed = with_hub(|h| {
+        let conversation = h
+            .conversations
+            .iter()
+            .find(|conversation| conversation.id == id)?
+            .clone();
+        let live_task = h.tasks.iter().find(|task| {
+            task.conversation_id.as_deref() == Some(id.as_str()) && !is_terminal(&task.status)
+        });
+        let live_task_id = live_task.map(|task| task.id.clone());
+        let live_steps = live_task_id
+            .as_ref()
+            .and_then(|task_id| h.steps.get(task_id).cloned());
+        let queued = h.tasks.iter().any(|task| {
+            task.conversation_id.as_deref() == Some(id.as_str()) && task.status == "queued"
+        });
+        let waiting = queued && schedule::agent_busy(&h.tasks, &conversation.agent_id);
+        let online = h.workers.contains_key(&conversation.agent_id);
+        Some((
+            conversation,
+            live_steps,
+            live_task_id,
+            waiting,
+            online,
+            h.dir.clone(),
+            h.conv_dir.clone(),
+        ))
+    })
+    .ok_or_else(|| "not_found".to_string())?;
+    let (conversation, live_steps, live_task_id, waiting, online, dir, conv_dir) = packed;
+    let entries = store::load_transcript(&conv_dir, &conversation.id);
+    let live_steps = live_steps.unwrap_or_else(|| {
+        live_task_id
+            .as_deref()
+            .map(|task_id| store::load_steps(&dir, task_id))
+            .unwrap_or_default()
+    });
+    Ok(ConversationTraceDto {
+        id: conversation.id,
+        agent_id: conversation.agent_id,
+        cwd: conversation.cwd,
+        model: conversation.model,
+        remote_session_id: conversation.remote_session_id,
+        session_stale: conversation.session_stale,
+        title: conversation.title,
+        status: conversation.status,
+        online,
+        waiting,
+        entries,
+        live_steps,
+    })
+}
+
+/// Drop one remote machine from this computer's roster.
+///
+/// Tasks and conversations stored here are deleted. An open socket is told
+/// to stop, so the row disappears until that worker connects again.
+#[tauri::command]
+pub fn fleet_machine_remove(agent_id: String) -> Result<(), String> {
+    let agent = match protocol::remote_agent_id(&agent_id) {
+        Ok(id) => id,
+        Err(err) if err.contains("reserved") => return Err("local_agent".into()),
+        Err(_) => return Err("empty_agent".into()),
+    };
+    let (dir, conv_dir, task_ids, conversation_ids) = with_hub(|h| {
+        if let Some(slot) = h.workers.remove(&agent) {
+            slot.stop.store(true, Ordering::Relaxed);
+        }
+        h.last_address.remove(&agent);
+        h.models_by_agent.remove(&agent);
+        let task_ids: Vec<String> = h
+            .tasks
+            .iter()
+            .filter(|task| task.agent_id == agent)
+            .map(|task| task.id.clone())
+            .collect();
+        for id in &task_ids {
+            if let Some(flag) = h.cancel.get(id) {
+                flag.store(true, Ordering::Relaxed);
+            }
+            h.steps.remove(id);
+            h.dirty.remove(id);
+            h.cancel.remove(id);
+        }
+        h.tasks.retain(|task| task.agent_id != agent);
+        let conversation_ids: Vec<String> = h
+            .conversations
+            .iter()
+            .filter(|conversation| conversation.agent_id == agent)
+            .map(|conversation| conversation.id.clone())
+            .collect();
+        h.conversations
+            .retain(|conversation| conversation.agent_id != agent);
+        h.kick.notify_waiters();
+        (
+            h.dir.clone(),
+            h.conv_dir.clone(),
+            task_ids,
+            conversation_ids,
+        )
+    });
+    for id in task_ids {
+        store::delete_task_files(&dir, &id);
+    }
+    for id in conversation_ids {
+        store::delete_conversation_files(&conv_dir, &id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn fleet_worker_models(agent_id: String) -> Result<FleetModelsDto, String> {
+    let agent = protocol::remote_agent_id(&agent_id).map_err(|_| "empty_agent".to_string())?;
+    Ok(with_hub(|h| {
+        h.models_by_agent
+            .get(&agent)
+            .map(|listed| models_dto(listed.models.clone(), listed.current_model_id.clone()))
+            .unwrap_or_else(|| models_dto(Vec::new(), String::new()))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn remove_rejects_this_machine() {
+        assert_eq!(
+            fleet_machine_remove("local".into()).unwrap_err(),
+            "local_agent"
+        );
+        assert_eq!(
+            fleet_machine_remove("  ".into()).unwrap_err(),
+            "empty_agent"
+        );
+    }
 
     #[test]
     fn dispatch_rejects_relative_cwd_without_touching_disk() {
@@ -1225,6 +1946,8 @@ mod tests {
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             true,
+            "",
+            !task.model.is_empty(),
             &mut on_step,
             &mut on_session,
         )
@@ -1253,6 +1976,8 @@ mod tests {
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             true,
+            "",
+            !task.model.is_empty(),
             &mut on_step,
             &mut on_session,
         )
@@ -1284,6 +2009,8 @@ mod tests {
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             true,
+            "",
+            !task.model.is_empty(),
             &mut on_step,
             &mut on_session,
         )
@@ -1342,5 +2069,186 @@ mod tests {
             }
         });
         (out_tx, line_rx)
+    }
+
+    #[tokio::test]
+    async fn resumed_chat_skips_session_new() {
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        let (out_tx, mut line_rx) = scripted_cli(methods.clone(), false);
+        let mut task = schedule::new_task("t", "box", "/data/proj", "again", 1);
+        task.kind = "chat".into();
+        task.model = "grok-4.7".into();
+        let mut on_step = |_: Step| {};
+        let mut on_session = |_: &str, _: &str| {};
+        let end = drive(
+            &task,
+            &out_tx,
+            &mut line_rx,
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+            false,
+            "sess-keep",
+            false,
+            &mut on_step,
+            &mut on_session,
+        )
+        .await;
+        match end {
+            DriveEnd::Completed { session_id } => assert_eq!(session_id, "sess-keep"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(methods.lock().unwrap().as_slice(), ["session/prompt"]);
+    }
+
+    #[tokio::test]
+    async fn resumed_model_change_sets_model_without_session_new() {
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        let (out_tx, mut line_rx) = scripted_cli(methods.clone(), false);
+        let mut task = schedule::new_task("t", "box", "/data/proj", "again", 1);
+        task.kind = "chat".into();
+        task.model = "grok-4.7".into();
+        let mut on_step = |_: Step| {};
+        let mut on_session = |_: &str, _: &str| {};
+        let end = drive(
+            &task,
+            &out_tx,
+            &mut line_rx,
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+            false,
+            "sess-keep",
+            true,
+            &mut on_step,
+            &mut on_session,
+        )
+        .await;
+        assert!(matches!(end, DriveEnd::Completed { .. }));
+        assert_eq!(
+            methods.lock().unwrap().as_slice(),
+            ["session/set_model", "session/prompt"]
+        );
+    }
+
+    #[tokio::test]
+    async fn resumed_prompt_disconnect_does_not_open_another_session() {
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+        let (line_tx, mut line_rx) = mpsc::unbounded_channel();
+        let methods_bg = methods.clone();
+        tokio::spawn(async move {
+            while let Some(line) = out_rx.recv().await {
+                let value: Value = serde_json::from_str(&line).unwrap();
+                let method = value
+                    .get("method")
+                    .and_then(|item| item.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if method.is_empty() {
+                    continue;
+                }
+                methods_bg.lock().unwrap().push(method.clone());
+                if method == "session/prompt" {
+                    let _ = line_tx.send(LineEvent::Closed);
+                    break;
+                }
+            }
+        });
+        let task = schedule::new_task("t", "box", "/data/proj", "again", 1);
+        let mut on_step = |_: Step| {};
+        let mut on_session = |_: &str, _: &str| {};
+        let end = drive(
+            &task,
+            &out_tx,
+            &mut line_rx,
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+            false,
+            "sess-keep",
+            false,
+            &mut on_step,
+            &mut on_session,
+        )
+        .await;
+        assert!(matches!(end, DriveEnd::Disconnected));
+        assert_eq!(methods.lock().unwrap().as_slice(), ["session/prompt"]);
+    }
+
+    #[test]
+    fn prompt_failure_and_disconnect_stale_the_remote_session() {
+        let mut conversation = ConversationRecord {
+            id: "c".into(),
+            agent_id: "box".into(),
+            cwd: "/data/proj".into(),
+            model: "grok".into(),
+            remote_session_id: "sess".into(),
+            session_stale: false,
+            applied_model: "grok".into(),
+            title: String::new(),
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            status: "running".into(),
+        };
+        let mut task = schedule::new_task("t", "box", "/data/proj", "again", 2);
+        task.model = "other".into();
+        task.session_id = "sess".into();
+        apply_chat_end(
+            &mut conversation,
+            &task,
+            &DriveEnd::Failed {
+                reason: "prompt_failed".into(),
+                message: "no".into(),
+            },
+        );
+        assert!(conversation.session_stale);
+        assert_eq!(conversation.status, "idle");
+        assert_eq!(conversation.applied_model, "grok");
+
+        conversation.session_stale = false;
+        conversation.status = "running".into();
+        apply_chat_end(&mut conversation, &task, &DriveEnd::Disconnected);
+        assert!(conversation.session_stale);
+        assert_eq!(conversation.status, "offline");
+
+        apply_chat_end(
+            &mut conversation,
+            &task,
+            &DriveEnd::Completed {
+                session_id: "sess-2".into(),
+            },
+        );
+        assert!(!conversation.session_stale);
+        assert_eq!(conversation.remote_session_id, "sess-2");
+        assert_eq!(conversation.applied_model, "other");
+        assert_eq!(conversation.status, "idle");
+
+        conversation.remote_session_id = "sess-2".into();
+        conversation.session_stale = false;
+        task.session_id.clear();
+        apply_chat_end(&mut conversation, &task, &DriveEnd::Cancelled);
+        assert!(!conversation.session_stale);
+        assert_eq!(conversation.remote_session_id, "sess-2");
+
+        task.session_id = "sess-2".into();
+        apply_chat_end(&mut conversation, &task, &DriveEnd::Cancelled);
+        assert!(conversation.session_stale);
+    }
+
+    #[test]
+    fn conversation_open_rejects_a_relative_cwd() {
+        let err = fleet_conversation_open("box".into(), Some("relative/path".into())).unwrap_err();
+        assert_eq!(err, "cwd_not_absolute");
+    }
+
+    #[test]
+    fn conversation_create_rejects_a_relative_cwd() {
+        let err = fleet_conversation_create("box".into(), "relative/path".into()).unwrap_err();
+        assert_eq!(err, "cwd_not_absolute");
+    }
+
+    #[test]
+    fn conversation_create_rejects_an_offline_machine() {
+        let err =
+            fleet_conversation_create("missing-worker".into(), "/data/proj".into()).unwrap_err();
+        assert_eq!(err, "machine_offline");
     }
 }

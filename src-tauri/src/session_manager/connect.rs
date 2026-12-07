@@ -2447,7 +2447,10 @@ async fn apply_connected_model(
         ConnectedModelSource::Catalog => {}
     }
     let catalog = crate::models_catalog::list_available_models();
-    let model = catalog.models.iter().find(|model| model.id == session_model);
+    let model = catalog
+        .models
+        .iter()
+        .find(|model| model.id == session_model);
     let staged = crate::models_catalog::staged_context_window(
         model,
         *mgr.pending_context_window.lock(),

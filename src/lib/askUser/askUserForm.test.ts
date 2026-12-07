@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AskUserQuestionItem } from "../session";
 import {
+  askUserAnsweredCount,
   askUserBarHeading,
   askUserBuildAnswers,
   askUserCanSubmit,
@@ -8,6 +9,7 @@ import {
   askUserQuestionKey,
   askUserShowFreeHint,
   askUserVisibleDescription,
+  fillAskUserCopy,
 } from "./askUserForm";
 
 const q = (
@@ -37,6 +39,28 @@ describe("askUserCanSubmit", () => {
     expect(askUserCanSubmit([choice], {}, {})).toBe(false);
     expect(askUserCanSubmit([choice], { Pick: ["a"] }, {})).toBe(true);
     expect(askUserCanSubmit([choice], {}, { Pick: " other " })).toBe(true);
+  });
+
+  it("counts answered questions and stays blocked while any remain", () => {
+    const second = q({
+      question: "Later",
+      options: [{ id: "b", label: "B" }],
+    });
+    expect(askUserAnsweredCount([choice, second], {}, {})).toBe(0);
+    expect(askUserAnsweredCount([choice, second], { Pick: ["a"] }, {})).toBe(1);
+    expect(askUserCanSubmit([choice, second], { Pick: ["a"] }, {})).toBe(false);
+    expect(
+      askUserCanSubmit([choice, second], { Pick: ["a"], Later: ["b"] }, {}),
+    ).toBe(true);
+  });
+});
+
+describe("fillAskUserCopy", () => {
+  it("fills named placeholders and drops unknown ones", () => {
+    expect(
+      fillAskUserCopy("{title} · {n} 题", { title: "Agent 提问", n: 3 }),
+    ).toBe("Agent 提问 · 3 题");
+    expect(fillAskUserCopy("还有 {n} 题", {})).toBe("还有  题");
   });
 });
 

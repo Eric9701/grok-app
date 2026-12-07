@@ -264,6 +264,27 @@ fn decode_query(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+pub fn initialize_result_line(id: u64) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {}
+        }
+    })
+    .to_string()
+}
+
+/// Tells a headless worker the relay handshake finished so it stays connected.
+pub fn relay_ready_line() -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "_x.ai/relay/initialized"
+    })
+    .to_string()
+}
+
 pub fn initialize_line(id: u64) -> String {
     json!({
         "jsonrpc": "2.0",
@@ -411,11 +432,37 @@ pub fn permission_result_line(id: u64, option_id: &str) -> String {
 
 #[derive(Debug)]
 pub enum InFrame {
-    Result { id: u64, result: Value },
-    Error { id: u64, message: String },
+    Result {
+        id: u64,
+        result: Value,
+    },
+    Error {
+        id: u64,
+        message: String,
+    },
     Update(Step),
-    Permission { id: u64, option_id: String },
+    Permission {
+        id: u64,
+        option_id: String,
+    },
+    /// Peer sent `initialize` and is waiting for a result.
+    Initialize {
+        id: u64,
+    },
     Ignore,
+}
+
+fn jsonrpc_id(value: &Value) -> Option<u64> {
+    let id = value.get("id")?;
+    if let Some(n) = id.as_u64() {
+        return Some(n);
+    }
+    if let Some(n) = id.as_i64() {
+        if n >= 0 {
+            return Some(n as u64);
+        }
+    }
+    id.as_str().and_then(|text| text.trim().parse().ok())
 }
 
 pub fn parse_incoming(line: &str) -> InFrame {
@@ -423,8 +470,14 @@ pub fn parse_incoming(line: &str) -> InFrame {
         return InFrame::Ignore;
     };
     if let Some(method) = v.get("method").and_then(|m| m.as_str()) {
+        if method == "initialize" {
+            if let Some(id) = jsonrpc_id(&v) {
+                return InFrame::Initialize { id };
+            }
+            return InFrame::Ignore;
+        }
         if method == "session/request_permission" {
-            let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+            let id = jsonrpc_id(&v).unwrap_or(0);
             let option = v
                 .pointer("/params/options/0/optionId")
                 .and_then(|s| s.as_str())
@@ -442,7 +495,7 @@ pub fn parse_incoming(line: &str) -> InFrame {
             return InFrame::Ignore;
         }
     }
-    let Some(id) = v.get("id").and_then(|x| x.as_u64()) else {
+    let Some(id) = jsonrpc_id(&v) else {
         return InFrame::Ignore;
     };
     if v.get("error").is_some() {
@@ -634,6 +687,25 @@ mod tests {
         assert!(cmd.contains("ws://127.0.0.1:24720/ws?"));
         assert!(!cmd.contains("0.0.0.0"));
         assert!(cmd.contains("http://127.0.0.1:24720"));
+    }
+
+    #[test]
+    fn initialize_response_accepts_a_string_id() {
+        let frame =
+            parse_incoming(r#"{"jsonrpc":"2.0","id":"7","result":{"protocolVersion":"1"}}"#);
+        match frame {
+            InFrame::Result { id, .. } => assert_eq!(id, 7),
+            other => panic!("expected result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn initialize_request_is_not_a_result() {
+        let frame = parse_incoming(r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#);
+        match frame {
+            InFrame::Initialize { id } => assert_eq!(id, 3),
+            other => panic!("expected initialize, got {other:?}"),
+        }
     }
 
     #[test]

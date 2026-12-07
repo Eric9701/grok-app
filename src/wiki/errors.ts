@@ -47,6 +47,8 @@ export function formatWikiNotice(tr: Tr, err: unknown, source = ""): string {
       return tr("wiki.errTurns");
     case "wiki_overwrite":
       return tr("wiki.errOverwrite");
+    case "wiki_ingest_busy":
+      return tr("wiki.errBusy");
     case "wiki_name":
       return tr("wiki.errName");
     case "wiki_import_empty":

@@ -134,6 +134,20 @@ export function wikiCachePut(project: string, key: string, value: string) {
   return invoke<void>("wiki_cache_put", { project, key, value });
 }
 
+export function wikiIngest(
+  project: string,
+  sourcePath: string,
+  modelId?: string,
+  force?: boolean,
+) {
+  return invoke<import("@/wiki/engine").IngestResult>("wiki_ingest", {
+    project,
+    sourcePath,
+    modelId: modelId ?? null,
+    force: force ?? false,
+  });
+}
+
 export function wikiComplete(prompt: string, project: string, modelId?: string) {
   return invoke<WikiComplete>("wiki_complete", {
     prompt,

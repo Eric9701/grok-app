@@ -1425,6 +1425,17 @@ pub fn build_session_mcp_servers_with_opts(
     arr.retain(|v| {
         v.get("name")
             .and_then(|n| n.as_str())
+            .map(|n| n != crate::issue_board::SERVER_NAME)
+            .unwrap_or(true)
+    });
+    if crate::feature_mask::issue_board_allowed() {
+        if let Some(entry) = crate::issue_board::mcp_server_acp_entry(None) {
+            arr.push(entry);
+        }
+    }
+    arr.retain(|v| {
+        v.get("name")
+            .and_then(|n| n.as_str())
             .map(|n| n != "tabularis")
             .unwrap_or(true)
     });

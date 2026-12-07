@@ -263,6 +263,8 @@ export const itSettings = {
   "settings.winTaskbarOverlayDesc": "Quando una chat termina una risposta in background, disegna un conteggio sul pulsante della barra delle applicazioni Windows (1–9 come cifra, 10+ come plus). Disattivato di default. Indipendente dal badge non letti dock/vassoio. Nessun effetto su macOS o Linux.",
   "settings.launchAtLogin": "Avvio all’accesso",
   "settings.launchAtLoginDesc": "Avvia Atlas automaticamente quando accedi a questo computer (elementi di login OS / Launch Agent su macOS). Le attività pianificate girano solo mentre l’app è aperta o nel vassoio — l’avvio all’accesso le aiuta a riprendere dopo il riavvio. Non c’è un demone di background separato.",
+  "settings.keepAwakeWhileRunning": "Resta sveglio durante un’attività",
+  "settings.keepAwakeWhileRunningDesc": "Mentre un turno di chat, una pianificazione, un’attività del registro o un’attività locale della flotta è in corso, il computer non va in sospensione per inattività. Lo schermo può spegnersi. Il blocco si rilascia a fine turno o quando l’app attende la tua conferma. Chiudere il coperchio può comunque sospendere. Attivo per impostazione predefinita, a batteria e in corrente.",
   "settings.windowAlwaysOnTop": "Tieni la finestra in primo piano",
   "settings.windowAlwaysOnTopDesc": "Tieni la finestra Atlas sopra le altre app. Disattivato per impostazione predefinita. Solo desktop.",
   "settings.reopenLastSession": "Riapri l’ultima chat all’avvio",

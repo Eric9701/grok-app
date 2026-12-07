@@ -58,6 +58,8 @@ import { isMirrorClient } from "@/lib/mirrorTransport";
 import type { SidebarProjectReorderApi } from "@/hooks/useSidebarProjectReorder";
 import type { ProjectSpacesState } from "@/lib/projectSpaces";
 import { SshRemoteSessionRail } from "@/components/SshRemoteSessionRail";
+import { FleetSessionRail } from "@/fleet/FleetSessionRail";
+import { useFeatureMask } from "@/lib/featureMask";
 
 type TFn = ReturnType<typeof createT>;
 
@@ -179,6 +181,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
   } = props;
 
   const { watchAliases } = useSshWatch();
+  const fleetSessions = useFeatureMask().fleet;
   // "Show more" paging for long session groups — key `proj:<id>` / `orphans`.
   const [sessionPages, setSessionPages] = useState<SidebarPageMap>({});
   const toggleProjectOpen = (id: string, open: boolean) => {
@@ -959,6 +962,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
               : null}
               {historyOpen && projects.length > 0 ? sidebarCliImportCta : null}
             </div>
+            {fleetSessions ? <FleetSessionRail locale={locale} /> : null}
           </OverlayScroll>
 
           {sessionSelectMode ? (

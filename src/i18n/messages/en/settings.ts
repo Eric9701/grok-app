@@ -286,6 +286,8 @@ export const enSettings = {
   "settings.winTaskbarOverlayDesc": "When a chat finishes a reply in the background, paint a count on the Windows taskbar button (1–9 as a digit, 10+ as a plus). Off by default. Independent of the dock/tray unread badge. No effect on macOS or Linux.",
   "settings.launchAtLogin": "Launch at login",
   "settings.launchAtLoginDesc": "Start Atlas automatically when you log into this computer (OS login items / Launch Agent on macOS). Scheduled tasks only run while the app is open or in the tray — launch at login helps them resume after reboot. There is no separate background daemon.",
+  "settings.keepAwakeWhileRunning": "Keep awake while a task runs",
+  "settings.keepAwakeWhileRunningDesc": "While a chat turn, schedule, task-board run, or local fleet task is working, the computer will not idle-sleep. The screen can still turn off. The lock lifts when the turn ends or the app is waiting for you. Closing the laptop lid can still sleep the machine. On by default, on battery and on power.",
   "settings.windowAlwaysOnTop": "Keep window on top",
   "settings.windowAlwaysOnTopDesc": "Keep the Atlas window above other apps. Off by default. Desktop only.",
   "settings.reopenLastSession": "Reopen last chat on startup",

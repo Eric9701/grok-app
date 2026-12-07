@@ -1,11 +1,19 @@
 .fleet-page {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 18px;
   max-width: 1120px;
   padding: 6px 24px 32px;
   min-height: 0;
   overflow: auto;
+}
+
+.fleet-page--chat {
+  max-width: none;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .fleet-statusline {
@@ -123,6 +131,18 @@
 
 .fleet-roster li {
   border-top: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.16));
+}
+
+.fleet-roster__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fleet-roster__row .fleet-roster__pick {
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .fleet-roster__pick {
@@ -430,6 +450,188 @@
   white-space: pre-wrap;
   word-break: break-all;
   font-size: 12px;
+}
+
+.fleet-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fleet-chat__head,
+.fleet-chat__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fleet-chat__head {
+  justify-content: space-between;
+}
+
+.fleet-chat__meta,
+.fleet-chat__note,
+.fleet-chat__cwd,
+.fleet-chat__wait,
+.fleet-chat__banner,
+.fleet-chat__failure,
+.fleet-chat__thought,
+.fleet-chat__tool {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.fleet-chat__cwd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet-chat__banner,
+.fleet-chat__failure {
+  color: var(--text-primary);
+}
+
+.fleet-chat__log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fleet-chat__user {
+  align-self: flex-end;
+  max-width: min(85%, 36rem);
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-user-bubble, color-mix(in srgb, var(--text-primary) 8%, transparent));
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fleet-chat__assistant {
+  max-width: 42rem;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.fleet-chat__tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fleet-chat__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fleet-session-rail {
+  margin-top: 8px;
+  padding-bottom: 8px;
+}
+
+.fleet-session-rail__state {
+  flex-shrink: 0;
+  max-width: 70%;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-tertiary, var(--text-secondary));
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet-roster__state {
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-chat-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.fleet-chat-page__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 16px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.fleet-chat-page__who {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.fleet-chat-page__ip,
+.fleet-chat-page__cwd {
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet-chat-page__bar .btn {
+  margin-left: auto;
+}
+
+.fleet-chat-page__note {
+  margin: 4px 16px 0;
+  color: var(--text-tertiary, var(--text-secondary));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.fleet-chat-page .composer-wrap {
+  flex-shrink: 0;
+}
+
+.fleet-chat-page .composer label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fleet-chat-page__model {
+  flex: 1;
+  min-width: 0;
+  max-width: 280px;
+}
+
+.fleet-chat-page .composer__row .icon-btn--primary {
+  margin-left: auto;
+}
+
+.fleet-session-rail .tree-l2__actions {
+  display: flex;
+  gap: 2px;
+  width: auto;
+  min-width: 24px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fleet-session-rail__empty {
+  padding: 2px 10px 8px calc(var(--tree-l2-pad, 12px) + 18px);
 }
 
 @media (max-width: 860px) {

@@ -134,11 +134,17 @@ export function useSettingsNavigation(opts: {
         optsRef.current.onWorkbenchPane("chat");
         return;
       }
+      if (route.kind === "pane" && route.pane === "issues" && !featureMask.issues) {
+        window.location.hash = "#/workbench";
+        optsRef.current.onWorkbenchPane("chat");
+        return;
+      }
       if (
         route.kind === "settings-explicit" &&
         ((route.section === "wiki" && !featureMask.wiki) ||
           (route.section === "database" && !featureMask.database) ||
           (route.section === "agent_cli" && !featureMask.agentCli) ||
+          (route.section === "issues" && !featureMask.issues) ||
           (route.section === "remote_im" && !featureMask.remote))
       ) {
         window.location.hash = "#/settings/general";
@@ -189,6 +195,7 @@ export function useSettingsNavigation(opts: {
     featureMask.remote,
     featureMask.agentCli,
     featureMask.database,
+    featureMask.issues,
   ]);
 
   useEffect(() => {

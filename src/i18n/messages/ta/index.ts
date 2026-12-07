@@ -17,6 +17,7 @@ import { taAutomations } from "./automations";
 import { taFeatures } from "./features";
 import { taKanban } from "./kanban";
 import { taFleet } from "./fleet";
+import { taIssueBoard } from "./issueBoard";
 import { taWiki } from "./wiki";
 import { taDatabase } from "./database";
 import { taSettings } from "./settings";
@@ -49,6 +50,7 @@ export const ta: Record<MessageKey, string> = {
   ...taFeatures,
   ...taKanban,
   ...taFleet,
+  ...taIssueBoard,
   ...taWiki,
   ...taDatabase,
   ...taSettings,

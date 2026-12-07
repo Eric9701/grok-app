@@ -17,6 +17,7 @@ import { deAutomations } from "./automations";
 import { deFeatures } from "./features";
 import { deKanban } from "./kanban";
 import { deFleet } from "./fleet";
+import { deIssueBoard } from "./issueBoard";
 import { deWiki } from "./wiki";
 import { deDatabase } from "./database";
 import { deSettings } from "./settings";
@@ -49,6 +50,7 @@ export const de: Record<MessageKey, string> = {
   ...deFeatures,
   ...deKanban,
   ...deFleet,
+  ...deIssueBoard,
   ...deWiki,
   ...deDatabase,
   ...deSettings,

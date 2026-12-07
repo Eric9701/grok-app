@@ -61,9 +61,26 @@ use std::{
     },
 };
 
+use std::sync::{OnceLock, Weak};
+
 use parking_lot::Mutex;
 
 use crate::session_fsm::SessionState;
+use crate::wake_lock::session_holds_wake;
+
+static WAKE_SOURCE: OnceLock<Weak<SessionManager>> = OnceLock::new();
+
+/// Remember the live manager so state emits can refresh the sleep lock.
+pub fn register_wake_source(mgr: &Arc<SessionManager>) {
+    let _ = WAKE_SOURCE.set(Arc::downgrade(mgr));
+}
+
+pub(super) fn poke_wake_lock() {
+    let Some(mgr) = WAKE_SOURCE.get().and_then(|w| w.upgrade()) else {
+        return;
+    };
+    mgr.sync_wake_lock();
+}
 
 use types::*;
 
@@ -221,5 +238,37 @@ impl SessionManager {
             }
         }
         false
+    }
+
+    /// Refresh the idle-sleep lock from the focused slot and background turns.
+    /// Skips when a session map is already locked, so an emit inside that lock
+    /// cannot deadlock. The stall tick retries.
+    pub fn sync_wake_lock(&self) {
+        let Some(live) = self.inner.try_lock() else {
+            return;
+        };
+        let Some(bg) = self.background.try_lock() else {
+            return;
+        };
+        let mut n = 0u32;
+        if let Some(s) = live.as_ref() {
+            if session_holds_wake(
+                s.fsm.state(),
+                s.pending_plan_rpc_id.is_some() || s.pending_ask_user_rpc_id.is_some(),
+            ) {
+                n += 1;
+            }
+        }
+        for s in bg.values() {
+            if session_holds_wake(
+                s.fsm.state(),
+                s.pending_plan_rpc_id.is_some() || s.pending_ask_user_rpc_id.is_some(),
+            ) {
+                n += 1;
+            }
+        }
+        drop(bg);
+        drop(live);
+        crate::wake_lock::sync_sessions(n);
     }
 }

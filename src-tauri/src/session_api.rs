@@ -19,7 +19,7 @@ use std::sync::{Arc, LazyLock};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -1812,7 +1812,10 @@ fn host_token_ok(headers: &HeaderMap, expected: &str) -> bool {
 }
 
 fn tabularis_origin_ok(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else {
+    let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    else {
         return true;
     };
     let origin = origin.trim();
@@ -1879,7 +1882,8 @@ async fn post_tabularis_reveal(
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string();
-    let result = tokio::task::spawn_blocking(move || crate::tabularis::bridge::reveal_path(&path)).await;
+    let result =
+        tokio::task::spawn_blocking(move || crate::tabularis::bridge::reveal_path(&path)).await;
     match result {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(message)) => bad_request(&message).into_response(),
@@ -1968,6 +1972,351 @@ async fn post_pr_watch(
     Json(result).into_response()
 }
 
+#[derive(Deserialize)]
+struct IssueListHttpQuery {
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    unscoped: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    assignee_id: Option<String>,
+    #[serde(default)]
+    category_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IssueCommentBody {
+    body: String,
+    #[serde(default)]
+    actor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IssueAssignBody {
+    #[serde(default)]
+    assignee_id: Option<String>,
+    #[serde(default)]
+    start: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IssueStatusBody {
+    status: String,
+    #[serde(default)]
+    start: Option<bool>,
+    #[serde(default)]
+    actor: Option<String>,
+}
+
+fn issue_board_open(headers: &HeaderMap, token: &str) -> Result<(), axum::response::Response> {
+    if !token_ok(headers, token) {
+        return Err(unauthorized().into_response());
+    }
+    if !crate::feature_mask::issue_board_allowed() {
+        return Err(bad_request("forbidden").into_response());
+    }
+    Ok(())
+}
+
+fn issue_board_result<T: Serialize>(result: Result<T, String>) -> axum::response::Response {
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(message) => bad_request(&message).into_response(),
+    }
+}
+
+async fn get_issue_projects(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(
+        crate::issue_board::list_projects,
+    ))
+}
+
+async fn post_issue_project(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<crate::issue_board::ProjectInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::create_project(conn, body)
+    }))
+}
+
+async fn patch_issue_project(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<crate::issue_board::ProjectPatch>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::update_project(conn, body)
+    }))
+}
+
+async fn get_issue_list(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(q): Query<IssueListHttpQuery>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    let unscoped = matches!(q.unscoped.as_deref(), Some("1") | Some("true"));
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::list_issues(
+            conn,
+            &crate::issue_board::IssueQuery {
+                project_id: q.project_id,
+                unscoped,
+                status: q.status,
+                assignee_id: q.assignee_id,
+                category_id: q.category_id,
+            },
+        )
+    }))
+}
+
+async fn post_issue(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<crate::issue_board::IssueInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::create_issue(conn, body)
+    }))
+}
+
+async fn get_issue_one(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::get_issue(conn, &id)
+    }))
+}
+
+async fn post_issue_comment(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<IssueCommentBody>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::add_comment(
+            conn,
+            crate::issue_board::CommentInput {
+                issue_id: id,
+                body: body.body,
+                actor: body.actor,
+            },
+        )
+    }))
+}
+
+async fn post_issue_assign(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<IssueAssignBody>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::assign_issue(
+            conn,
+            crate::issue_board::AssignInput {
+                issue_id: id,
+                assignee_id: body.assignee_id,
+                start: body.start,
+            },
+        )
+    }))
+}
+
+async fn post_issue_link_project(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<crate::issue_board::ProjectLinkInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    let mut input = body;
+    input.issue_id = id;
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::set_issue_project(conn, input)
+    }))
+}
+
+async fn get_issue_categories(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(
+        crate::issue_board::list_categories,
+    ))
+}
+
+async fn post_issue_category_create(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<crate::issue_board::CategoryInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::create_category(conn, body)
+    }))
+}
+
+async fn patch_issue_category(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<crate::issue_board::CategoryPatch>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    let mut input = body;
+    input.id = id;
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::update_category(conn, input)
+    }))
+}
+
+async fn delete_issue_category(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::delete_category(conn, &id)
+    }))
+}
+
+async fn post_issue_set_category(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<crate::issue_board::CategoryLinkInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    let mut input = body;
+    input.issue_id = id;
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::set_issue_category(conn, input)
+    }))
+}
+
+async fn post_issue_status(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<IssueStatusBody>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::set_status(
+            conn,
+            crate::issue_board::StatusInput {
+                issue_id: id,
+                status: body.status,
+                start: body.start,
+                actor: body.actor,
+            },
+        )
+    }))
+}
+
+async fn get_issue_agents(State(state): State<HttpState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(
+        crate::issue_board::list_agents,
+    ))
+}
+
+async fn post_issue_agent(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<crate::issue_board::AgentInput>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(crate::issue_board::with_conn(|conn| {
+        crate::issue_board::save_agent(conn, body)
+    }))
+}
+
+async fn get_issue_run_log(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    issue_board_result(Ok(crate::issue_board::read_run_log(&id)))
+}
+
+async fn post_issue_cancel_run(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(resp) = issue_board_open(&headers, &state.token) {
+        return resp;
+    }
+    let result = crate::issue_board::with_conn(|conn| crate::issue_board::cancel_run(conn, &id));
+    if let Ok(run) = &result {
+        if matches!(run.status.as_str(), "claimed" | "running") {
+            crate::issue_board::request_cancel(&run.id);
+        }
+    }
+    issue_board_result(result)
+}
+
 async fn delete_pr_watch(
     State(state): State<HttpState>,
     headers: HeaderMap,
@@ -2003,12 +2352,74 @@ pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionAp
         .route("/v1/pr-monitor/watches", get(get_pr_watches))
         .route("/v1/pr-monitor/watches", post(post_pr_watch))
         .route("/v1/pr-monitor/watches", delete(delete_pr_watch))
+        .route(
+            "/v1/issue-board/projects",
+            get(get_issue_projects).post(post_issue_project),
+        )
+        .route("/v1/issue-board/projects", patch(patch_issue_project))
+        .route(
+            "/v1/issue-board/issues",
+            get(get_issue_list).post(post_issue),
+        )
+        .route("/v1/issue-board/issues/{id}", get(get_issue_one))
+        .route(
+            "/v1/issue-board/issues/{id}/comments",
+            post(post_issue_comment),
+        )
+        .route(
+            "/v1/issue-board/issues/{id}/assign",
+            post(post_issue_assign),
+        )
+        .route(
+            "/v1/issue-board/issues/{id}/status",
+            post(post_issue_status),
+        )
+        .route(
+            "/v1/issue-board/issues/{id}/category",
+            post(post_issue_set_category),
+        )
+        .route(
+            "/v1/issue-board/categories",
+            get(get_issue_categories).post(post_issue_category_create),
+        )
+        .route(
+            "/v1/issue-board/categories/{id}",
+            patch(patch_issue_category).delete(delete_issue_category),
+        )
+        .route(
+            "/v1/issue-board/issues/{id}/project",
+            post(post_issue_link_project),
+        )
+        .route(
+            "/v1/issue-board/agents",
+            get(get_issue_agents).post(post_issue_agent),
+        )
+        .route("/v1/issue-board/runs/{id}/log", get(get_issue_run_log))
+        .route(
+            "/v1/issue-board/runs/{id}/cancel",
+            post(post_issue_cancel_run),
+        )
         .route("/v1/tabularis/events", post(post_tabularis_event))
-        .route("/v1/tabularis/bridge/pick-file", post(post_tabularis_pick_file))
-        .route("/v1/tabularis/bridge/save-file", post(post_tabularis_save_file))
-        .route("/v1/tabularis/bridge/pick-dir", post(post_tabularis_pick_dir))
-        .route("/v1/tabularis/bridge/reveal-path", post(post_tabularis_reveal))
-        .route("/v1/tabularis/bridge/send-to-chat", post(post_tabularis_send_to_chat))
+        .route(
+            "/v1/tabularis/bridge/pick-file",
+            post(post_tabularis_pick_file),
+        )
+        .route(
+            "/v1/tabularis/bridge/save-file",
+            post(post_tabularis_save_file),
+        )
+        .route(
+            "/v1/tabularis/bridge/pick-dir",
+            post(post_tabularis_pick_dir),
+        )
+        .route(
+            "/v1/tabularis/bridge/reveal-path",
+            post(post_tabularis_reveal),
+        )
+        .route(
+            "/v1/tabularis/bridge/send-to-chat",
+            post(post_tabularis_send_to_chat),
+        )
         .with_state(state);
 
     let listener = TcpListener::bind("127.0.0.1:0")

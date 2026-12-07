@@ -11,6 +11,8 @@ describe("featureBit", () => {
     expect(featureBit(8, 2)).toBe(false);
     expect(featureBit(16, 4)).toBe(true);
     expect(featureBit(16, 3)).toBe(false);
+    expect(featureBit(32, 5)).toBe(true);
+    expect(featureBit(32, 4)).toBe(false);
     expect(featureBit(0, 0)).toBe(false);
   });
 

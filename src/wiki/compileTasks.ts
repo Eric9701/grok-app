@@ -83,6 +83,69 @@ export function wikiCompileActivity(task: WikiCompileTask, now: number): "live" 
   return now - task.pulseAt > 8000 ? "quiet" : "live";
 }
 
+function runningTask(project: string, source: string) {
+  return bucket().tasks.find(
+    (task) => task.status === "running" && task.projectPath === project && task.sourcePath === source,
+  );
+}
+
+export function noteWikiIngestStage(payload: {
+  project?: string;
+  source?: string;
+  stage?: IngestStage;
+}) {
+  const project = payload.project?.trim() ?? "";
+  const source = payload.source?.trim() ?? "";
+  const stage = payload.stage;
+  if (!project || !source || !stage) return;
+  const existing = runningTask(project, source);
+  if (existing) {
+    replace(existing.id, markWikiCompileStage(existing, stage));
+    return;
+  }
+  const task = markWikiCompileStage(
+    createWikiCompileTask({
+      id: `sched${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      sourcePath: source,
+      projectName: project,
+      projectPath: project,
+    }),
+    stage,
+  );
+  emit(trim([task, ...bucket().tasks]));
+}
+
+export function noteWikiIngestFinished(payload: {
+  project?: string;
+  source?: string;
+  skipped?: boolean;
+  written?: string[];
+  totalTokens?: number | null;
+  modelId?: string;
+  error?: string;
+}) {
+  const project = payload.project?.trim() ?? "";
+  const source = payload.source?.trim() ?? "";
+  const existing = runningTask(project, source);
+  if (!existing) return;
+  if (payload.error) {
+    replace(existing.id, failWikiCompileTask(existing, payload.error));
+    return;
+  }
+  replace(
+    existing.id,
+    finishWikiCompileTask(existing, {
+      skipped: payload.skipped === true,
+      written: payload.written ?? [],
+      usage:
+        payload.totalTokens == null
+          ? null
+          : { inputTokens: 0, outputTokens: 0, totalTokens: payload.totalTokens },
+      modelId: payload.modelId ?? "",
+    }),
+  );
+}
+
 export function noteWikiCompilePulse(project: string, _elapsedMs: number) {
   const key = project.trim();
   if (!key) return;
@@ -177,6 +240,8 @@ export function failWikiCompileTask(task: WikiCompileTask, err: unknown): WikiCo
 }
 
 const WIKI_CLI_PULSE_EVENT = "wiki://cli-pulse";
+const WIKI_INGEST_STAGE_EVENT = "wiki://ingest-stage";
+const WIKI_INGEST_FINISHED_EVENT = "wiki://ingest-finished";
 
 /** Listen once, on the shared store, so the kanban and the wiki page see the same pulses. */
 export function ensureWikiCompileEvents() {
@@ -189,6 +254,19 @@ export function ensureWikiCompileEvents() {
       if (!payload?.project) return;
       noteWikiCompilePulse(payload.project, payload.elapsedMs ?? 0);
     });
+    void api.listen<{ project?: string; source?: string; stage?: IngestStage }>(
+      WIKI_INGEST_STAGE_EVENT,
+      (payload) => noteWikiIngestStage(payload),
+    );
+    void api.listen<{
+      project?: string;
+      source?: string;
+      skipped?: boolean;
+      written?: string[];
+      totalTokens?: number | null;
+      modelId?: string;
+      error?: string;
+    }>(WIKI_INGEST_FINISHED_EVENT, (payload) => noteWikiIngestFinished(payload));
   });
 }
 

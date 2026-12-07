@@ -79,10 +79,15 @@ import {
 } from "@/components/ProviderBrandIcon";
 import {
   classifyProviderBalanceError,
+  isKimiCodingPlanTarget,
   providerBalanceErrorMessageKey,
   supportsProviderBalance,
 } from "@/lib/providerBalanceHonesty";
-import { formatProviderBalanceLine } from "@/lib/providerBalanceFormat";
+import {
+  formatPlanReset,
+  formatPlanTierRemain,
+  formatProviderBalanceLine,
+} from "@/lib/providerBalanceFormat";
 
 export interface ProvidersPanelProps {
   locale: Locale;
@@ -897,6 +902,7 @@ export function ProvidersPanel({
     providerId: editingId ?? form.id,
     baseUrl: form.baseUrl,
   });
+  const kimiPlan = isKimiCodingPlanTarget(form.baseUrl);
 
   // Clear balance card when switching channel / form id.
   useEffect(() => {
@@ -1634,13 +1640,64 @@ export function ProvidersPanel({
                           : tr("prov.balance.check")}
                       </button>
                     </span>
-                    <p className="prov-field__hint">{tr("prov.balance.hint")}</p>
+                    <p className="prov-field__hint">
+                      {kimiPlan
+                        ? tr("prov.balance.hint.kimi")
+                        : tr("prov.balance.hint")}
+                    </p>
                     {balanceError ? (
                       <p className="prov-balance__err" role="status">
                         {balanceError}
                       </p>
                     ) : null}
-                    {balanceResult?.ok ? (
+                    {balanceResult?.ok && balanceResult.kind === "plan" ? (
+                      <div className="prov-balance" role="status">
+                        {balanceResult.tiers && balanceResult.tiers.length > 0 ? (
+                          <ul className="prov-balance__list">
+                            {balanceResult.tiers.map((tier, i) => {
+                              const reset = formatPlanReset(tier.resetsAt, locale);
+                              const remain = formatPlanTierRemain(tier);
+                              const window =
+                                tier.name === "five_hour"
+                                  ? tr("prov.balance.tier.fiveHour")
+                                  : tier.name === "weekly"
+                                    ? tr("prov.balance.tier.weekly")
+                                    : tier.name === "monthly"
+                                      ? tr("prov.balance.tier.monthly")
+                                      : tier.name;
+                              return (
+                                <li
+                                  key={`${tier.name}-${i}`}
+                                  className="prov-balance__row"
+                                >
+                                  <span className="prov-balance__cur">{window}</span>
+                                  {tier.remaining.trim() ? (
+                                    <span>
+                                      {tr("prov.balance.remaining")} {tier.remaining}
+                                    </span>
+                                  ) : null}
+                                  {tier.limit.trim() ? (
+                                    <span>
+                                      {tr("prov.balance.limit")} {tier.limit}
+                                    </span>
+                                  ) : null}
+                                  {remain ? <span>{remain}</span> : null}
+                                  {reset ? (
+                                    <span>
+                                      {tr("prov.balance.resets")} {reset}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="prov-field__hint">
+                            {tr("prov.balance.noLines")}
+                          </p>
+                        )}
+                      </div>
+                    ) : balanceResult?.ok ? (
                       <div className="prov-balance" role="status">
                         <div className="prov-balance__status">
                           {balanceResult.isAvailable === false

@@ -1,7 +1,7 @@
 /**
  * Workspace git dirty summary for the active project (composer chip).
  * Owns its polling lifecycle: soft poll while a project is bound, faster
- * while a turn is live, refresh on window focus, paused while hidden.
+ * while a turn is live, refresh on window focus (debounced), paused while hidden.
  *
  * Extracted from AppWorkbench (WP: knowledge hiding — the host only needs
  * the summary value; the poll cadence is this hook's business).
@@ -14,6 +14,22 @@ import {
   summarizeGitDirty,
   type GitDirtySummary,
 } from "@/lib/workspaceGit";
+
+/** Busy (streaming / awaiting permission): still soft, not sub-second. */
+export const GIT_DIRTY_POLL_BUSY_MS = 8_000;
+/** Idle project bound: chip can lag; avoid hammering large worktrees. */
+export const GIT_DIRTY_POLL_IDLE_MS = 45_000;
+/** Ignore rapid window focus flicker (alt-tab / OS activate bounce). */
+export const GIT_DIRTY_FOCUS_DEBOUNCE_MS = 1_500;
+
+/** True when a focus-driven refresh may run (cooldown elapsed). */
+export function shouldRunFocusGitRefresh(
+  lastAtMs: number,
+  nowMs: number,
+  debounceMs: number = GIT_DIRTY_FOCUS_DEBOUNCE_MS,
+): boolean {
+  return nowMs - lastAtMs >= debounceMs;
+}
 
 export type GitStatusBranchPatch = (
   path: string,
@@ -42,6 +58,7 @@ export function useGitDirtyStatus(opts: {
     null,
   );
   const reqRef = useRef(0);
+  const lastFocusRefreshAtRef = useRef(0);
 
   const refresh = useCallback(async () => {
     const path = projectPath?.trim() || null;
@@ -52,8 +69,11 @@ export function useGitDirtyStatus(opts: {
     }
     const reqId = ++reqRef.current;
     try {
-      const status = await api.gitStatus(path);
+      // Chip only needs tracked dirty + branch; skip untracked walk.
+      const status = await api.gitStatus(path, { includeUntracked: false });
       if (reqId !== reqRef.current) return;
+      // Share cooldown with focus so a poll + immediate focus don't double-hit.
+      lastFocusRefreshAtRef.current = Date.now();
       const next = summarizeGitDirty(status);
       setGitDirtySummary((prev) =>
         gitDirtySummariesEqual(prev, next) ? prev : next,
@@ -67,18 +87,29 @@ export function useGitDirtyStatus(opts: {
 
   useEffect(() => {
     void refresh();
-    // Soft poll while a project is bound; refresh sooner on focus.
+    // Soft poll while a project is bound; refresh sooner on focus (debounced).
     // Faster while a turn is live — agent may `git switch` mid-session.
     // Ticks pause while the window is hidden — a minimized app has nothing
     // to paint, and `git status` is a process spawn per poll.
     const path = projectPath?.trim() || null;
     if (!path || !api.isTauri()) return;
-    const intervalMs = busy ? 2000 : 8000;
+    const intervalMs = busy ? GIT_DIRTY_POLL_BUSY_MS : GIT_DIRTY_POLL_IDLE_MS;
     const poll = startVisibilityPoll({
       tick: () => void refresh(),
       setIntervalFn: (handler) => window.setInterval(handler, intervalMs),
     });
     const onFocus = () => {
+      const now = Date.now();
+      if (
+        !shouldRunFocusGitRefresh(
+          lastFocusRefreshAtRef.current,
+          now,
+          GIT_DIRTY_FOCUS_DEBOUNCE_MS,
+        )
+      ) {
+        return;
+      }
+      lastFocusRefreshAtRef.current = now;
       void refresh();
     };
     window.addEventListener("focus", onFocus);

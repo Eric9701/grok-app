@@ -1953,6 +1953,8 @@ export function AppWorkbench() {
     setKeepTrayForSchedules,
     launchAtLogin,
     setLaunchAtLogin,
+    preventSleepWhileRunning,
+    setPreventSleepWhileRunning,
     notifyOnTurnDone,
     setNotifyOnTurnDone,
     notifyOnPermission,
@@ -3200,6 +3202,15 @@ export function AppWorkbench() {
     setShowUserMenu(false);
     if (typeof window !== "undefined") {
       window.location.hash = "#/fleet";
+    }
+  }, [closeSettings]);
+
+  const navigateIssues = useCallback(() => {
+    closeSettings();
+    setMainPane("issues");
+    setShowUserMenu(false);
+    if (typeof window !== "undefined") {
+      window.location.hash = "#/issues";
     }
   }, [closeSettings]);
 
@@ -9083,9 +9094,6 @@ export function AppWorkbench() {
             result,
           });
         } else {
-          setProviderBalanceCache((prev) =>
-            prev?.providerId === p.id ? null : prev,
-          );
           const kind = classifyProviderBalanceError({
             errorKind: result.errorKind,
             error: result.error,
@@ -9101,9 +9109,6 @@ export function AppWorkbench() {
           );
         }
       } catch (e) {
-        setProviderBalanceCache((prev) =>
-          prev?.providerId === p.id ? null : prev,
-        );
         const kind = classifyProviderBalanceError({
           error: String(e),
           isTauri: api.isTauri(),
@@ -9121,7 +9126,7 @@ export function AppWorkbench() {
     [activeCustomProvider, providerBalanceCache, tr],
   );
 
-  // Prefetch balance when active custom route is DeepSeek.
+  // Prefetch remaining quota when the active custom route is DeepSeek or Kimi Coding.
   useEffect(() => {
     if (!activeCustomProvider) {
       setProviderBalanceCache(null);
@@ -12043,6 +12048,7 @@ export function AppWorkbench() {
         lastCliChecksumVerified={lastCliChecksumVerified}
         lastProcessLimit={lastProcessLimit}
         launchAtLogin={launchAtLogin}
+        preventSleepWhileRunning={preventSleepWhileRunning}
         locale={locale}
         localePreference={localePreference}
         loginHint={loginHint}
@@ -12121,6 +12127,7 @@ export function AppWorkbench() {
         setIncludePartialMessages={setIncludePartialMessages}
         setKeepTrayForSchedules={setKeepTrayForSchedules}
         setLaunchAtLogin={setLaunchAtLogin}
+        setPreventSleepWhileRunning={setPreventSleepWhileRunning}
         setLocale={setLocale}
         setLocalePreference={setLocalePreference}
         setManualCliPath={setManualCliPath}
@@ -12292,6 +12299,7 @@ export function AppWorkbench() {
           onNavigateAutomations={navigateAutomations}
           onNavigateKanban={navigateKanban}
           onNavigateFleet={navigateFleet}
+          onNavigateIssues={navigateIssues}
           onNavigateRemoteIm={() => navigateSettings("remote_im", "im")}
           showUserMenu={showUserMenu}
           setShowUserMenu={setShowUserMenu}

@@ -18,6 +18,7 @@ export type WorkbenchHashPane =
   | "database"
   | "atlasCloud"
   | "fleet"
+  | "issues"
   | "wiki";
 
 export type WorkbenchHashRoute =
@@ -31,7 +32,7 @@ export type WorkbenchHashRoute =
   | { kind: "pane"; pane: WorkbenchHashPane };
 
 /**
- * Parse `#/settings…` / `#/automations` / `#/kanban` / `#/octo` / `#/atlas-cloud` / `#/fleet` / `#/wiki` / empty workbench hashes.
+ * Parse `#/settings…` / `#/automations` / `#/kanban` / `#/octo` / `#/atlas-cloud` / `#/fleet` / `#/issues` / `#/wiki` / empty workbench hashes.
  */
 export function resolveWorkbenchHash(
   fullHash: string | null | undefined,
@@ -69,6 +70,9 @@ export function resolveWorkbenchHash(
   }
   if (raw === "fleet" || raw.startsWith("fleet")) {
     return { kind: "pane", pane: "fleet" };
+  }
+  if (raw === "issues" || raw.startsWith("issues")) {
+    return { kind: "pane", pane: "issues" };
   }
   if (raw === "wiki" || raw.startsWith("wiki")) {
     return { kind: "pane", pane: "wiki" };

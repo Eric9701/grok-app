@@ -17,6 +17,7 @@ import { ptBRAutomations } from "./automations";
 import { ptBRFeatures } from "./features";
 import { ptBRKanban } from "./kanban";
 import { ptBRFleet } from "./fleet";
+import { ptBRIssueBoard } from "./issueBoard";
 import { ptBRWiki } from "./wiki";
 import { ptBRDatabase } from "./database";
 import { ptBRSettings } from "./settings";
@@ -49,6 +50,7 @@ export const ptBR: Record<MessageKey, string> = {
   ...ptBRFeatures,
   ...ptBRKanban,
   ...ptBRFleet,
+  ...ptBRIssueBoard,
   ...ptBRWiki,
   ...ptBRDatabase,
   ...ptBRSettings,

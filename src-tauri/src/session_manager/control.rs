@@ -934,7 +934,7 @@ impl SessionManager {
     /// Prefers a hot `_x.ai/session/update_mcp_servers` swap on a live Ready
     /// session — kills the process only when the hot path fails or the turn is
     /// busy (mid-turn swaps are deferred to the next connect injection).
-    pub async fn apply_extensions_mcp_change(&self, app: &AppHandle) {
+    pub async fn apply_extensions_mcp_change(&self, app: &AppHandle) -> &'static str {
         let (hot_sid, hot_busy, cwd) = {
             let guard = self.inner.lock();
             match guard.as_ref() {
@@ -970,7 +970,7 @@ impl SessionManager {
                                 serde_json::json!({ "sessionId": asid }),
                             );
                         }
-                        return;
+                        return "hot";
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -980,15 +980,23 @@ impl SessionManager {
                 }
             }
         }
-        let live = self
-            .inner
-            .lock()
-            .as_ref()
-            .map(|s| s.acp.is_some())
-            .unwrap_or(false);
+        let (live, busy) = {
+            let guard = self.inner.lock();
+            match guard.as_ref() {
+                Some(session) => (session.acp.is_some(), Self::live_session_is_busy(session)),
+                None => (false, false),
+            }
+        };
         if live {
             tracing::info!("extensions: MCP prefs changed — soft-respawn live agent");
             self.soft_respawn(app).await;
+            if busy {
+                "deferred"
+            } else {
+                "respawn"
+            }
+        } else {
+            "none"
         }
     }
 

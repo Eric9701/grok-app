@@ -35,6 +35,15 @@ pub struct TaskRecord {
     /// ACP model id. Empty means the CLI default.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// Empty or `task` is a one-shot dispatch. `chat` is one conversation turn.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+}
+
+pub fn is_chat(task: &TaskRecord) -> bool {
+    task.kind == "chat"
 }
 
 pub fn is_active(status: &str) -> bool {
@@ -122,7 +131,7 @@ pub fn expire_unreachable(tasks: &mut Vec<TaskRecord>, now: u64, grace_ms: u64) 
         task.error = Some("runtime_offline".into());
         task.unreachable = false;
         task.finished_at_ms = Some(now);
-        if task.retry_of.is_none() {
+        if task.retry_of.is_none() && !is_chat(task) {
             sources.push(task.clone());
         }
     }
@@ -152,18 +161,37 @@ pub fn expire_unreachable(tasks: &mut Vec<TaskRecord>, now: u64, grace_ms: u64) 
             unreachable: false,
             unreachable_at_ms: None,
             model: src.model,
+            kind: String::new(),
+            conversation_id: None,
         });
         created.push(id);
     }
     created
 }
 
+/// Finished conversation turns leave the task list. Their transcript lives
+/// on the conversation. One-shot tasks stay for `prune_terminal`.
+pub fn take_terminal_chats(tasks: &mut Vec<TaskRecord>) -> Vec<TaskRecord> {
+    let mut kept = Vec::with_capacity(tasks.len());
+    let mut taken = Vec::new();
+    for task in tasks.drain(..) {
+        if is_chat(&task) && is_terminal(&task.status) {
+            taken.push(task);
+        } else {
+            kept.push(task);
+        }
+    }
+    *tasks = kept;
+    taken
+}
+
 /// Drop the oldest finished tasks beyond `keep`. Active and queued tasks stay.
+/// Conversation turns are not part of this cap.
 pub fn prune_terminal(tasks: &mut Vec<TaskRecord>, keep: usize) -> Vec<String> {
     let mut terminal: Vec<usize> = tasks
         .iter()
         .enumerate()
-        .filter(|(_, t)| is_terminal(&t.status))
+        .filter(|(_, t)| is_terminal(&t.status) && !is_chat(t))
         .map(|(i, _)| i)
         .collect();
     terminal.sort_by(|&a, &b| {
@@ -201,6 +229,8 @@ pub fn new_task(id: &str, agent_id: &str, cwd: &str, prompt: &str, now: u64) -> 
         unreachable: false,
         unreachable_at_ms: None,
         model: String::new(),
+        kind: String::new(),
+        conversation_id: None,
     }
 }
 
@@ -275,5 +305,54 @@ mod tests {
             tasks.iter().filter(|t| t.status == "completed").count(),
             MAX_TERMINAL
         );
+    }
+
+    #[test]
+    fn old_task_json_without_kind_loads_as_one_shot() {
+        let raw = r#"{"id":"t","agentId":"box","cwd":"/data","prompt":"hi","status":"queued","createdAtMs":1}"#;
+        let task: TaskRecord = serde_json::from_str(raw).unwrap();
+        assert!(task.kind.is_empty());
+        assert!(task.conversation_id.is_none());
+        assert!(!is_chat(&task));
+    }
+
+    #[test]
+    fn chat_turn_and_one_shot_share_one_active_slot() {
+        let mut chat = queued("c", "box", 1);
+        chat.kind = "chat".into();
+        chat.conversation_id = Some("conv".into());
+        let mut tasks = vec![chat, queued("t", "box", 2)];
+        assert!(claim_next(&mut tasks, "box", 10).is_some());
+        assert!(claim_next(&mut tasks, "box", 11).is_none());
+    }
+
+    #[test]
+    fn chat_offline_does_not_enqueue_a_retry() {
+        let mut chat = queued("c", "box", 1);
+        chat.kind = "chat".into();
+        chat.conversation_id = Some("conv".into());
+        let mut tasks = vec![chat];
+        claim_next(&mut tasks, "box", 2);
+        mark_agent_unreachable(&mut tasks, "box", 1_000);
+        let created = expire_unreachable(&mut tasks, 1_000 + GRACE_MS, GRACE_MS);
+        assert!(created.is_empty());
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].status, "failed");
+        assert_eq!(tasks[0].failure_reason.as_deref(), Some("runtime_offline"));
+    }
+
+    #[test]
+    fn terminal_chats_leave_the_task_list() {
+        let mut chat = queued("c", "box", 1);
+        chat.kind = "chat".into();
+        chat.status = "completed".into();
+        let mut one_shot = queued("t", "box", 2);
+        one_shot.status = "completed".into();
+        let mut tasks = vec![chat, one_shot];
+        let taken = take_terminal_chats(&mut tasks);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].id, "c");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, "t");
     }
 }

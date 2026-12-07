@@ -873,6 +873,20 @@
   flex-shrink: 0;
 }
 
+.modal-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.modal.glass-modal.glass-modal--max {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+}
+
 /* Shared footer actions — right-aligned cancel + primary (ref dialog) */
 .modal-actions {
   display: flex;

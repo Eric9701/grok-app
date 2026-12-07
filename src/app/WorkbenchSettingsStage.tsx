@@ -56,6 +56,7 @@ export function WorkbenchSettingsStage(p: WorkbenchSettingsStageProps) {
     compactionMode, composerEditor, confirmArchiveOlderThan, defaultOpenTarget, deleteSessionsConfirm, disableWebSearch, disallowedTools,
     effectiveProjectPath, experimentalMemory, goalOrchUiEnabled, handleClearAllSessionMutes, handleClearAllSessionUnread, importChatTranscript,
     includePartialMessages, keepTrayForSchedules, lastCliChecksumVerified, lastProcessLimit, launchAtLogin, locale,
+    preventSleepWhileRunning,
     localePreference, loginHint, manualCliPath, maxAgentTurns, maxConcurrentAgents, messageTimeFormat,
     mutedSessionIds, navigateSettings, navigateWorkbench, noAskUser, notifyOnPermission, notifyOnTurnDone,
     notifySound, openAsidePane, openBatchAgents, openDoctor, openReliability, openSandboxWizardGuide,
@@ -68,6 +69,7 @@ export function WorkbenchSettingsStage(p: WorkbenchSettingsStageProps) {
     setAskUserTimeoutSec, setAuditLedgerRetentionDays, setAutoWakeEnabled, setBackgroundWaitPolicy, setBackgroundWaitTimeoutSec, setCliAgentSkewRepairing,
     setCliInfo, setCloseToTray, setCompactionDetail, setCompactionMode, setComposerEditor, setDefaultOpenTarget, setDisableWebSearch,
     setDisallowedTools, setExperimentalMemory, setGoalOrchUiEnabled, setIncludePartialMessages, setKeepTrayForSchedules, setLaunchAtLogin,
+    setPreventSleepWhileRunning,
     setLocale, setLocalePreference, setManualCliPath, setMaxAgentTurns, setMaxConcurrentAgents, setMessageTimeFormat,
     setNoAskUser, setNotifyOnPermission, setNotifyOnTurnDone, setNotifySound, setPermissionTimeoutSec, setPlanEnabled,
     setPreferredAgent, setPrefsScope, setProviderBalanceCache, setProxyMode, setProxyNoProxy, setProxyUrl,
@@ -667,6 +669,13 @@ export function WorkbenchSettingsStage(p: WorkbenchSettingsStageProps) {
           // Host rolls back AppSettings when OS login-item update fails.
           setLaunchAtLogin(!v);
           }),
+          );
+          }}
+          preventSleepWhileRunning={preventSleepWhileRunning}
+          onPreventSleepWhileRunning={(v) => {
+          setPreventSleepWhileRunning(v);
+          void api.settingsGet().then((s) =>
+          api.settingsSet({ ...s, preventSleepWhileRunning: v }),
           );
           }}
           windowAlwaysOnTop={windowAlwaysOnTop}

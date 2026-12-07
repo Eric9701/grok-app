@@ -10,12 +10,12 @@ Agent / 贡献者维护设置 UI 时**必读**。目标：层次清晰、可搜�
 | Shell | `src/components/SettingsPage.tsx` | 左栏 + 搜索命中列表 + 分 section 内容 |
 | 路由 | `App.tsx` hash | `#/settings/{section}[/{tab}]` |
 
-## 一级导航（13 项，禁止双登记）
+## 一级导航（14 项，禁止双登记）
 
 个人：`general` · `appearance` · `account` · `archived` · `pet`（展示名「宠物」。侧栏入口和斜杠 `/pet` 已注释，目录注册仍保留，深链 `#/settings/pet` 仍可打开）  
-系统：`extensions` · `runtime` · `atlas` · `wiki`（展示名「知识库配置」）· `agent_cli`（展示名「智能体 CLI」）· `remote_im`（展示名「远程控制」）· `shortcuts` · `about`
+系统：`extensions` · `runtime` · `atlas` · `wiki`（展示名「知识库配置」）· `issues`（展示名「任务配置」）· `agent_cli`（展示名「智能体 CLI」）· `remote_im`（展示名「远程控制」）· `shortcuts` · `about`
 
-机群、个人知识库、远程控制、智能体 CLI、数据库是否出现，由 atlas-server `GET /atlas/v1/feature-mask` 的十进制控制码决定。从右往左：位 0（1）机群，位 1（2）个人知识库，位 2（4）远程控制，位 3（8）智能体 CLI，位 4（16）数据库。为 1 才显示侧栏入口、对应页面和设置节；搜索命中同样滤掉。直接打开被关掉的 `#/fleet`、`#/wiki`、`#/database` 或 `#/settings/remote_im`、`#/settings/wiki`、`#/settings/agent_cli`、`#/settings/database` 时回到工作台或常规设置。接口失败、未登录或结果还没回来都按 0。不写入设置。目录注册表仍保留这些节。`--show-remote` 不再决定远程控制是否可见。远程控制这一位为 0 时，原先已保存的 IM 渠道也不连接、不随应用拉起；已保存的启用配置保留，这一位重新变为 1 后才按原配置启动。数据库这一位为 0 时，不向会话注入 Tabularis MCP。
+机群、个人知识库、远程控制、智能体 CLI、数据库、任务是否出现，由 atlas-server `GET /atlas/v1/feature-mask` 的十进制控制码决定。从右往左：位 0（1）机群，位 1（2）个人知识库，位 2（4）远程控制，位 3（8）智能体 CLI，位 4（16）数据库，位 5（32）任务。为 1 才显示侧栏入口、对应页面和设置节；搜索命中同样滤掉。机群这一位为 0 时，会话树里的「机群会话」也不出现，Atlas 设置里的监听卡和 `fleet.listen` 搜索命中一并隐藏。直接打开被关掉的 `#/fleet`、`#/wiki`、`#/database`、`#/issues` 或 `#/settings/remote_im`、`#/settings/wiki`、`#/settings/agent_cli`、`#/settings/database`、`#/settings/issues` 时回到工作台或常规设置。接口失败、未登录或结果还没回来都按 0。不写入设置。目录注册表仍保留这些节。`--show-remote` 不再决定远程控制是否可见。远程控制这一位为 0 时，原先已保存的 IM 渠道也不连接、不随应用拉起；已保存的启用配置保留，这一位重新变为 1 后才按原配置启动。数据库这一位为 0 时，不向会话注入 Tabularis MCP。任务这一位为 0 时，不显示任务页和设置里的任务配置，不向会话注入 `atlas-issues`，不认领运行，界面命令和回环 `/v1/issue-board` 都拒绝。
 
 **不要**再往 `SETTINGS_NAV` 塞重复 `runtime`。
 
@@ -29,7 +29,8 @@ Agent / 贡献者维护设置 UI 时**必读**。目标：层次清晰、可搜�
 | extensions | `plugins`（含 Discover **+** 本地路径安装 `settings-anchor-ext-plugins-install`）· `mcp` · `skills`（含 **探测 Claude/Cursor 技能** 开关，`#/settings/extensions/skills` → `settings-anchor-ext-skills-discover`）· `rules`（Cursor 式规则编辑，写 CLI 真实文件）· `commands`（斜杠命令 markdown）· `agents` · `hooks`（**无** `market` / `apps`；`#/settings/extensions/market` → `plugins` 可安装目录锚点） |
 | runtime | `cli` · `connection` · `ssh` · `network` · `pool` · `tools` · `privacy` |
 | atlas | 无 tab（每条 Relay 选 CLI 与模型、云端站点） |
-| wiki | 无 tab（知识库目录、Agent 默认、会话来源、提取提示词、编译模型、编译轮次、编译超时、编译记录） |
+| wiki | 无 tab（知识库目录、Agent 默认、会话来源、定时导入、提取提示词、编译模型、编译轮次、编译超时、编译记录） |
+| issues | 无 tab（任务智能体、本机 MCP） |
 | agent_cli | 无 tab（多 CLI 运行时、新建会话默认） |
 | remote_im（远程控制） | `im`（IM 通信）· `mirror`（手机镜像） |
 | pet | `look`（外观设置：顶栏开关+尺寸，左侧预览，右侧形体/表情/颜色/眼睛）· `bubbles`（气泡设置：提示框、进度条、自动关闭、形状/背景） |
@@ -48,6 +49,7 @@ Agent / 贡献者维护设置 UI 时**必读**。目标：层次清晰、可搜�
 #/settings/runtime/privacy          → CLI · 隐私中心
 #/settings/atlas                     → Atlas（Relay + 云端站点）
 #/settings/wiki                      → 知识库配置（目录、Agent 默认、会话来源、提取提示词、编译模型、编译轮次、编译超时、编译记录）
+#/settings/issues                    → 任务配置（智能体、本机 MCP）
 #/settings/agent_cli                 → 智能体 CLI（独立 `agent-runtimes.json`）
 #/settings/account/providers        → 官方账户（自定义提供商已从界面隐藏）
 #/settings/account/extras           → 官方账户（拓展已从界面隐藏）

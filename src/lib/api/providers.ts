@@ -448,7 +448,17 @@ export interface ProviderBalanceLine {
   toppedUpBalance: string;
 }
 
-/** Normalized balance / plan probe (DeepSeek first; plan reserved). */
+/** One Kimi Coding window. Count windows keep remaining and limit as strings. */
+export interface ProviderPlanTier {
+  name: "five_hour" | "weekly" | "monthly" | string;
+  remaining: string;
+  limit: string;
+  resetsAt?: string | null;
+  /** Monthly pool used ratio, 0–1, as returned. Absent on count windows. */
+  usedRatio?: string | null;
+}
+
+/** Normalized balance / plan probe (DeepSeek balance or Kimi Coding usage). */
 export interface ProviderBalanceResult {
   kind: "balance" | "plan" | "unsupported" | string;
   provider: string;
@@ -460,9 +470,10 @@ export interface ProviderBalanceResult {
   errorKind?: "auth" | "network" | "timeout" | "unsupported" | "other" | string;
   isAvailable?: boolean;
   balances?: ProviderBalanceLine[];
+  tiers?: ProviderPlanTier[];
 }
 
-/** Probe account balance (Phase 1: DeepSeek `GET /user/balance` only). */
+/** Probe DeepSeek balance or Kimi Coding usage. */
 export async function providersBalance(opts?: {
   baseUrl?: string;
   apiKey?: string;

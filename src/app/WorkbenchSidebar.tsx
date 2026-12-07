@@ -31,6 +31,7 @@ import {
   IconNewChat,
   IconScheduled,
   IconSearch,
+  IconClipboardList,
   IconCloud,
   IconSettings,
   IconWorld,
@@ -57,7 +58,10 @@ import {
 } from "@/lib/accountQuotaHonesty";
 import type { SwitcherQuota } from "@/lib/accountSwitcherQuota";
 import {
-  formatProviderBalanceLine,
+  formatProviderQuotaChip,
+  pickDisplayPlanTier,
+  pickMonthlyPlanTier,
+  planRemainingPercent,
   type ProviderBalanceCache,
 } from "@/lib/providerBalanceFormat";
 import { resolveProviderBrandId } from "@/lib/providerPresets";
@@ -128,6 +132,7 @@ export type WorkbenchSidebarProps = {
   onNavigateAutomations: () => void;
   onNavigateKanban: () => void;
   onNavigateFleet: () => void;
+  onNavigateIssues: () => void;
   onNavigateRemoteIm: () => void;
   showUserMenu: boolean;
   setShowUserMenu: Dispatch<SetStateAction<boolean>>;
@@ -192,6 +197,7 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
     onNavigateAutomations,
     onNavigateKanban,
     onNavigateFleet,
+    onNavigateIssues,
     onNavigateRemoteIm,
     showUserMenu,
     setShowUserMenu,
@@ -258,13 +264,29 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
     providerBalanceCache.providerId === activeCustomProvider?.id
       ? providerBalanceCache.result
       : null;
+  const planTier =
+    providerBalance?.ok && providerBalance.kind === "plan"
+      ? pickDisplayPlanTier(providerBalance.tiers)
+      : null;
+  const monthlyTier =
+    providerBalance?.ok && providerBalance.kind === "plan"
+      ? pickMonthlyPlanTier(providerBalance.tiers)
+      : null;
+  const planPercent = planTier ? planRemainingPercent(planTier) : null;
+  const monthlyPercent = monthlyTier ? planRemainingPercent(monthlyTier) : null;
   const pinRemain = customRouteActive
-    ? formatProviderBalanceLine(providerBalance)
+    ? formatProviderQuotaChip(providerBalance, {
+        locale,
+        fiveHour: tr("prov.balance.tier.fiveHour"),
+        weekly: tr("prov.balance.tier.weekly"),
+        monthly: tr("prov.balance.tier.monthly"),
+      })
     : remainLabel;
-  const remainLow =
-    !customRouteActive &&
-    livePercents.remainingPercent != null &&
-    livePercents.remainingPercent <= 10;
+  const remainLow = customRouteActive
+    ? (planPercent != null && planPercent <= 10) ||
+      (monthlyPercent != null && monthlyPercent <= 10)
+    : livePercents.remainingPercent != null &&
+      livePercents.remainingPercent <= 10;
   return (
     <aside
       id="workbench-sidebar"
@@ -431,6 +453,20 @@ export function WorkbenchSidebar(props: WorkbenchSidebarProps) {
               <IconDeviceDesktop size={16} />
             </span>
             {tr("fleet.nav")}
+          </button>
+          ) : null}
+          {featureMask.issues ? (
+          <button
+            type="button"
+            className={
+              "nav-item" + (mainPane === "issues" ? " nav-item--active" : "")
+            }
+            onClick={onNavigateIssues}
+          >
+            <span className="nav-item__icon">
+              <IconClipboardList size={16} />
+            </span>
+            {tr("issueBoard.nav")}
           </button>
           ) : null}
           {featureMask.wiki ? (

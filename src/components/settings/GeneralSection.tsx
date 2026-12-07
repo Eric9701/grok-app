@@ -91,6 +91,7 @@ import { AgentConfigTomlPanel } from "@/components/AgentConfigTomlPanel";
 import { CliSessionsPanel } from "./CliSessionsPanel";
 import { SettingsTabStrip, UiCheck } from "./shared";
 import { catalogFromAvailableModels } from "@/lib/availableModelsCatalog";
+import { ModelListQuota } from "@/components/settings/ModelListQuota";
 import { resolveLocale } from "@/i18n";
 import type { MessageKey } from "@/i18n";
 import * as api from "@/lib/api";
@@ -137,6 +138,7 @@ export function GeneralSection() {
     experimentalMemory,
     keepTrayForSchedules,
     launchAtLogin,
+    preventSleepWhileRunning = true,
     locale,
     localePreference = "system",
     maxAgentTurns = 0,
@@ -169,6 +171,7 @@ export function GeneralSection() {
     onExperimentalMemory,
     onKeepTrayForSchedules,
     onLaunchAtLogin,
+    onPreventSleepWhileRunning,
     onLocale,
     onMaxAgentTurns,
     onNoAskUser,
@@ -272,6 +275,7 @@ export function GeneralSection() {
   const [modelsRefreshError, setModelsRefreshError] = useState<string | null>(
     null,
   );
+  const [modelsQuotaEpoch, setModelsQuotaEpoch] = useState(0);
   // Whether the key field shows plaintext (session-only, like ProvidersPanel).
   const [sttCustomKeyVisible, setSttCustomKeyVisible] = useState(false);
   // Per-provider "a key is saved" presence from the host (masked).
@@ -381,7 +385,10 @@ export function GeneralSection() {
                                 : failed,
                             );
                           })
-                          .finally(() => setModelsRefreshBusy(false));
+                          .finally(() => {
+                            setModelsRefreshBusy(false);
+                            setModelsQuotaEpoch((n) => n + 1);
+                          });
                       }}
                     >
                       <IconRefresh size={14} />
@@ -419,6 +426,11 @@ export function GeneralSection() {
                           {m.label}
                         </span>
                         <span className="settings-models-list__id">{m.id}</span>
+                        <ModelListQuota
+                          modelId={m.id}
+                          locale={resolveLocale(locale)}
+                          reloadToken={modelsQuotaEpoch}
+                        />
                         <span className="settings-models-list__actions">
                           {m.isDefault ? (
                             <span className="settings-models-list__badge">
@@ -2730,6 +2742,31 @@ export function GeneralSection() {
                     checked={!!launchAtLogin}
                     onChange={() => onLaunchAtLogin(!launchAtLogin)}
                     ariaLabel={t("settings.launchAtLogin")}
+                  />
+                </div>
+              ) : null}
+              {onPreventSleepWhileRunning ? (
+                <div
+                  className={
+                    "settings-row" +
+                    rowHighlight("settings-anchor-keepAwakeWhileRunning")
+                  }
+                  id="settings-anchor-keepAwakeWhileRunning"
+                >
+                  <div className="settings-row__text">
+                    <div className="settings-row__label">
+                      {t("settings.keepAwakeWhileRunning")}
+                    </div>
+                    <div className="settings-row__desc">
+                      {t("settings.keepAwakeWhileRunningDesc")}
+                    </div>
+                  </div>
+                  <UiCheck
+                    checked={preventSleepWhileRunning !== false}
+                    onChange={() =>
+                      onPreventSleepWhileRunning(!preventSleepWhileRunning)
+                    }
+                    ariaLabel={t("settings.keepAwakeWhileRunning")}
                   />
                 </div>
               ) : null}

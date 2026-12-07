@@ -4,6 +4,7 @@
 
 mod complete;
 mod gate;
+mod ingest;
 mod lint;
 mod path;
 mod scaffold;
@@ -150,6 +151,56 @@ pub fn wiki_cache_put(project: String, key: String, value: String) -> Result<(),
 
 /// Headless completion. Does not append to a desktop session and does not
 /// rewrite the agent `config.toml`.
+#[tauri::command]
+pub async fn wiki_ingest(
+    app: AppHandle,
+    project: String,
+    source_path: String,
+    model_id: Option<String>,
+    force: Option<bool>,
+) -> Result<ingest::IngestResult, String> {
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = ingest::try_acquire(&project)?;
+        run_ingest_with_cli(&app, &project, &source_path, model_id, force)
+    })
+    .await
+    .map_err(|_| "wiki_complete_join".to_string())?
+}
+
+pub(crate) fn run_ingest_with_cli(
+    app: &AppHandle,
+    project: &str,
+    source_path: &str,
+    model_id: Option<String>,
+    force: bool,
+) -> Result<ingest::IngestResult, String> {
+    let app_complete = app.clone();
+    let project_complete = project.to_string();
+    let model_for_calls = model_id.clone();
+    ingest::ingest_with_cli(app, project, source_path, force, move |prompt| {
+        complete_prompt(
+            app_complete.clone(),
+            prompt.to_string(),
+            project_complete.clone(),
+            model_for_calls.clone(),
+        )
+        .map(|done| ingest::ModelReply {
+            text: done.text,
+            usage: done.usage,
+            model_id: done.model_id,
+        })
+    })
+}
+
+pub(crate) fn sync_scheduled_sessions(
+    project: &std::path::Path,
+) -> Result<sessions::SessionSync, String> {
+    sessions::sync_enabled_sources(project)
+}
+
+pub(crate) use ingest::{is_busy as ingest_busy, try_acquire as try_acquire_ingest};
+
 #[tauri::command]
 pub async fn wiki_complete(
     app: AppHandle,

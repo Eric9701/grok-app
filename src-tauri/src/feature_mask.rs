@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 /// Last mask from a host fetch. `-1` means not fetched yet, which is treated as off.
 static CACHED_MASK: AtomicI64 = AtomicI64::new(-1);
 
-/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database.
+/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database, 32 tasks.
 pub(crate) fn remote_bit_on(mask: i64) -> bool {
     (0..=65535).contains(&mask) && (mask & 4) != 0
 }
@@ -19,8 +19,26 @@ pub(crate) fn database_bit_on(mask: i64) -> bool {
     (0..=65535).contains(&mask) && (mask & 16) != 0
 }
 
+/// Tasks may run only after a fetch that has bit 5 set.
+pub(crate) fn issue_board_bit_on(mask: i64) -> bool {
+    (0..=65535).contains(&mask) && (mask & 32) != 0
+}
+
+/// Personal knowledge base may run only after a fetch that has bit 1 set.
+pub(crate) fn wiki_bit_on(mask: i64) -> bool {
+    (0..=65535).contains(&mask) && (mask & 2) != 0
+}
+
+pub(crate) fn wiki_allowed() -> bool {
+    wiki_bit_on(CACHED_MASK.load(Ordering::Relaxed))
+}
+
 pub(crate) fn database_allowed() -> bool {
     database_bit_on(CACHED_MASK.load(Ordering::Relaxed))
+}
+
+pub(crate) fn issue_board_allowed() -> bool {
+    issue_board_bit_on(CACHED_MASK.load(Ordering::Relaxed))
 }
 
 /// Remote integrations may run only after a fetch that has bit 2 set.
@@ -28,7 +46,7 @@ pub(crate) fn remote_control_allowed() -> bool {
     remote_bit_on(CACHED_MASK.load(Ordering::Relaxed))
 }
 
-/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database.
+/// Bits from the right: 1 fleet, 2 wiki, 4 remote, 8 agent CLI, 16 database, 32 tasks.
 #[tauri::command]
 pub async fn feature_mask_get() -> i64 {
     let mask = fetch_feature_mask().await;
@@ -110,6 +128,26 @@ mod tests {
         assert!(remote_bit_on(4));
         assert!(remote_bit_on(15));
         assert!(!remote_bit_on(65536));
+    }
+
+    #[test]
+    fn issue_board_bit_is_thirty_two() {
+        assert!(!issue_board_bit_on(-1));
+        assert!(!issue_board_bit_on(0));
+        assert!(!issue_board_bit_on(31));
+        assert!(issue_board_bit_on(32));
+        assert!(issue_board_bit_on(63));
+        assert!(!issue_board_bit_on(65536));
+    }
+
+    #[test]
+    fn wiki_bit_is_two() {
+        assert!(!wiki_bit_on(-1));
+        assert!(!wiki_bit_on(0));
+        assert!(!wiki_bit_on(1));
+        assert!(wiki_bit_on(2));
+        assert!(wiki_bit_on(3));
+        assert!(!wiki_bit_on(65536));
     }
 
     #[test]

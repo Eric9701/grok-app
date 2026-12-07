@@ -22,6 +22,12 @@ const labels = {
   minimize: "Minimize",
   restore: "Restore",
   pendingChip: "Agent question · awaiting answer",
+  titleCount: "{title} · {n} questions",
+  progress: "{answered}/{total} answered",
+  remaining: "{n} still unanswered — answer all to submit",
+  questionOpen: "Unanswered",
+  questionDone: "Answered",
+  pendingMany: "{n} questions · {preview}",
   autoCancelCountdown: "Auto-dismiss in {seconds}s",
 };
 
@@ -176,6 +182,89 @@ describe("AskUserBar", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("names every question and keeps submit off until each one is answered", () => {
+    const onSubmit = vi.fn();
+    render(
+      <AskUserBar
+        payload={payload([
+          {
+            id: "freq",
+            question: "How often?",
+            options: [
+              { id: "daily", label: "Daily" },
+              { id: "weekly", label: "Weekly" },
+            ],
+          },
+          {
+            id: "scope",
+            question: "Which sessions?",
+            options: [{ id: "all", label: "All sessions" }],
+          },
+        ])}
+        labels={labels}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { name: "Agent question · 2 questions" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0/2 answered")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "2 still unanswered — answer all to submit",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Unanswered")).toHaveLength(2);
+    expect(screen.getByText("How often?")).toBeInTheDocument();
+    expect(screen.getByText("Which sessions?")).toBeInTheDocument();
+
+    const submit = screen.getByRole("button", { name: "Submit" });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Daily" }));
+    expect(submit).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText("1/2 answered")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "1 still unanswered — answer all to submit",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Answered")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("radio", { name: "All sessions" }));
+    expect(submit).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /still unanswered/i }),
+    ).toBeNull();
+    fireEvent.click(submit);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("collapsed chip names how many questions are waiting", () => {
+    render(
+      <AskUserBar
+        payload={payload([
+          {
+            id: "a",
+            question: "First?",
+            options: [{ id: "yes", label: "Yes" }],
+          },
+          {
+            id: "b",
+            question: "Second?",
+            options: [{ id: "no", label: "No" }],
+          },
+        ])}
+        labels={labels}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(screen.getByText("2 questions · First?")).toBeInTheDocument();
   });
 
   it("Dismiss still cancels the request", () => {

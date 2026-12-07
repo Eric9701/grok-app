@@ -235,11 +235,7 @@ pub fn cwd_allowed(config: &SessionIngestConfig, cwd: &str) -> bool {
 
 /// Exclusions win. A checked id is included. New sessions join only when that switch is on.
 pub fn session_included(config: &SessionIngestConfig, runtime: &str, id: &str, cwd: &str) -> bool {
-    if config
-        .excluded
-        .iter()
-        .any(|item| item.runtime == runtime && item.id == id)
-    {
+    if is_excluded(config, runtime, id) {
         return false;
     }
     if !cwd_allowed(config, cwd) {
@@ -253,6 +249,23 @@ pub fn session_included(config: &SessionIngestConfig, runtime: &str, id: &str, c
         return true;
     }
     config.auto_include_new
+}
+
+/// Scheduled import uses open sources. The checklist and the auto-include switch stay on the manual sync.
+pub fn session_source_open(
+    config: &SessionIngestConfig,
+    runtime: &str,
+    id: &str,
+    cwd: &str,
+) -> bool {
+    source_enabled(config, runtime) && !is_excluded(config, runtime, id) && cwd_allowed(config, cwd)
+}
+
+fn is_excluded(config: &SessionIngestConfig, runtime: &str, id: &str) -> bool {
+    config
+        .excluded
+        .iter()
+        .any(|item| item.runtime == runtime && item.id == id)
 }
 
 pub fn source_enabled(config: &SessionIngestConfig, runtime: &str) -> bool {
@@ -345,5 +358,29 @@ mod tests {
         });
         assert!(session_included(&config, "atlas", "keep", "E:/work/app"));
         assert!(!session_included(&config, "atlas", "other", "E:/work/app"));
+        assert!(session_source_open(
+            &config,
+            "atlas",
+            "other",
+            "E:/work/app"
+        ));
+        assert!(!session_source_open(
+            &config,
+            "atlas",
+            "skip",
+            "E:/work/app"
+        ));
+        assert!(!session_source_open(&config, "atlas", "other", "E:/other"));
+        for source in &mut config.sources {
+            if source.runtime == "atlas" {
+                source.enabled = false;
+            }
+        }
+        assert!(!session_source_open(
+            &config,
+            "atlas",
+            "other",
+            "E:/work/app"
+        ));
     }
 }
