@@ -11,6 +11,46 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [0.2.53] - 2026-12-07
+
+> **Highlight:** Tasks on this computer can be assigned to an agent.
+>
+> **中文 · 亮点：** 本机任务可以分配给智能体。
+
+### Added
+
+- Tasks on this computer can be assigned to an agent. A run starts only when the folder is already trusted.
+- Fleet can continue a conversation with a machine. If that session ends, the next message starts a new one.
+- A knowledge base can import chats on a schedule. A file is compiled again only when its content changes.
+- A text PDF can be imported into a knowledge base. A scanned or encrypted file is refused.
+- You can search for text in the open file.
+
+**中文 · 新增**
+
+- 本机任务可以分配给智能体。只有已经信任的文件夹才会开跑。
+- 机群可以和一台机器持续对话。远程会话结束后，下一条消息会在同一目录新开一轮。
+- 知识库可以按时间导入会话。内容有变化时才会再次编译。
+- 带文字的 PDF 可以导入知识库。扫描件和加密文件会被拒绝。
+- 打开的文件里可以查找文字。
+
+### Changed
+
+- A model's context window applies to open chats right away. You do not need to restart the app.
+- You can check a model's remaining balance. DeepSeek and Kimi plan keys are supported.
+
+**中文 · 变更**
+
+- 改模型的上下文窗口后，正在进行的对话会马上用上。不必重启应用。
+- 可以查看模型的剩余额度。支持 DeepSeek 和 Kimi 的套餐密钥。
+
+### Fixed
+
+- An updated install can start the database. The database program ships inside the package.
+
+**中文 · 修复**
+
+- 升级后的安装包可以启动数据库。数据库程序已经打进安装包。
+
 ## [0.2.52] - 2026-11-29
 
 ### Added
