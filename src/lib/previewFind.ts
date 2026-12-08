@@ -14,6 +14,15 @@ export type PreviewFindMatch = {
   occurrenceOnLine: number;
 };
 
+/** Active hit to scroll and mark in the current file preview. */
+export type PreviewFindHighlight = {
+  query: string;
+  /** 1-based line of the active match. */
+  revealLine: number | null;
+  /** 0-based occurrence of the query on that line. */
+  occurrenceOnLine: number | null;
+};
+
 export type PreviewFindKeyTarget = {
   inFilesWorkspace: boolean;
   inCodeEditor: boolean;

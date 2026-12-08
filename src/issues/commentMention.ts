@@ -38,9 +38,14 @@ export function filterAgents<T extends MentionAgent>(agents: T[], query: string)
 export function mentionedAgent<T extends MentionAgent>(text: string, agents: T[]): T | null {
   const usable = agents.filter((agent) => agent.id !== "human" && agent.name.trim());
   const byLength = [...usable].sort((a, b) => b.name.trim().length - a.name.trim().length);
-  let best: { index: number; agent: T } | null = null;
+  // A holder, not a `let` assigned inside the callback: control-flow analysis
+  // collapses that `let` to `never` and then `best.agent` fails to typecheck.
+  const best: { index: number; agent: T | null } = { index: -1, agent: null };
   const take = (index: number, agent: T) => {
-    if (!best || index > best.index) best = { index, agent };
+    if (index > best.index) {
+      best.index = index;
+      best.agent = agent;
+    }
   };
   for (const agent of byLength) {
     const name = agent.name.trim();
@@ -63,7 +68,7 @@ export function mentionedAgent<T extends MentionAgent>(text: string, agents: T[]
       from = index + 1;
     }
   }
-  return best?.agent ?? null;
+  return best.agent;
 }
 
 export function insertMention(text: string, span: MentionSpan, name: string): { text: string; cursor: number } {

@@ -1382,8 +1382,8 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                 cacheCreationTokens: p.cacheCreationTokens,
                 reasoningTokens: p.reasoningTokens,
                 costUsdTicks: p.costUsdTicks,
-                contextWindow: reportedWindow.contextWindow,
-                percentage: reportedWindow.percentage,
+                contextWindow: reportedWindow.contextWindow ?? undefined,
+                percentage: reportedWindow.percentage ?? undefined,
                 source: p.source,
               }),
             );
