@@ -387,6 +387,7 @@ export const zhComposer = {
   "composer.apply.effort.nextMessage": "推理强度已保存 — 下一条消息生效。",
   "composer.apply.effort.unsupported": "此推理强度变更无法在会话中途应用。",
   "composer.apply.error.setModelFailed": "无法在当前 Agent 上切换模型",
+  "composer.apply.error.setModelNotApplied": "模型偏好已保存，但当前 Agent 未能切换（刚新增的模型可能尚未被识别）。请重连或新开对话后再试。",
   "composer.apply.error.softRespawnFailed": "无法按新设置重载 Agent",
   "composer.apply.error.invalidModel": "无效模型",
   "composer.apply.error.invalidEffort": "无效推理强度",

@@ -385,6 +385,7 @@ export const filComposer = {
   "composer.apply.effort.nextMessage": "Na-save ang pangangatwiran — ma-aapply sa susunod na mensahe.",
   "composer.apply.effort.unsupported": "Hindi maa-apply ang pagbabago sa pangangatwiran na ito sa gitna ng session.",
   "composer.apply.error.setModelFailed": "Hindi mapalitan ang modelo sa live na agent",
+  "composer.apply.error.setModelNotApplied": "Na-save ang model preference, pero hindi lumipat ang live agent (maaaring hindi pa nito kilala ang bagong model). Mag-reconnect o magbukas ng bagong chat para i-apply.",
   "composer.apply.error.softRespawnFailed": "Hindi ma-reload ang agent na may bagong setting",
   "composer.apply.error.invalidModel": "Hindi wastong modelo",
   "composer.apply.error.invalidEffort": "Hindi wastong pangangatwiran",

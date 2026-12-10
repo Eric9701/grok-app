@@ -385,6 +385,7 @@ export const frComposer = {
   "composer.apply.effort.nextMessage": "Raisonnement enregistré — s’applique au prochain message.",
   "composer.apply.effort.unsupported": "Ce changement de raisonnement ne peut pas être appliqué en cours de session.",
   "composer.apply.error.setModelFailed": "Impossible de changer de modèle sur l’agent en direct",
+  "composer.apply.error.setModelNotApplied": "Préférence de modèle enregistrée, mais l'agent en direct n'a pas basculé (un modèle nouvellement ajouté peut ne pas être reconnu). Reconnectez-vous ou ouvrez un nouveau chat.",
   "composer.apply.error.softRespawnFailed": "Impossible de recharger l’agent avec les nouveaux réglages",
   "composer.apply.error.invalidModel": "Modèle invalide",
   "composer.apply.error.invalidEffort": "Effort de raisonnement invalide",

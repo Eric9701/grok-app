@@ -381,6 +381,11 @@ export interface ComposerPrefs {
   source: string;
   /** `official` or a custom provider id. Missing on older chats. */
   providerId?: string | null;
+  /**
+   * Soft-fail detail when live `session/set_model` did not apply.
+   * Only present on mutating commands such as `composer_prefs_set`.
+   */
+  applyWarning?: string | null;
 }
 
 export async function settingsGet() {

@@ -385,6 +385,7 @@ export const deComposer = {
   "composer.apply.effort.nextMessage": "Reasoning gespeichert — gilt bei der nächsten Nachricht.",
   "composer.apply.effort.unsupported": "Diese Reasoning-Änderung kann mitten in der Sitzung nicht angewendet werden.",
   "composer.apply.error.setModelFailed": "Modell auf dem Live-Agenten konnte nicht gewechselt werden",
+  "composer.apply.error.setModelNotApplied": "Modelleinstellung gespeichert, aber der Live-Agent hat nicht gewechselt (ein neu hinzugefügtes Modell wird möglicherweise noch nicht erkannt). Erneut verbinden oder neuen Chat starten.",
   "composer.apply.error.softRespawnFailed": "Agent konnte nicht mit neuen Einstellungen neu geladen werden",
   "composer.apply.error.invalidModel": "Ungültiges Modell",
   "composer.apply.error.invalidEffort": "Ungültiger Reasoning-Aufwand",

@@ -386,6 +386,7 @@ export const taComposer = {
   "composer.apply.effort.nextMessage": "பகுத்தறிவு சேமிக்கப்பட்டது - அடுத்த செய்தியில் பொருந்தும்.",
   "composer.apply.effort.unsupported": "இந்த பகுத்தறிவு மாற்றத்தை நடு அமர்வில் பயன்படுத்த முடியாது.",
   "composer.apply.error.setModelFailed": "இயங்கும் முகவரில் மாதிரியை மாற்ற முடியவில்லை",
+  "composer.apply.error.setModelNotApplied": "மாதிரி விருப்பம் சேமிக்கப்பட்டது, ஆனால் இயங்கும் முகவர் மாறவில்லை (புதிதாகச் சேர்க்கப்பட்ட மாதிரி இன்னும் அறியப்படாமல் இருக்கலாம்). மீண்டும் இணைக்கவும் அல்லது புதிய அரட்டையைத் தொடங்கவும்.",
   "composer.apply.error.softRespawnFailed": "புதிய அமைப்புகளுடன் முகவரை மீண்டும் ஏற்ற முடியவில்லை",
   "composer.apply.error.invalidModel": "தவறான மாதிரி",
   "composer.apply.error.invalidEffort": "தவறான காரண முயற்சி",

@@ -56,6 +56,10 @@ pub struct ComposerPrefs {
     /// `official` or a custom provider section id. Missing → global route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
+    /// Soft-fail detail when live `session/set_model` (or similar) did not apply.
+    /// Only set on mutating commands such as `composer_prefs_set`; resolve leaves it unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_warning: Option<String>,
 }
 
 impl Default for ComposerPrefs {
@@ -69,6 +73,7 @@ impl Default for ComposerPrefs {
             scope: "global".into(),
             source: "global".into(),
             provider_id: None,
+            apply_warning: None,
         }
     }
 }
@@ -3779,6 +3784,7 @@ pub fn resolve_composer_prefs(project_id: Option<&str>, session_id: Option<&str>
             scope: scope.as_str().into(),
             source: "global".into(),
             provider_id: None,
+            apply_warning: None,
         },
         ComposerPrefsScope::Project => {
             if let Some(p) = proj {
@@ -3795,6 +3801,7 @@ pub fn resolve_composer_prefs(project_id: Option<&str>, session_id: Option<&str>
                     scope: scope.as_str().into(),
                     source: "project".into(),
                     provider_id: None,
+                    apply_warning: None,
                 }
             } else {
                 ComposerPrefs {
@@ -3805,6 +3812,7 @@ pub fn resolve_composer_prefs(project_id: Option<&str>, session_id: Option<&str>
                     scope: scope.as_str().into(),
                     source: "global".into(),
                     provider_id: None,
+                    apply_warning: None,
                 }
             }
         }
@@ -3831,6 +3839,7 @@ pub fn resolve_composer_prefs(project_id: Option<&str>, session_id: Option<&str>
                     scope: scope.as_str().into(),
                     source: "session".into(),
                     provider_id: None,
+                    apply_warning: None,
                 }
             } else {
                 ComposerPrefs {
@@ -3841,6 +3850,7 @@ pub fn resolve_composer_prefs(project_id: Option<&str>, session_id: Option<&str>
                     scope: scope.as_str().into(),
                     source: if proj.is_some() { "project" } else { "global" }.into(),
                     provider_id: None,
+                    apply_warning: None,
                 }
             }
         }

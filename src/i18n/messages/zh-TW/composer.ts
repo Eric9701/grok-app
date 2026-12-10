@@ -387,6 +387,7 @@ export const zhTWComposer = {
   "composer.apply.effort.nextMessage": "推理強度已儲存 — 下一則訊息生效。",
   "composer.apply.effort.unsupported": "此推理強度變更無法在工作階段中途套用。",
   "composer.apply.error.setModelFailed": "無法在目前 Agent 上切換模型",
+  "composer.apply.error.setModelNotApplied": "模型偏好已儲存，但目前 Agent 未能切換（剛新增的模型可能尚未被識別）。請重新連線或新開對話後再試。",
   "composer.apply.error.softRespawnFailed": "無法依新設定重載 Agent",
   "composer.apply.error.invalidModel": "無效模型",
   "composer.apply.error.invalidEffort": "無效推理強度",

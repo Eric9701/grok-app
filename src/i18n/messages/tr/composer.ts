@@ -390,6 +390,7 @@ export const trComposer = {
   "composer.apply.effort.nextMessage": "Akıl yürütme kaydedildi; sonraki mesajda uygulanır.",
   "composer.apply.effort.unsupported": "Bu akıl yürütme değişikliği oturum ortasında uygulanamaz.",
   "composer.apply.error.setModelFailed": "Çalışan ajanda model değiştirilemedi",
+  "composer.apply.error.setModelNotApplied": "Model tercihi kaydedildi ancak çalışan ajan geçmedi (yeni eklenen model henüz tanınmıyor olabilir). Uygulamak için yeniden bağlanın veya yeni sohbet açın.",
   "composer.apply.error.softRespawnFailed": "Ajan yeni ayarlarla yeniden yüklenemedi",
   "composer.apply.error.invalidModel": "Geçersiz model",
   "composer.apply.error.invalidEffort": "Geçersiz akıl yürütme eforu",

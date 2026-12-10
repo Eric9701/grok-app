@@ -385,6 +385,7 @@ export const ruComposer = {
   "composer.apply.effort.nextMessage": "Рассуждение сохранено — применится со следующим сообщением.",
   "composer.apply.effort.unsupported": "Эту смену рассуждения нельзя применить посреди сессии.",
   "composer.apply.error.setModelFailed": "Не удалось сменить модель у живого агента",
+  "composer.apply.error.setModelNotApplied": "Предпочтение модели сохранено, но живой агент не переключился (только что добавленная модель может ещё не распознаваться). Переподключитесь или откройте новый чат.",
   "composer.apply.error.softRespawnFailed": "Не удалось перезагрузить агента с новыми настройками",
   "composer.apply.error.invalidModel": "Некорректная модель",
   "composer.apply.error.invalidEffort": "Некорректная глубина рассуждения",

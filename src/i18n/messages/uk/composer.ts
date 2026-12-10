@@ -385,6 +385,7 @@ export const ukComposer = {
   "composer.apply.effort.nextMessage": "Міркування збережено — застосується з наступним повідомленням.",
   "composer.apply.effort.unsupported": "Цю зміну міркування не можна застосувати посеред сесії.",
   "composer.apply.error.setModelFailed": "Не вдалося змінити модель на живому агенті",
+  "composer.apply.error.setModelNotApplied": "Уподобання моделі збережено, але живий агент не перемкнувся (щойно додану модель може ще не розпізнавати). Перезʼєднайтеся або почніть новий чат.",
   "composer.apply.error.softRespawnFailed": "Не вдалося перезавантажити агента з новими налаштуваннями",
   "composer.apply.error.invalidModel": "Недійсна модель",
   "composer.apply.error.invalidEffort": "Недійсна глибина міркування",

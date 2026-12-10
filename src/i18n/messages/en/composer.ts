@@ -387,6 +387,7 @@ export const enComposer = {
   "composer.apply.effort.nextMessage": "Reasoning saved — applies on the next message.",
   "composer.apply.effort.unsupported": "This reasoning change cannot be applied mid-session.",
   "composer.apply.error.setModelFailed": "Could not switch model on the live agent",
+  "composer.apply.error.setModelNotApplied": "Model preference saved, but the live agent did not switch (it may not recognize a newly added model yet). Reconnect or start a new chat to apply it.",
   "composer.apply.error.softRespawnFailed": "Could not reload the agent with new settings",
   "composer.apply.error.invalidModel": "Invalid model",
   "composer.apply.error.invalidEffort": "Invalid reasoning effort",

@@ -3,6 +3,7 @@ import {
   buildApplyFooterNote,
   buildApplyHonestyBanner,
   classifyModelEffortError,
+  composerPrefsApplyWarningMessageKey,
   modelEffortErrorMessageKey,
   resolveEffortApplyEffect,
   resolveModelApplyEffect,
@@ -221,6 +222,22 @@ describe("classifyModelEffortError / modelEffortErrorMessageKey", () => {
     );
     expect(modelEffortErrorMessageKey("other")).toBe(
       "composer.apply.error.other",
+    );
+  });
+
+  it("maps prefs applyWarning to reconnect toast for unknown model", () => {
+    expect(composerPrefsApplyWarningMessageKey(null)).toBeNull();
+    expect(composerPrefsApplyWarningMessageKey("")).toBeNull();
+    expect(
+      composerPrefsApplyWarningMessageKey(
+        'session/set_model: Invalid params (code -32602, data: "unknown model id")',
+      ),
+    ).toBe("composer.apply.error.setModelNotApplied");
+    expect(
+      composerPrefsApplyWarningMessageKey("session/set_model: timeout"),
+    ).toBe("composer.apply.error.setModelNotApplied");
+    expect(composerPrefsApplyWarningMessageKey("not connected")).toBe(
+      "composer.apply.error.disconnected",
     );
   });
 });

@@ -187,6 +187,22 @@ export function modelEffortErrorMessageKey(
 }
 
 /**
+ * Toast key when Host saved composer prefs but live `session/set_model` soft-failed.
+ * Covers unknown-model / newly-added catalog ids that the running agent rejects.
+ */
+export function composerPrefsApplyWarningMessageKey(
+  warning: string | null | undefined,
+): string | null {
+  const text = warning?.trim();
+  if (!text) return null;
+  const kind = classifyModelEffortError(text);
+  if (kind === "set_model_failed" || kind === "invalid_model") {
+    return "composer.apply.error.setModelNotApplied";
+  }
+  return modelEffortErrorMessageKey(kind);
+}
+
+/**
  * Classify free-form host / IPC errors from model or effort apply paths.
  * Soft kinds only — never invents success.
  */

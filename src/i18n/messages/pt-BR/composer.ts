@@ -385,6 +385,7 @@ export const ptBRComposer = {
   "composer.apply.effort.nextMessage": "Raciocínio salvo — aplica na próxima mensagem.",
   "composer.apply.effort.unsupported": "Esta mudança de raciocínio não pode ser aplicada no meio da sessão.",
   "composer.apply.error.setModelFailed": "Não foi possível trocar o modelo no agente ao vivo",
+  "composer.apply.error.setModelNotApplied": "Preferência de modelo salva, mas o agente ao vivo não trocou (um modelo recém-adicionado pode ainda não ser reconhecido). Reconecte ou inicie um novo chat para aplicar.",
   "composer.apply.error.softRespawnFailed": "Não foi possível recarregar o agente com as novas configurações",
   "composer.apply.error.invalidModel": "Modelo inválido",
   "composer.apply.error.invalidEffort": "Esforço de raciocínio inválido",

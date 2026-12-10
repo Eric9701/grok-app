@@ -420,7 +420,7 @@ pub async fn composer_prefs_set(
         model_id.as_deref(),
     );
 
-    let prefs = store::save_composer_prefs(
+    let mut prefs = store::save_composer_prefs(
         project_id.as_deref(),
         session_id.as_deref(),
         model_id.clone(),
@@ -453,6 +453,9 @@ pub async fn composer_prefs_set(
     } else if let Some(mid) = pick.set_model_id {
         if let Err(e) = mgr.set_model(mid, session_id.as_deref()).await {
             tracing::warn!("composer_prefs_set set_model soft-fail: {e}");
+            // Prefs already saved; surface soft-fail so the UI can toast instead
+            // of silently keeping the previous live agent model.
+            prefs.apply_warning = Some(e);
         }
     }
     if let Some(eff) = effort {
@@ -533,6 +536,10 @@ pub async fn session_set_model(
     )?;
     if let Err(e) = mgr.set_model(model_id, session_id.as_deref()).await {
         tracing::warn!("session_set_model soft-fail: {e}");
+        return Ok(store::ComposerPrefs {
+            apply_warning: Some(e),
+            ..prefs
+        });
     }
     Ok(prefs)
 }

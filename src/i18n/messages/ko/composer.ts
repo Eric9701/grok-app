@@ -385,6 +385,7 @@ export const koComposer = {
   "composer.apply.effort.nextMessage": "추론을 저장했습니다 — 다음 메시지에서 적용됩니다.",
   "composer.apply.effort.unsupported": "이 추론 변경은 세션 중간에 적용할 수 없습니다.",
   "composer.apply.error.setModelFailed": "실행 중인 에이전트의 모델을 전환하지 못했습니다",
+  "composer.apply.error.setModelNotApplied": "모델 설정은 저장되었지만 실행 중인 에이전트가 전환되지 않았습니다(새로 추가한 모델을 아직 인식하지 못할 수 있음). 다시 연결하거나 새 채팅을 시작하세요.",
   "composer.apply.error.softRespawnFailed": "새 설정으로 에이전트를 다시 불러오지 못했습니다",
   "composer.apply.error.invalidModel": "잘못된 모델",
   "composer.apply.error.invalidEffort": "잘못된 추론 노력",

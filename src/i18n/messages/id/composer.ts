@@ -385,6 +385,7 @@ export const idComposer = {
   "composer.apply.effort.nextMessage": "Penalaran disimpan — berlaku pada pesan berikutnya.",
   "composer.apply.effort.unsupported": "Perubahan penalaran ini tidak dapat diterapkan di tengah sesi.",
   "composer.apply.error.setModelFailed": "Model tidak dapat diganti pada agen langsung",
+  "composer.apply.error.setModelNotApplied": "Preferensi model disimpan, tetapi agen langsung tidak beralih (model yang baru ditambahkan mungkin belum dikenali). Sambungkan ulang atau buka chat baru untuk menerapkan.",
   "composer.apply.error.softRespawnFailed": "Agen tidak dapat dimuat ulang dengan pengaturan baru",
   "composer.apply.error.invalidModel": "Model tidak valid",
   "composer.apply.error.invalidEffort": "Upaya penalaran tidak valid",

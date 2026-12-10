@@ -180,6 +180,7 @@ import {
   liveHostAfterProviderSwitch,
   queueComposerPreferenceApply,
 } from "@/lib/composerPrefsBarrier";
+import { composerPrefsApplyWarningMessageKey } from "@/lib/modelEffortApply";
 import {
   isDangerousSandboxProfile,
   normalizeSandboxProfile,
@@ -9282,13 +9283,17 @@ export function AppWorkbench() {
         const apply = queueComposerPreferenceApply(
           effortApplyRef.current,
           async () => {
-            await api.composerPrefsSet({
+            const prefs = await api.composerPrefsSet({
               projectId: activeProject?.id ?? null,
               sessionId: sid,
               modelId: pick.modelId,
               effort: clamped,
               providerId,
             });
+            const warnKey = composerPrefsApplyWarningMessageKey(
+              prefs?.applyWarning,
+            );
+            if (warnKey) showToast(tr(warnKey), 5500);
             const next = liveHostAfterProviderSwitch(
               liveHostRef.current,
               sid,
@@ -11414,10 +11419,14 @@ export function AppWorkbench() {
 
         if (switchModel && api.isTauri()) {
           try {
-            await api.sessionSetModel(nextModelId, {
+            const prefs = await api.sessionSetModel(nextModelId, {
               sessionId,
               projectId: activeProject?.id ?? null,
             });
+            const warnKey = composerPrefsApplyWarningMessageKey(
+              prefs?.applyWarning,
+            );
+            if (warnKey) showToast(tr(warnKey), 5500);
           } catch (e) {
             console.warn("session set model before resend failed", e);
             // Soft-fail: UI model already switched; resend may still use prior agent model.
@@ -11428,6 +11437,12 @@ export function AppWorkbench() {
               projectId: activeProject?.id ?? null,
               sessionId,
               modelId: nextModelId,
+            })
+            .then((prefs) => {
+              const warnKey = composerPrefsApplyWarningMessageKey(
+                prefs?.applyWarning,
+              );
+              if (warnKey) showToast(tr(warnKey), 5500);
             })
             .catch(() => {
               /* ignore */

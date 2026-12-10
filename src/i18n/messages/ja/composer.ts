@@ -385,6 +385,7 @@ export const jaComposer = {
   "composer.apply.effort.nextMessage": "推論を保存しました — 次のメッセージで適用されます。",
   "composer.apply.effort.unsupported": "この推論の変更はセッション途中では適用できません。",
   "composer.apply.error.setModelFailed": "ライブエージェントのモデルを切り替えられませんでした",
+  "composer.apply.error.setModelNotApplied": "モデル設定は保存されましたが、ライブエージェントは切り替わりませんでした（新規追加モデルが未認識の可能性があります）。再接続するか新しいチャットを開始してください。",
   "composer.apply.error.softRespawnFailed": "新しい設定でエージェントを再読み込みできませんでした",
   "composer.apply.error.invalidModel": "無効なモデルです",
   "composer.apply.error.invalidEffort": "無効な推論の強さです",

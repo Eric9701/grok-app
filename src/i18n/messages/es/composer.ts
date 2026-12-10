@@ -385,6 +385,7 @@ export const esComposer = {
   "composer.apply.effort.nextMessage": "Razonamiento guardado — se aplica en el siguiente mensaje.",
   "composer.apply.effort.unsupported": "Este cambio de razonamiento no se puede aplicar a mitad de sesión.",
   "composer.apply.error.setModelFailed": "No se pudo cambiar el modelo en el agente en vivo",
+  "composer.apply.error.setModelNotApplied": "Preferencia de modelo guardada, pero el agente en vivo no cambió (puede que aún no reconozca un modelo recién añadido). Reconecta o inicia un chat nuevo para aplicarlo.",
   "composer.apply.error.softRespawnFailed": "No se pudo recargar el agente con los nuevos ajustes",
   "composer.apply.error.invalidModel": "Modelo no válido",
   "composer.apply.error.invalidEffort": "Esfuerzo de razonamiento no válido",

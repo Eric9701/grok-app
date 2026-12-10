@@ -385,6 +385,7 @@ export const itComposer = {
   "composer.apply.effort.nextMessage": "Ragionamento salvato — si applica al prossimo messaggio.",
   "composer.apply.effort.unsupported": "Questo cambio di ragionamento non si può applicare a metà sessione.",
   "composer.apply.error.setModelFailed": "Impossibile cambiare modello sull’agente live",
+  "composer.apply.error.setModelNotApplied": "Preferenza modello salvata, ma l'agente live non ha cambiato (un modello appena aggiunto potrebbe non essere riconosciuto). Riconnetti o apri una nuova chat.",
   "composer.apply.error.softRespawnFailed": "Impossibile ricaricare l’agente con le nuove impostazioni",
   "composer.apply.error.invalidModel": "Modello non valido",
   "composer.apply.error.invalidEffort": "Sforzo di ragionamento non valido",
