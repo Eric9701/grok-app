@@ -1,7 +1,6 @@
 //! Download and decrypt WeCom long-connection media into `{work_dir}/.remote`.
 
 use super::control_plane::PendingAttachment;
-use super::outbound::http_client;
 use super::types::InboundMediaRef;
 use aes::Aes256;
 use base64::Engine;
@@ -18,6 +17,7 @@ use std::time::Duration;
 const IMAGE_OR_VIDEO_MAX: usize = 10 * 1024 * 1024;
 const FILE_MAX: usize = 20 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+const ERROR_BODY_MAX: usize = 1024;
 
 pub fn max_bytes(kind: &str) -> usize {
     match kind {
@@ -301,8 +301,61 @@ async fn save_one(
     })
 }
 
+/// COS 预签名把 `host` 写进 `q-header-list`。HTTP/2 不发送 Host 头，COS 会回 403。
+/// 媒体下载单独走 HTTP/1.1，并仍走应用的代理设置。
+fn media_http_client() -> Result<reqwest::Client, String> {
+    crate::proxy::apply_to_reqwest(reqwest::Client::builder())
+        .timeout(Duration::from_secs(30))
+        .user_agent("GrokApp-RemoteIM/1.0")
+        .http1_only()
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn cos_error_code(body: &str) -> Option<String> {
+    let rest = body.split_once("<Code>")?.1;
+    let code = rest.split_once("</Code>")?.0.trim();
+    if code.is_empty() || code.len() > 64 {
+        return None;
+    }
+    if !code
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '_' || c == '-')
+    {
+        return None;
+    }
+    Some(code.to_string())
+}
+
+fn download_status_error(status: reqwest::StatusCode, body: &str) -> String {
+    match cos_error_code(body) {
+        Some(code) => format!("wecom media: download status {} {code}", status.as_u16()),
+        None => format!("wecom media: download status {}", status.as_u16()),
+    }
+}
+
+async fn error_body_prefix(response: reqwest::Response) -> String {
+    let mut buf = Vec::new();
+    let mut stream = response.bytes_stream();
+    while buf.len() < ERROR_BODY_MAX {
+        let Some(chunk) = stream.next().await else {
+            break;
+        };
+        let Ok(chunk) = chunk else {
+            break;
+        };
+        let room = ERROR_BODY_MAX - buf.len();
+        if chunk.len() > room {
+            buf.extend_from_slice(&chunk[..room]);
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 async fn download_capped(url: &str, max: usize) -> Result<(Vec<u8>, Option<String>), String> {
-    let client = http_client()?;
+    let client = media_http_client()?;
     let response = client
         .get(url)
         .timeout(DOWNLOAD_TIMEOUT)
@@ -310,7 +363,9 @@ async fn download_capped(url: &str, max: usize) -> Result<(Vec<u8>, Option<Strin
         .await
         .map_err(|_| "wecom media: download".to_string())?;
     if !response.status().is_success() {
-        return Err("wecom media: download status".into());
+        let status = response.status();
+        let body = error_body_prefix(response).await;
+        return Err(download_status_error(status, &body));
     }
     if !media_url_allowed(response.url().as_str()) {
         return Err("wecom media: redirect host".into());
@@ -507,6 +562,33 @@ mod tests {
         assert!(!shown.contains("secret-path"));
         assert!(shown.contains("redacted"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn presigned_query_is_not_rewritten() {
+        let raw = "https://ww-aibot-img-1258476243.cos.ap-guangzhou.myqcloud.com/BHoPdA3/1?sign=q-sign-algorithm%3Dsha1%26q-ak%3DAKID%26q-sign-time%3D1733467811%3B1733468111%26q-key-time%3D1733467811%3B1733468111%26q-header-list%3Dhost%26q-url-param-list%3D%26q-signature%3D0f7b6576";
+        let parsed = url::Url::parse(raw).expect("url");
+        assert_eq!(parsed.as_str(), raw);
+        assert!(media_url_allowed(raw));
+    }
+
+    #[test]
+    fn download_status_keeps_http_code_and_cos_code() {
+        let body = r#"<?xml version="1.0"?><Error><Code>SignatureDoesNotMatch</Code><Message>https://secret.example/sign</Message></Error>"#;
+        assert_eq!(
+            download_status_error(reqwest::StatusCode::FORBIDDEN, body),
+            "wecom media: download status 403 SignatureDoesNotMatch"
+        );
+        assert_eq!(
+            cos_error_code("<Code>Request has expired</Code>").as_deref(),
+            Some("Request has expired")
+        );
+        assert!(cos_error_code("<Code>https://evil.example/a</Code>").is_none());
+        assert!(cos_error_code("plain").is_none());
+        assert_eq!(
+            download_status_error(reqwest::StatusCode::NOT_FOUND, "plain"),
+            "wecom media: download status 404"
+        );
     }
 
     #[test]
