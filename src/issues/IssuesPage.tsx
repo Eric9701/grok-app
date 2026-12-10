@@ -30,7 +30,9 @@ import {
   ISSUE_FOCUS_EVENT,
   ISSUE_RUN_FINISHED_EVENT,
 } from "@/issues/runNotice";
+import { resolveCommentActor } from "@/issues/commentActor";
 import { CommentComposer } from "@/issues/CommentComposer";
+import { formatListTimestamp } from "@/lib/formatDateTime";
 import { RunLog } from "@/issues/RunLog";
 
 type SidebarProject = { id: string; name: string; path: string };
@@ -998,14 +1000,33 @@ function DetailDialog({
             <p className="issue-board__empty">{tr("issueBoard.columnEmpty")}</p>
           ) : (
             <ul className="issue-board__comments">
-              {detail.comments.map((comment) => (
-                <li key={comment.id}>
-                  <span>{comment.actor}</span>
-                  <div className="issue-board__md">
-                    <MarkdownBody locale={locale}>{comment.body}</MarkdownBody>
-                  </div>
-                </li>
-              ))}
+              {detail.comments.map((comment) => {
+                const display = resolveCommentActor(comment.actor, agents, {
+                  assigneeId: detail.assigneeId,
+                  runs: detail.runs,
+                  commentAtMs: comment.createdAtMs,
+                });
+                const who =
+                  display.kind === "agent" && display.name
+                    ? display.name
+                    : display.kind === "human"
+                      ? tr("issueBoard.human")
+                      : tr(`issueBoard.actor.${display.kind}` as MessageKey);
+                const stamp = new Date(comment.createdAtMs).toISOString();
+                return (
+                  <li key={comment.id} className={`issue-board__comment-card issue-board__comment-card--${display.kind}`}>
+                    <header className="issue-board__comment-head">
+                      <span className="issue-board__comment-who">{who}</span>
+                      <time className="issue-board__comment-when" dateTime={stamp}>
+                        {formatListTimestamp(stamp, locale)}
+                      </time>
+                    </header>
+                    <div className="issue-board__md">
+                      <MarkdownBody locale={locale}>{comment.body}</MarkdownBody>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <CommentComposer
