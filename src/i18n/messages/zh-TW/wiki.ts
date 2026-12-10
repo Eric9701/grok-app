@@ -192,6 +192,7 @@ export const zhTWWiki = {
   "wiki.sessionsSync": "同步並提取",
   "wiki.sessionsSyncDone": "已寫入 {count} 篇專案原文。",
   "wiki.sessionsNone": "還沒有勾選工作階段。",
+  "wiki.sessionExtracted": "已抽取",
   "wiki.autoInclude": "自動加入新工作階段",
   "wiki.autoIncludeDesc": "下次同步時，工作目錄命中前綴的新工作階段會加入。沒有前綴時，新工作階段都會加入。",
   "wiki.sessionSources": "工作階段來源",

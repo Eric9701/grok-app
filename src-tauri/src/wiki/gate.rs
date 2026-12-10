@@ -139,6 +139,10 @@ fn load_cache(project: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(serde_json::from_str(&text).unwrap_or_default())
 }
 
+pub fn cached_sources(project: &Path) -> Result<Vec<String>, String> {
+    Ok(load_cache(project)?.into_keys().collect())
+}
+
 pub fn cache_get(project: &Path, key: &str) -> Result<Option<String>, String> {
     let key = path::normalize_rel(key)?;
     Ok(load_cache(project)?.get(&key).cloned())

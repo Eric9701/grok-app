@@ -30,6 +30,9 @@ pub struct SessionHit {
     pub cwd: String,
     pub updated_at: String,
     pub included: bool,
+    /// Last successful extract of a rollup that contained this session. Empty when none.
+    #[serde(default)]
+    pub extracted_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -129,6 +132,14 @@ fn scan_with(
     }
     hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     hits.truncate(MAX_HITS);
+    let _ = backfill_extracted(project);
+    let stamps = load_extract(project).unwrap_or_default();
+    for hit in &mut hits {
+        hit.extracted_at = stamps
+            .get(&extract_key(&hit.runtime, &hit.id))
+            .cloned()
+            .unwrap_or_default();
+    }
     Ok(hits)
 }
 
@@ -449,6 +460,7 @@ fn push_hit(
         title,
         cwd: cwd.to_string(),
         updated_at: updated_at.to_string(),
+        extracted_at: String::new(),
     });
 }
 
@@ -824,6 +836,147 @@ fn project_slug(cwd: &str) -> String {
     format!("{base}-{hash:x}")
 }
 
+fn extract_key(runtime: &str, id: &str) -> String {
+    format!("{runtime}/{id}")
+}
+
+fn extract_file(project: &Path) -> Result<PathBuf, String> {
+    Ok(super::path::require_project(project)?
+        .join(".atlas-wiki")
+        .join("session-extract.json"))
+}
+
+fn load_extract(project: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let path = extract_file(project)?;
+    if !path.is_file() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("wiki_io:{e}"))?;
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn save_extract(
+    project: &Path,
+    map: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let path = extract_file(project)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("wiki_io:{e}"))?;
+    }
+    let body = serde_json::to_string_pretty(map).map_err(|e| format!("wiki_io:{e}"))?;
+    fs::write(&path, body).map_err(|e| format!("wiki_io:{e}"))
+}
+
+/// Session ids named in a raw session file or a project rollup.
+pub fn session_refs_in(text: &str) -> Vec<(String, String)> {
+    let mut runtime = String::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("- runtime:") {
+            runtime = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("- id:") {
+            let id = rest.trim();
+            if !runtime.is_empty() && !id.is_empty() {
+                out.push((runtime.clone(), id.to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn stamp_pairs(
+    map: &mut std::collections::BTreeMap<String, String>,
+    pairs: &[(String, String)],
+    at: &str,
+    only_missing: bool,
+) -> bool {
+    let mut changed = false;
+    for (runtime, id) in pairs {
+        let key = extract_key(runtime, id);
+        let keep = match map.get(&key) {
+            Some(prev) if only_missing || !at_is_newer(at, prev) => true,
+            _ => false,
+        };
+        if keep {
+            continue;
+        }
+        map.insert(key, at.to_string());
+        changed = true;
+    }
+    changed
+}
+
+fn at_is_newer(candidate: &str, previous: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(candidate),
+        chrono::DateTime::parse_from_rfc3339(previous),
+    ) {
+        (Ok(next), Ok(prev)) => next > prev,
+        _ => candidate > previous,
+    }
+}
+
+fn remember_source(
+    map: &mut std::collections::BTreeMap<String, String>,
+    project: &Path,
+    source_rel: &str,
+    at: &str,
+    only_missing: bool,
+) -> bool {
+    let Ok(rel) = super::path::normalize_rel(source_rel) else {
+        return false;
+    };
+    if !rel.starts_with("raw/sessions/") {
+        return false;
+    }
+    let Ok(text) = super::path::read_text(project, &rel) else {
+        return false;
+    };
+    let pairs = session_refs_in(&text);
+    stamp_pairs(map, &pairs, at, only_missing)
+}
+
+/// Record that the sessions inside this source were extracted at `at`.
+pub fn note_extracted_at(project: &Path, source_rel: &str, at: &str) -> Result<(), String> {
+    let mut map = load_extract(project)?;
+    if remember_source(&mut map, project, source_rel, at, false) {
+        save_extract(project, &map)?;
+    }
+    Ok(())
+}
+
+pub fn note_extracted(project: &Path, source_rel: &str) -> Result<(), String> {
+    note_extracted_at(project, source_rel, &chrono::Utc::now().to_rfc3339())
+}
+
+fn backfill_extracted(project: &Path) -> Result<(), String> {
+    let mut map = load_extract(project)?;
+    let mut changed = false;
+    if let Ok(rows) = super::usage::list(project) {
+        for row in rows.iter().rev() {
+            if remember_source(&mut map, project, &row.source, &row.at, false) {
+                changed = true;
+            }
+        }
+    }
+    if let Ok(keys) = super::gate::cached_sources(project) {
+        for key in keys {
+            let at = mtime_rfc3339(&project.join(&key));
+            if at.is_empty() {
+                continue;
+            }
+            if remember_source(&mut map, project, &key, &at, true) {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        save_extract(project, &map)?;
+    }
+    Ok(())
+}
+
 fn write_rel(project: &Path, rel: &str, body: &str) -> Result<(), String> {
     let dest = super::path::resolve_inside(project, rel)?;
     if let Some(parent) = dest.parent() {
@@ -1162,5 +1315,30 @@ mod tests {
         let _ = fs::remove_dir_all(&cursor);
         let _ = fs::remove_dir_all(&codex);
         let _ = fs::remove_dir_all(&roots.atlas);
+    }
+
+    #[test]
+    fn extracted_stamp_keeps_the_newer_time() {
+        let project = scratch();
+        let rel = "raw/sessions/projects/demo.md";
+        fs::create_dir_all(project.join("raw/sessions/projects")).unwrap();
+        fs::write(
+            project.join(rel),
+            "- runtime: atlas\n- id: parent1\n- runtime: cursor\n- id: cursor1\n",
+        )
+        .unwrap();
+        note_extracted_at(&project, rel, "2026-12-06T01:01:00Z").unwrap();
+        note_extracted_at(&project, rel, "2026-12-07T01:02:00Z").unwrap();
+        note_extracted_at(&project, rel, "2026-12-01T00:00:00Z").unwrap();
+        let map = load_extract(&project).unwrap();
+        assert_eq!(
+            map.get("atlas/parent1").map(String::as_str),
+            Some("2026-12-07T01:02:00Z")
+        );
+        assert_eq!(
+            map.get("cursor/cursor1").map(String::as_str),
+            Some("2026-12-07T01:02:00Z")
+        );
+        let _ = fs::remove_dir_all(&project);
     }
 }

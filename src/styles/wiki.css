@@ -384,6 +384,18 @@
   white-space: nowrap;
 }
 
+.wiki-session-extracted {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
 .wiki-session-when {
   flex: none;
   color: var(--text-tertiary);

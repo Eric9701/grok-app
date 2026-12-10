@@ -192,6 +192,7 @@ export type WikiSessionHit = {
   cwd: string;
   updatedAt: string;
   included: boolean;
+  extractedAt?: string;
 };
 
 export type WikiSessionSync = {

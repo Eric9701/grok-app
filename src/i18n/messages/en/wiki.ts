@@ -192,6 +192,7 @@ export const enWiki = {
   "wiki.sessionsSync": "Sync and extract",
   "wiki.sessionsSyncDone": "Wrote {count} project sources.",
   "wiki.sessionsNone": "No sessions are selected.",
+  "wiki.sessionExtracted": "Extracted",
   "wiki.autoInclude": "Include new sessions",
   "wiki.autoIncludeDesc": "New sessions that match the folder prefixes are included on the next sync. With no prefixes, every new session is included.",
   "wiki.sessionSources": "Session sources",

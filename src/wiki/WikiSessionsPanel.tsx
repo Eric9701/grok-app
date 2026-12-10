@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconChevronRight } from "@/components/icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { IconCheck, IconChevronRight } from "@/components/icons";
 import { formatSessionWhen, UiCheck, UiSwitch } from "@/components/settings/shared";
 import type { Locale, MessageKey } from "@/i18n";
 import * as api from "@/lib/api";
@@ -76,6 +76,31 @@ export function WikiSessionsPanel({
     void scan();
   }, [scan]);
 
+  const scanSoon = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!api.isTauri() || !projectPath) return;
+    let stop = false;
+    let unlisten: (() => void) | undefined;
+    void api
+      .listen<{ project?: string }>("wiki://ingest-finished", (payload) => {
+        if (stop || (payload.project ?? "").trim() !== projectPath.trim()) return;
+        if (scanSoon.current) clearTimeout(scanSoon.current);
+        scanSoon.current = setTimeout(() => {
+          scanSoon.current = null;
+          void scan();
+        }, 400);
+      })
+      .then((fn) => {
+        if (stop) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      stop = true;
+      if (scanSoon.current) clearTimeout(scanSoon.current);
+      unlisten?.();
+    };
+  }, [projectPath, scan]);
+
   const save = async (next: WikiSessionConfig) => {
     const saved = await api.wikiSessionConfigSet(projectPath, next);
     setConfig(saved);
@@ -118,6 +143,7 @@ export function WikiSessionsPanel({
       }
       setNote(tr("wiki.sessionsSyncDone", { count: result.rollups.length }));
       await onExtract(result.rollups);
+      await scan();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr("wiki.errProject"));
     }
@@ -200,6 +226,14 @@ export function WikiSessionsPanel({
                             <span className="wiki-session-label">
                               <span className="wiki-session-main">
                                 <span className="wiki-session-title">{hit.title}</span>
+                                {hit.extractedAt ? (
+                                  <span className="wiki-session-extracted">
+                                    <IconCheck size={14} title={tr("wiki.sessionExtracted")} />
+                                    <time dateTime={hit.extractedAt}>
+                                      {formatSessionWhen(hit.extractedAt, locale)}
+                                    </time>
+                                  </span>
+                                ) : null}
                                 {hit.updatedAt ? (
                                   <time className="wiki-session-when" dateTime={hit.updatedAt}>
                                     {formatSessionWhen(hit.updatedAt, locale)}

@@ -192,6 +192,7 @@ export const zhWiki = {
   "wiki.sessionsSync": "同步并提取",
   "wiki.sessionsSyncDone": "已写入 {count} 篇项目原文。",
   "wiki.sessionsNone": "还没有勾选会话。",
+  "wiki.sessionExtracted": "已抽取",
   "wiki.autoInclude": "自动加入新会话",
   "wiki.autoIncludeDesc": "下次同步时，工作目录命中前缀的新会话会加入。没有前缀时，新会话都会加入。",
   "wiki.sessionSources": "会话来源",

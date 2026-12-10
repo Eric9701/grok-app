@@ -186,6 +186,7 @@ pub fn ingest_with_cli(
                 output_tokens: 0,
                 total_tokens: 0,
             });
+            let _ = super::sessions::note_extracted(Path::new(project), source);
             let _ = usage::append(
                 Path::new(project),
                 source,
