@@ -77,10 +77,15 @@ import {
   loadMsgRailSide,
 } from "@/lib/msgRailSidePref";
 import {
+  dropGateClock,
   dropGateClocks,
   gateClockKey,
   resumeGateClock,
 } from "@/lib/gateClock";
+import {
+  parkedPermissionAfterSettle,
+  visiblePermissionAfterSettle,
+} from "@/lib/permissionSettle";
 import { WallpaperMediaLayer } from "@/components/WallpaperMediaLayer";
 import { SidebarCliImportCta } from "@/components/SidebarCliImportCta";
 import { useCliCallLogImport } from "@/hooks/useCliCallLogImport";
@@ -10945,8 +10950,32 @@ export function AppWorkbench() {
           toolName: p.toolName,
         })
         .then(() => {
-          clearPendingGates(p.sessionId);
-          setPerm(null);
+          // Only drop the request we just answered. A follow-up
+          // session://permission can land before this IPC returns; clearing
+          // the whole chat here wiped that card and left Needs permission
+          // with nothing to click.
+          const kept = parkedPermissionAfterSettle(
+            pendingPermBySessionRef.current,
+            p.sessionId,
+            p.rpcId,
+          );
+          dropGateClock(
+            permRaisedAtRef.current,
+            gateClockKey(p.sessionId, p.rpcId),
+          );
+          if (viewingSessionIdRef.current !== p.sessionId) return;
+          setPerm((cur) => visiblePermissionAfterSettle(cur, p, kept));
+          if (pendingPermBySessionRef.current.has(p.sessionId)) return;
+          restoreSessionGate(
+            p.sessionId,
+            () => viewingSessionIdRef.current === p.sessionId,
+            {
+              parked: pendingPermBySessionRef,
+              apply: setPerm,
+              pull: api.sessionPendingPermission,
+              enabled: api.isTauri(),
+            },
+          );
         })
         .catch((e) => {
           const code =
@@ -10959,7 +10988,7 @@ export function AppWorkbench() {
           throw e instanceof Error ? e : new Error(msg);
         });
     },
-    [clearPendingGates, showToast, tr],
+    [showToast, tr],
   );
 
   const denyActivePermission = useCallback(

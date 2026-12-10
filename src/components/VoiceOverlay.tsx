@@ -64,6 +64,7 @@ import {
   type VoiceTranscriptLine,
 } from "@/lib/voiceOverlay";
 import { mapPermissionButtons } from "@/lib/permissionOptions";
+import { shouldClearPermissionGate } from "@/lib/permissionSettle";
 import type { Locale, MessageKey } from "@/i18n";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -184,6 +185,8 @@ export function VoiceOverlay({
   /** Real ACP permission for a voice-delegated session (allow/deny in overlay). */
   const [pendingPermission, setPendingPermission] =
     useState<VoicePermissionPrompt | null>(null);
+  /** Sync copy so a resolve that returns after the next prompt can keep it. */
+  const pendingPermissionRef = useRef<VoicePermissionPrompt | null>(null);
   const [resolvingPermission, setResolvingPermission] = useState(false);
   const stopCapture = useRef<(() => void) | null>(null);
   const started = useRef(false);
@@ -274,13 +277,22 @@ export function VoiceOverlay({
           options: prompt.options,
           toolName: prompt.toolName,
         });
-        setPendingPermission(null);
+        const clearBar = shouldClearPermissionGate({
+          settledRpcId: prompt.rpcId,
+          currentRpcId: pendingPermissionRef.current?.rpcId ?? null,
+        });
+        if (clearBar) {
+          pendingPermissionRef.current = null;
+          setPendingPermission(null);
+        }
         if (isPermissionDenyDecision(decision)) {
           const soft = softFailFromPermissionBlocked({
             toolName: prompt.toolName,
             sessionId: prompt.sessionId,
           });
-          setToolLoop((prev) => reduceToolLoopState(prev, soft));
+          if (clearBar) {
+            setToolLoop((prev) => reduceToolLoopState(prev, soft));
+          }
           appendLine(
             "system",
             tt("voice.toolSoftFail", {
@@ -290,16 +302,18 @@ export function VoiceOverlay({
             true,
           );
         } else {
-          // Allowed — tool continues on agent; clear pending chrome.
-          setToolLoop((prev) =>
-            prev.status === "permission_pending"
-              ? {
-                  ...prev,
-                  status: "tool_running",
-                  permissionTitle: null,
-                }
-              : prev,
-          );
+          if (clearBar) {
+            // Allowed — this request's chrome can go. A newer prompt keeps its bar.
+            setToolLoop((prev) =>
+              prev.status === "permission_pending"
+                ? {
+                    ...prev,
+                    status: "tool_running",
+                    permissionTitle: null,
+                  }
+                : prev,
+            );
+          }
           appendLine(
             "system",
             tt("voice.permissionAllowed", {
@@ -348,6 +362,7 @@ export function VoiceOverlay({
       setAwaitingResponse(false);
       setToolLoop(initialToolLoopState());
       setSoftMicWarning(null);
+      pendingPermissionRef.current = null;
       setPendingPermission(null);
       delegatedIdsRef.current = [];
       return;
@@ -360,6 +375,7 @@ export function VoiceOverlay({
     setLines([]);
     setAwaitingResponse(false);
     setToolLoop(initialToolLoopState());
+    pendingPermissionRef.current = null;
     setPendingPermission(null);
 
     let cancelled = false;
@@ -554,6 +570,7 @@ export function VoiceOverlay({
             ) {
               return;
             }
+            pendingPermissionRef.current = prompt;
             setPendingPermission(prompt);
             setToolLoop((prev) =>
               reduceToolLoopState(prev, permissionPendingToolLoopState(prompt)),
@@ -598,6 +615,7 @@ export function VoiceOverlay({
   const handleEnd = async () => {
     stopCapture.current?.();
     stopCapture.current = null;
+    pendingPermissionRef.current = null;
     setPendingPermission(null);
     try {
       // Host cancels in-flight tools; cancels agents when keepAgentsOnEnd=false.
