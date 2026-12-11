@@ -31,7 +31,11 @@ AtlasBuddy 里的任务账本按项目保存任务，并把任务分给智能体
 
 可以改名、新增、删除和排序。`other` 不能删除。删除其他分类时，它名下的任务在同一次写入里改到 `other`。旧账本打开后，已有任务都归入 `other`。新建时不指定分类，也是 `other`。
 
-看板仍按状态分列。分类只出现在卡片标签和工作区顶栏筛选上。改分类不排队、不改状态、不写评论。执行提示词多一行分类显示名，认领和运行结束不读这个字段。
+看板仍按状态分列，列内保持编号从新到旧。分类出现在卡片标签和工作区顶栏。顶栏还可以按关键词、状态、优先级、项目和执行人检索，和分类一起用。关键词匹配标题、编号（`T-24` 与 `24`）和说明，忽略大小写，约 200 毫秒后刷新。清空条件回到全部任务。没有命中时显示空状态。账本没有分页。
+
+任务卡右上角，以及任务详情里，可以把任务复制成一条纯文本提示词。简体中文默认是「拉取Atlas issue 【T-编号】」。模板是 `issueBoard.copyPrompt.template`，占位符还有 `{title}`、`{description}`、`{number}`。复制失败只改按钮提示，不打开任务。
+
+改分类不排队、不改状态、不写评论。执行提示词多一行分类显示名，认领和运行结束不读这个字段。
 
 界面和回环可以维护分类目录。MCP 只读目录（`issue_categories`），并可以用 `issue_category` 改某一条任务的分类。目录的增删改不进 MCP。
 
@@ -42,6 +46,8 @@ AtlasBuddy 里的任务账本按项目保存任务，并把任务分给智能体
 stdio MCP 脚本写在 `{app_data}/mcp/issue-board/issue-board-mcp.mjs`。工具名：`issue_projects`，`issue_agents`，`issue_list`，`issue_get`，`issue_categories`，`issue_create`，`issue_comment`，`issue_assign`，`issue_project`，`issue_category`，`issue_status`。前五个标了 `annotations.readOnlyHint: true`。当前 Cursor 的 Ask 模式把权限策略设成只读工作区，未在允许列表里的 MCP 一律拒绝，不看这个标记。要在 Ask 模式里读任务，把 `user-atlas-issues-cursor:issue_get`、`issue_list`、`issue_projects`、`issue_agents`、`issue_categories` 加进 Cursor 的 MCP 允许列表。写入类工具不要加入，否则 Ask 模式也能改任务。令牌不出现在进程参数里。本机会话会注入名为 `atlas-issues` 的 MCP。智能体和 MCP 配置在设置的「任务配置」（`#/settings/issues`），不在任务页上。复制出去的服务名按客户端分开：Cursor 是 `atlas-issues-cursor`，Codex 是 `atlas-issue-codex`，Claude Code 是 `atlas-issue-claude`。Cursor 不能用 `atlas-issues`：应用启动智能体时会关闭 Cursor MCP 扫描，CLI 仍会按 `~/.cursor/mcp.json` 里的名字丢掉同名的 ACP 服务，AtlasBuddy 里就看不到这些工具，Cursor 自己却能调用。
 
 任务配置里显示这个服务能不能启动，并可以重新连接。重新连接会把包含 `atlas-issues` 的服务列表交给当前会话。这一轮还在跑时，等它结束后再连接。已经失败的那一次调用不会自动重试。
+
+知识库功能位打开并且指定了 Agent 默认库时，执行提示词会要求动手前用 `atlas-wiki` 检索，评论里引用命中的页面路径，并且不要直接改 `wiki/`。任务运行会把这个只读 MCP 和 `atlas-issues` 一起交给执行进程；Claude 的临时 MCP 文件里也有这两项。没有默认库时提示词不提知识库，运行照常开始。任务详情可以把这条任务沉淀成默认库的 `raw/issues/{编号}.md`，这一步不编译。
 
 执行仍走现有运行时。空的运行时表示当前 Atlas。智能体可以指定模型；留空则沿用运行时自己的模型。指定之后，这次运行会把该模型传给 CLI，并在会话里设置。Claude 额外读取一份本次运行的 MCP 文件，因为这条链路不从 `session/new` 接收 MCP。
 

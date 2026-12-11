@@ -24,9 +24,17 @@ export type WikiBroken = {
   target: string;
 };
 
+export type WikiDuplicate = {
+  title: string;
+  paths: string[];
+};
+
 export type WikiLint = {
   broken: WikiBroken[];
   orphans: string[];
+  duplicates: WikiDuplicate[];
+  stale: string[];
+  missingProjects: string[];
 };
 
 export type WikiHit = {
@@ -34,6 +42,35 @@ export type WikiHit = {
   title: string;
   score: number;
   snippet: string;
+  pageType?: string;
+  projects?: string[];
+  updated?: string;
+  status?: string;
+  projectMatched?: boolean;
+};
+
+export type WikiMcpConfig = {
+  scriptPath: string;
+  cursorJson: string;
+  codexToml: string;
+  claudeJson: string;
+};
+
+export type WikiMcpStatus = {
+  tone: string;
+  code: string;
+  detail: string;
+  node: string;
+  scriptPath: string;
+  toolCount: number;
+  live: string;
+};
+
+export type WikiExportIssue = {
+  path: string;
+  library: string;
+  skipped: boolean;
+  needsOverwrite: boolean;
 };
 
 export type WikiTokenUse = {
@@ -118,8 +155,36 @@ export function wikiLint(project: string) {
   return invoke<WikiLint>("wiki_lint", { project });
 }
 
-export function wikiSearch(project: string, query: string, limit?: number) {
-  return invoke<WikiHit[]>("wiki_search", { project, query, limit });
+export function wikiSearch(
+  project: string,
+  query: string,
+  limit?: number,
+  options?: { cwd?: string; pageType?: string; includeStale?: boolean },
+) {
+  return invoke<WikiHit[]>("wiki_search", {
+    project,
+    query,
+    limit,
+    cwd: options?.cwd ?? null,
+    pageType: options?.pageType ?? null,
+    includeStale: options?.includeStale ?? false,
+  });
+}
+
+export function wikiMcpConfig() {
+  return invoke<WikiMcpConfig>("wiki_mcp_config");
+}
+
+export function wikiMcpStatus() {
+  return invoke<WikiMcpStatus>("wiki_mcp_status");
+}
+
+export function wikiMcpRestart() {
+  return invoke<WikiMcpStatus>("wiki_mcp_restart");
+}
+
+export function wikiExportIssue(issueId: string, overwrite = false) {
+  return invoke<WikiExportIssue>("wiki_export_issue", { issueId, overwrite });
 }
 
 export function wikiFingerprint(project: string, path: string) {

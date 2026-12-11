@@ -16,6 +16,9 @@ const FOLDER_LABEL: Record<string, string> = {
   reflections: "wiki.kind.reflections",
   meetings: "wiki.kind.meetings",
   decisions: "wiki.kind.decisions",
+  pitfalls: "wiki.kind.pitfalls",
+  snippets: "wiki.kind.snippets",
+  runbooks: "wiki.kind.runbooks",
   projects: "wiki.kind.projects",
   stakeholders: "wiki.kind.stakeholders",
 };

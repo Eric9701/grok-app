@@ -3,15 +3,22 @@
 //! The desktop session, Relay, and `~/.atlas` writes stay outside this module.
 
 mod complete;
+mod export_issue;
+mod frontmatter;
 mod gate;
 mod ingest;
 mod lint;
+pub(crate) mod mcp;
 mod path;
+mod project_key;
 mod scaffold;
 mod search;
 mod session_config;
 mod sessions;
 mod usage;
+
+pub(crate) use frontmatter::WikiPageMeta;
+pub(crate) use mcp::mcp_server_acp_entry;
 
 use std::path::PathBuf;
 
@@ -126,12 +133,100 @@ pub fn wiki_search(
     project: String,
     query: String,
     limit: Option<u32>,
+    cwd: Option<String>,
+    page_type: Option<String>,
+    include_stale: Option<bool>,
 ) -> Result<Vec<WikiHit>, String> {
     search::search(
         PathBuf::from(project).as_path(),
-        &query,
-        limit.unwrap_or(8) as usize,
+        search::WikiQuery {
+            text: &query,
+            limit: limit.unwrap_or(8) as usize,
+            cwd: cwd.as_deref(),
+            page_type: page_type.as_deref(),
+            include_stale: include_stale.unwrap_or(false),
+        },
     )
+}
+
+pub(crate) struct DefaultLibrary {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+pub(crate) fn agent_default_dir() -> Result<DefaultLibrary, String> {
+    if !crate::feature_mask::wiki_allowed() {
+        return Err("forbidden".into());
+    }
+    let settings = crate::store::load_settings();
+    let Some(library) = settings
+        .wiki_libraries
+        .iter()
+        .find(|item| item.agent_default && !item.path.trim().is_empty())
+    else {
+        return Err("wiki_no_default".into());
+    };
+    Ok(DefaultLibrary {
+        name: library.name.clone(),
+        path: path::require_project(PathBuf::from(&library.path).as_path())?,
+    })
+}
+
+pub(crate) fn list_page_meta(project: &std::path::Path) -> Result<Vec<WikiPageMeta>, String> {
+    let pages = lint::list_pages(project)?;
+    let mut out = Vec::new();
+    for page in pages {
+        if out.len() >= 400 {
+            break;
+        }
+        let content = gate::read(project, &page)
+            .map(|text| text.content)
+            .unwrap_or_default();
+        out.push(frontmatter::meta_for(&page, &content));
+    }
+    Ok(out)
+}
+
+pub(crate) fn read_wiki_only(project: &std::path::Path, rel: &str) -> Result<WikiText, String> {
+    let rel = path::require_wiki_page(rel)?;
+    gate::read(project, &rel)
+}
+
+#[tauri::command]
+pub fn wiki_mcp_config() -> Result<mcp::McpSnippet, String> {
+    if !crate::feature_mask::wiki_allowed() {
+        return Err("forbidden".into());
+    }
+    mcp::snippet()
+}
+
+#[tauri::command]
+pub async fn wiki_mcp_status() -> Result<mcp::McpStatus, String> {
+    tauri::async_runtime::spawn_blocking(mcp::probe)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn wiki_mcp_restart(
+    app: AppHandle,
+    mgr: tauri::State<'_, std::sync::Arc<crate::session_manager::SessionManager>>,
+) -> Result<mcp::McpStatus, String> {
+    let mut status = tauri::async_runtime::spawn_blocking(mcp::probe)
+        .await
+        .map_err(|err| err.to_string())?;
+    if status.code == "ready" {
+        status.live = mgr.apply_extensions_mcp_change(&app).await.to_string();
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn wiki_export_issue(
+    issue_id: String,
+    overwrite: Option<bool>,
+) -> Result<export_issue::WikiExportResult, String> {
+    export_issue::export_issue(&issue_id, overwrite.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -443,7 +538,17 @@ mod tests {
             false,
         )
         .unwrap();
-        let hits = search::search(&dir, "水泵", 5).unwrap();
+        let hits = search::search(
+            &dir,
+            search::WikiQuery {
+                text: "水泵",
+                limit: 5,
+                cwd: None,
+                page_type: None,
+                include_stale: false,
+            },
+        )
+        .unwrap();
         assert_eq!(hits[0].path, "wiki/concepts/pump.md");
         assert!(hits[0].score >= 10);
         let _ = fs::remove_dir_all(&dir);

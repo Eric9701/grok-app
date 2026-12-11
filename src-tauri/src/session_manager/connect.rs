@@ -1361,7 +1361,11 @@ impl SessionManager {
                         .as_ref()
                         .map(|s| s.trim())
                         .filter(|s| !s.is_empty()),
-                    crate::wiki_libraries::agent_rules(&store::load_settings().wiki_libraries),
+                    if crate::feature_mask::wiki_allowed() {
+                        crate::wiki_libraries::agent_rules(&store::load_settings().wiki_libraries)
+                    } else {
+                        None
+                    },
                 )
             },
             max_agent_turns: meta.max_agent_turns,
@@ -2039,7 +2043,11 @@ impl SessionManager {
             sandbox_profile: Some(effective_sandbox.clone()),
             extra_rules: crate::official_aux::merge_extra_rules_with_wiki(
                 None,
-                crate::wiki_libraries::agent_rules(&settings.wiki_libraries),
+                if crate::feature_mask::wiki_allowed() {
+                    crate::wiki_libraries::agent_rules(&settings.wiki_libraries)
+                } else {
+                    None
+                },
             ),
             // Director stays on this default. session/new reads the setting
             // later, so toggling it does not require a new process.

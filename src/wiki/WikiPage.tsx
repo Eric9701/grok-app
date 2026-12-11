@@ -78,11 +78,12 @@ export function WikiPage({
     return () => window.clearInterval(id);
   }, [runningCompile?.id]);
   const [pages, setPages] = useState<string[]>([]);
-  const [hits, setHits] = useState<string[] | null>(null);
+  const [hitRecords, setHitRecords] = useState<api.WikiHit[] | null>(null);
+  const [includeStale, setIncludeStale] = useState(false);
   const [selected, setSelected] = useState("");
   const [body, setBody] = useState("");
   const [query, setQuery] = useState("");
-  const [issues, setIssues] = useState<string[]>([]);
+  const [issues, setIssues] = useState<Array<{ key: string; text: string; path: string }>>([]);
   const [source, setSource] = useState("");
   const [sources, setSources] = useState<string[]>([]);
   const [dirs, setDirs] = useState<string[]>([]);
@@ -233,6 +234,7 @@ export function WikiPage({
   useEffect(() => {
     if (!projectPath || !api.isTauri()) {
       setPages([]);
+      setHitRecords(null);
       setIssues([]);
       setLoading(false);
       return;
@@ -248,10 +250,33 @@ export function WikiPage({
         if (stop) return;
         setPages(listed);
         setIssues([
-          ...lint.broken.map((item) => tr("wiki.broken", { target: item.target })),
-          ...lint.orphans.map((path) =>
-            tr("wiki.orphan", { target: pageLabel(path) }),
+          ...lint.broken.map((item) => ({
+            key: `broken:${item.path}:${item.target}`,
+            text: tr("wiki.broken", { target: item.target }),
+            path: item.path,
+          })),
+          ...lint.orphans.map((path) => ({
+            key: `orphan:${path}`,
+            text: tr("wiki.orphan", { target: pageLabel(path) }),
+            path,
+          })),
+          ...(lint.duplicates ?? []).flatMap((item) =>
+            item.paths.map((path) => ({
+              key: `dup:${item.title}:${path}`,
+              text: tr("wiki.duplicateTitle", { title: item.title }),
+              path,
+            })),
           ),
+          ...(lint.stale ?? []).map((path) => ({
+            key: `stale:${path}`,
+            text: tr("wiki.stalePage", { target: pageLabel(path) }),
+            path,
+          })),
+          ...(lint.missingProjects ?? []).map((path) => ({
+            key: `missing:${path}`,
+            text: tr("wiki.missingProjects", { target: pageLabel(path) }),
+            path,
+          })),
         ]);
         setError("");
       } catch (err) {
@@ -268,25 +293,25 @@ export function WikiPage({
   useEffect(() => {
     const q = query.trim();
     if (!projectPath || !q || !api.isTauri()) {
-      setHits(null);
+      setHitRecords(null);
       return;
     }
     let stop = false;
     const timer = window.setTimeout(() => {
       void api
-        .wikiSearch(projectPath, q, 20)
+        .wikiSearch(projectPath, q, 20, { includeStale })
         .then((found) => {
-          if (!stop) setHits(found.map((hit) => hit.path));
+          if (!stop) setHitRecords(found);
         })
         .catch(() => {
-          if (!stop) setHits([]);
+          if (!stop) setHitRecords([]);
         });
     }, 200);
     return () => {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [projectPath, query]);
+  }, [projectPath, query, includeStale]);
 
   useEffect(() => {
     if (!selected || !projectPath || !api.isTauri()) {
@@ -333,7 +358,7 @@ export function WikiPage({
     };
   }, [projectPath, tr, onToast]);
 
-  const visible = hits ?? pages;
+  const visible = hitRecords ? hitRecords.map((hit) => hit.path) : pages;
   const compile = async (force = false, explicit?: string) => {
     if (!projectPath || busy) return;
     const sourcePath = (explicit ?? source).trim();
@@ -627,6 +652,14 @@ export function WikiPage({
             onChange={(event) => setQuery(event.target.value)}
             spellCheck={false}
           />
+          <span className="wiki-search-stale">
+            <input
+              type="checkbox"
+              checked={includeStale}
+              onChange={(event) => setIncludeStale(event.target.checked)}
+            />
+            <span>{tr("wiki.searchIncludeStale")}</span>
+          </span>
         </label>
         <div className="wiki-views" role="group" aria-label={tr("wiki.views")}>
           <button
@@ -734,6 +767,12 @@ export function WikiPage({
                                 onClick={() => setSelected(path)}
                               >
                                 {pageTitle(path)}
+                                {hitRecords?.find((hit) => hit.path === path)?.projectMatched
+                                  ? ` · ${tr("wiki.searchProjectMatch")}`
+                                  : ""}
+                                {hitRecords?.find((hit) => hit.path === path)?.status === "stale"
+                                  ? ` · ${tr("wiki.searchStale")}`
+                                  : ""}
                               </button>
                             </li>
                           ))}
@@ -751,8 +790,18 @@ export function WikiPage({
             <p className="wiki-lint">{tr("wiki.lintClean")}</p>
           ) : (
             <ul className="wiki-issues">
-              {issues.slice(0, 4).map((issue) => (
-                <li key={issue}>{issue}</li>
+              {issues.slice(0, 8).map((issue) => (
+                <li key={issue.key}>
+                  <button
+                    type="button"
+                    className="wiki-issues__item"
+                    onClick={() => {
+                      if (issue.path.startsWith("wiki/")) setSelected(issue.path);
+                    }}
+                  >
+                    {issue.text}
+                  </button>
+                </li>
               ))}
             </ul>
           )}

@@ -125,6 +125,22 @@ export const WIKI_ENTRIES: readonly SettingsEntry[] = [
     ],
   },
   {
+    id: "wiki.mcp",
+    section: "wiki",
+    anchorId: "settings-anchor-wikiMcp",
+    labelKey: "wiki.mcp",
+    descKeys: ["wiki.mcpHint", "wiki.mcp.copy", "wiki.mcp.restart"],
+    keywords: [
+      "mcp",
+      "atlas-wiki",
+      "cursor",
+      "codex",
+      "claude",
+      "知识库",
+      "知識庫",
+    ],
+  },
+  {
     id: "wiki.history",
     section: "wiki",
     anchorId: "settings-anchor-wikiHistory",

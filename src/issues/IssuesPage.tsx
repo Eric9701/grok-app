@@ -32,6 +32,10 @@ import {
 } from "@/issues/runNotice";
 import { resolveCommentActor } from "@/issues/commentActor";
 import { CommentComposer } from "@/issues/CommentComposer";
+import { CopyIssuePromptButton } from "@/issues/CopyIssuePromptButton";
+import { ExportIssueWikiButton } from "@/issues/ExportIssueWikiButton";
+import { IssueSearchBar } from "@/issues/IssueSearchBar";
+import { filterIssuesBySearch, issueSearchActive } from "@/issues/issueSearch";
 import { formatListTimestamp } from "@/lib/formatDateTime";
 import { RunLog } from "@/issues/RunLog";
 
@@ -61,6 +65,11 @@ export function IssuesPage({
   const [categories, setCategories] = useState<IssueCategory[]>([]);
   const [filter, setFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [priorityFilter, setPriorityFilter] = useState("all");
+  const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detail, setDetail] = useState<IssueDetail | null>(null);
   const [error, setError] = useState("");
@@ -99,6 +108,15 @@ export function IssuesPage({
       setLoaded(true);
     }
   }, [filter, tr]);
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setAppliedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setAppliedQuery(query), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     void refresh();
@@ -171,10 +189,31 @@ export function IssuesPage({
     return agents.find((agent) => agent.id === id)?.name || id;
   };
 
-  const visibleIssues = useMemo(
-    () => filterIssuesByCategory(issues, categoryFilter),
-    [issues, categoryFilter],
+  const searchCriteria = useMemo(
+    () => ({
+      query: appliedQuery,
+      status: statusFilter,
+      priority: priorityFilter,
+      assigneeId: assigneeFilter,
+    }),
+    [appliedQuery, statusFilter, priorityFilter, assigneeFilter],
   );
+  const visibleIssues = useMemo(
+    () => filterIssuesBySearch(filterIssuesByCategory(issues, categoryFilter), searchCriteria),
+    [issues, categoryFilter, searchCriteria],
+  );
+  const searchNarrowed = issueSearchActive(searchCriteria) || categoryFilter !== "all";
+  const canClearSearch =
+    searchNarrowed || filter !== "all" || query !== appliedQuery || query.trim() !== "";
+  const clearSearch = () => {
+    setQuery("");
+    setAppliedQuery("");
+    setStatusFilter("all");
+    setPriorityFilter("all");
+    setAssigneeFilter("all");
+    setCategoryFilter("all");
+    setFilter("all");
+  };
 
   const labelFor = (categoryId: string | null | undefined) => {
     const category = categories.find((item) => item.id === categoryId);
@@ -266,6 +305,23 @@ export function IssuesPage({
               </button>
             </div>
           </div>
+          <IssueSearchBar
+            tr={tr}
+            query={query}
+            onQuery={setQuery}
+            status={statusFilter}
+            onStatus={setStatusFilter}
+            priority={priorityFilter}
+            onPriority={setPriorityFilter}
+            project={filter}
+            onProject={setFilter}
+            assignee={assigneeFilter}
+            onAssignee={setAssigneeFilter}
+            projects={projects}
+            agents={agents}
+            canClear={canClearSearch}
+            onClear={clearSearch}
+          />
           <div className="issue-board__filters" role="toolbar" aria-label={tr("issueBoard.category")}>
             <button
               type="button"
@@ -307,7 +363,7 @@ export function IssuesPage({
             </div>
           ) : visibleIssues.length === 0 ? (
             <div className="issue-board__empty-panel">
-              <p>{tr("issueBoard.issuesEmpty")}</p>
+              <p>{searchNarrowed ? tr("issueBoard.search.empty") : tr("issueBoard.issuesEmpty")}</p>
             </div>
           ) : (
             <div className="issue-board__columns">
@@ -327,9 +383,8 @@ export function IssuesPage({
                           const swatch = categorySwatch(categories, issue.categoryId);
                           const kind = categoryKind(issue.categoryId);
                           return (
-                            <button
+                            <div
                               key={issue.id}
-                              type="button"
                               className={
                                 "issue-board__card issue-board__card--" +
                                 issue.priority +
@@ -338,27 +393,41 @@ export function IssuesPage({
                                 " issue-board__card--kind-" +
                                 kind
                               }
-                            onClick={() => {
-                              setDetailId(issue.id);
-                              setDetail(null);
-                            }}
-                          >
-                            <span className="issue-board__meta">
-                              <span className="issue-board__key">{issue.key}</span>
-                              {labelFor(issue.categoryId) ? (
-                                <span className={"issue-board__tag issue-board__tag--" + swatch}>
-                                  {labelFor(issue.categoryId)}
+                            >
+                              <button
+                                type="button"
+                                className="issue-board__card-open"
+                                onClick={() => {
+                                  setDetailId(issue.id);
+                                  setDetail(null);
+                                }}
+                              >
+                                <span className="issue-board__meta">
+                                  <span className="issue-board__key">{issue.key}</span>
+                                  {labelFor(issue.categoryId) ? (
+                                    <span className={"issue-board__tag issue-board__tag--" + swatch}>
+                                      {labelFor(issue.categoryId)}
+                                    </span>
+                                  ) : null}
                                 </span>
-                              ) : null}
-                            </span>
-                            <span className="issue-board__title">{issue.title}</span>
-                            <small>
-                              {agentName(issue.assigneeId)}
-                              {issue.latestRun
-                                ? ` · ${tr(`issueBoard.run.${issue.latestRun.status}` as MessageKey)}`
-                                : ""}
-                            </small>
-                          </button>
+                                <span className="issue-board__title">{issue.title}</span>
+                                <small>
+                                  {agentName(issue.assigneeId)}
+                                  {issue.latestRun
+                                    ? ` · ${tr(`issueBoard.run.${issue.latestRun.status}` as MessageKey)}`
+                                    : ""}
+                                </small>
+                              </button>
+                              <CopyIssuePromptButton
+                                issue={issue}
+                                template={tr("issueBoard.copyPrompt.template")}
+                                label={tr("issueBoard.copyPrompt")}
+                                copiedLabel={tr("issueBoard.copied")}
+                                failedLabel={tr("issueBoard.copyPrompt.failed")}
+                                variant="icon"
+                                className="issue-board__card-copy"
+                              />
+                            </div>
                           );
                         })}
                       </div>
@@ -937,6 +1006,16 @@ function DetailDialog({
             <span className={"issue-board__tag issue-board__tag--" + categorySwatch(categories, detail.categoryId)}>
               {labelForCategory(tr, categories, detail.categoryId)}
             </span>
+            <CopyIssuePromptButton
+              issue={detail}
+              template={tr("issueBoard.copyPrompt.template")}
+              label={tr("issueBoard.copyPrompt")}
+              copiedLabel={tr("issueBoard.copied")}
+              failedLabel={tr("issueBoard.copyPrompt.failed")}
+              variant="text"
+              className="btn btn--ghost"
+            />
+            <ExportIssueWikiButton issueId={detail.id} tr={tr} />
           </p>
           {detail.description ? (
             <div className="issue-board__md">

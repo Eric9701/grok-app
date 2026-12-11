@@ -4,7 +4,7 @@ import * as api from "@/lib/api";
 import type { MessageKey, Vars } from "@/i18n";
 import type { WikiLibrary } from "./libraries";
 
-const TEMPLATES = ["general", "research", "reading", "personal", "business"] as const;
+const TEMPLATES = ["general", "research", "reading", "personal", "business", "dev"] as const;
 
 export function WikiInitDialog({
   library,

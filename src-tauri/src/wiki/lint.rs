@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::frontmatter::{self, is_stale_status};
 use super::path::require_project;
 
 #[derive(Debug, Clone, Serialize)]
@@ -18,9 +19,19 @@ pub struct WikiBroken {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WikiDuplicate {
+    pub title: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WikiLint {
     pub broken: Vec<WikiBroken>,
     pub orphans: Vec<String>,
+    pub duplicates: Vec<WikiDuplicate>,
+    pub stale: Vec<String>,
+    pub missing_projects: Vec<String>,
 }
 
 const RAW_FILE_CAP: usize = 200;
@@ -119,11 +130,81 @@ pub fn lint(project: &Path) -> Result<WikiLint, String> {
         }
     }
     let orphans = pages
-        .into_iter()
-        .filter(|rel| !is_aggregate(rel) && !inbound.contains(rel))
+        .iter()
+        .filter(|rel| !is_aggregate(rel) && !inbound.contains(*rel))
         .map(|rel| format!("wiki/{rel}"))
         .collect();
-    Ok(WikiLint { broken, orphans })
+    let (duplicates, stale, missing_projects) = quality(&wiki, &pages);
+    Ok(WikiLint {
+        broken,
+        orphans,
+        duplicates,
+        stale,
+        missing_projects,
+    })
+}
+
+const PROJECT_FOLDERS: &[&str] = &["decisions", "pitfalls", "snippets", "runbooks", "projects"];
+
+fn quality(wiki: &Path, pages: &[String]) -> (Vec<WikiDuplicate>, Vec<String>, Vec<String>) {
+    let today = chrono::Local::now().date_naive();
+    let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut titles: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut stale = Vec::new();
+    let mut missing_projects = Vec::new();
+    for rel in pages {
+        if is_aggregate(rel) {
+            continue;
+        }
+        let full = format!("wiki/{rel}");
+        let text = fs::read_to_string(wiki.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
+            .unwrap_or_default();
+        let front = frontmatter::parse(&text);
+        let title = frontmatter::title_of(&text, rel);
+        let folder = rel.split('/').next().unwrap_or("").to_string();
+        let key = (folder.clone(), normalize_title(&title));
+        titles.entry(key.clone()).or_insert_with(|| title);
+        groups.entry(key).or_default().push(full.clone());
+        if is_stale_status(&front.status) || updated_is_old(&front.updated, today) {
+            stale.push(full.clone());
+        }
+        if PROJECT_FOLDERS.contains(&folder.as_str()) && front.projects.is_empty() {
+            missing_projects.push(full);
+        }
+    }
+    let duplicates = groups
+        .into_iter()
+        .filter(|(_, paths)| paths.len() > 1)
+        .map(|(key, paths)| WikiDuplicate {
+            title: titles.get(&key).cloned().unwrap_or_default(),
+            paths,
+        })
+        .collect();
+    (duplicates, stale, missing_projects)
+}
+
+fn normalize_title(title: &str) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    for ch in title.trim().chars() {
+        if ch.is_whitespace() {
+            if !space && !out.is_empty() {
+                out.push(' ');
+                space = true;
+            }
+        } else {
+            space = false;
+            out.extend(ch.to_lowercase());
+        }
+    }
+    out
+}
+
+fn updated_is_old(updated: &str, today: chrono::NaiveDate) -> bool {
+    let Ok(date) = chrono::NaiveDate::parse_from_str(updated.trim(), "%Y-%m-%d") else {
+        return false;
+    };
+    today.signed_duration_since(date).num_days() > 90
 }
 
 fn is_aggregate(rel: &str) -> bool {
@@ -259,4 +340,32 @@ fn resolve(target: &str, pages: &BTreeMap<String, ()>) -> Option<String> {
             .cloned();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_flags_duplicates_stale_pages_and_missing_projects() {
+        let dir = std::env::temp_dir().join(format!("atlas-wiki-lint-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("wiki/pitfalls")).unwrap();
+        let old = chrono::Local::now().date_naive() - chrono::Duration::days(120);
+        fs::write(
+            dir.join("wiki/pitfalls/a.md"),
+            format!("---\ntitle: Pump\nupdated: {old}\nprojects: []\n---\n# Pump\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("wiki/pitfalls/b.md"),
+            "---\ntitle: Pump\nstatus: active\nprojects:\n  - demo\n---\n# Pump\n",
+        )
+        .unwrap();
+        let report = lint(&dir).unwrap();
+        assert!(report.duplicates.iter().any(|item| item.paths.len() == 2));
+        assert!(report.stale.iter().any(|path| path.ends_with("a.md")));
+        assert!(report.missing_projects.iter().any(|path| path.ends_with("a.md")));
+        assert!(!report.missing_projects.iter().any(|path| path.ends_with("b.md")));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -8,6 +8,7 @@ pub fn execution_prompt(
     comments: &[Comment],
     agent: &Agent,
     category_label: &str,
+    has_wiki: bool,
 ) -> String {
     let mut out = String::new();
     if let Some(project) = project {
@@ -59,6 +60,11 @@ pub fn execution_prompt(
     out.push_str(
         "用 atlas-issues 的 MCP 汇报。交付时调用 issue_status 把状态改为 in_review，并用 issue_comment 写下结果。不要把任务改成 done。一次运行结束不等于任务完成。",
     );
+    if has_wiki {
+        out.push_str(
+            "\n若 atlas-wiki 可用，动手前用 wiki_search 检索当前项目的决策、踩坑和项目经验。搜不到就当没有，不要编造路径。命中的页面路径写进 issue_comment。不要直接修改知识库的 wiki/ 页面。",
+        );
+    }
     out
 }
 
@@ -113,7 +119,7 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 1,
         });
-        let text = execution_prompt(Some(&project), &issue, &[], &agent, &label);
+        let text = execution_prompt(Some(&project), &issue, &[], &agent, &label, false);
         assert!(text.contains("站点"));
         assert!(text.contains("保持接口稳定"));
         assert!(text.contains("T-3"));
@@ -129,6 +135,9 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 1,
         });
-        assert!(execution_prompt(None, &issue, &[], &agent, &renamed).contains("分类：线上故障"));
+        assert!(execution_prompt(None, &issue, &[], &agent, &renamed, false).contains("分类：线上故障"));
+        let with_wiki = execution_prompt(Some(&project), &issue, &[], &agent, &label, true);
+        assert!(with_wiki.contains("wiki_search"));
+        assert!(with_wiki.contains("不要直接修改知识库"));
     }
 }

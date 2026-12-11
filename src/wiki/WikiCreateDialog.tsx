@@ -6,7 +6,7 @@ import { createWikiLibrary } from "./createLibrary";
 import { displayLibraryPath } from "./libraries";
 import type { WikiLibrary } from "./libraries";
 
-const TEMPLATES = ["general", "research", "reading", "personal", "business"] as const;
+const TEMPLATES = ["general", "research", "reading", "personal", "business", "dev"] as const;
 
 export function WikiCreateDialog({
   open,

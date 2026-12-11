@@ -99,7 +99,7 @@ async fn drive(spec: RunSpec, cancel: Arc<AtomicBool>, inner: Arc<Inner>) -> Res
         profile.model = spec.model.trim().to_string();
     }
     let claude_file = if profile.kind == "claude" {
-        match issue_board::write_claude_config(&spec.agent_id) {
+        match issue_board::write_claude_config(&spec.agent_id, &spec.cwd) {
             Ok(path) => Some(path),
             Err(err) => {
                 return logged_err(&spec.run_id, issue_board::fail("runtime_missing", &err));
@@ -132,9 +132,12 @@ async fn drive(spec: RunSpec, cancel: Arc<AtomicBool>, inner: Arc<Inner>) -> Res
             .unwrap_or_else(|err| err.into_inner())
             .insert(spec.run_id.clone(), pipe.pid);
     }
-    let mcp = issue_board::mcp_server_acp_entry(Some(&spec.agent_id))
+    let mut mcp = issue_board::mcp_server_acp_entry(Some(&spec.agent_id))
         .map(|entry| vec![entry])
         .unwrap_or_default();
+    if let Some(entry) = crate::wiki::mcp_server_acp_entry(Some(&spec.cwd)) {
+        mcp.push(entry);
+    }
     let model = profile.model.trim();
     let label = if model.is_empty() {
         profile.kind.clone()

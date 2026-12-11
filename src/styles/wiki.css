@@ -674,6 +674,26 @@
   background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 
+.wiki-search-stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.wiki-issues__item {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .wiki-issues {
   display: flex;
   flex-direction: column;

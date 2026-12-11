@@ -62,7 +62,7 @@ pub fn agent_rules(libs: &[WikiLibraryRecord]) -> Option<String> {
     }
     let name = lib.name.replace('`', "").trim().to_string();
     Some(format!(
-        "Personal knowledge base: `{path}` ({name}).\nRead and update markdown under `wiki/` in that directory. This is the default knowledge base for this session."
+        "Personal knowledge base: `{path}` ({name}).\nSearch and read markdown under `wiki/` with the atlas-wiki tools. Do not create or edit files under `wiki/`. Put new notes in `raw/` and compile them. If a search misses, say so and do not invent paths."
     ))
 }
 
@@ -162,6 +162,7 @@ mod tests {
         let rows = normalize_libraries(vec![lib(r"E:\notes", false), lib(r"E:\other", true)]);
         let text = agent_rules(&rows).expect("default");
         assert!(text.contains(r"E:\other"));
+        assert!(text.contains("Do not create or edit"));
         assert!(!text.contains(r"E:\notes"));
         assert!(agent_rules(&normalize_libraries(vec![lib(r"E:\notes", false)])).is_none());
     }

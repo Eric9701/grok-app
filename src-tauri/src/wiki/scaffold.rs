@@ -580,6 +580,20 @@ fn template_spec(id: &str) -> Option<Spec> {
             ],
             files: BUSINESS_FILES,
         },
+        "dev" => Spec {
+            dirs: &[
+                "raw/assets",
+                "raw/sources",
+                "raw/issues",
+                "wiki/decisions",
+                "wiki/pitfalls",
+                "wiki/snippets",
+                "wiki/runbooks",
+                "wiki/projects",
+                "wiki/sources",
+            ],
+            files: DEV_FILES,
+        },
         _ => return None,
     })
 }
@@ -656,6 +670,24 @@ const BUSINESS_SCHEMA: (&str, &str) = (
     "# Schema\n\n## Page Types\n\n| type | directory |\n|------|-----------|\n| meeting | wiki/meetings/ |\n| decision | wiki/decisions/ |\n| project | wiki/projects/ |\n| stakeholder | wiki/stakeholders/ |\n| entity | wiki/entities/ |\n| concept | wiki/concepts/ |\n| overview | wiki/ |\n",
 );
 
+const DEV_FILES: &[(&str, &str)] = &[
+    DEV_PURPOSE,
+    COMMON_FILES[1],
+    COMMON_FILES[2],
+    COMMON_FILES[3],
+    DEV_SCHEMA,
+];
+
+const DEV_PURPOSE: (&str, &str) = (
+    "wiki/purpose.md",
+    "# 目的\n\n这个知识库用来沉淀项目开发里会反复用到的经验。原文放在 `raw/`，整理后的页面放在 `wiki/`。\n\n记下决策、踩坑、可复用片段、操作手册和某个项目的经验。不要写入密钥、整段会话原文、仓库里已有的产品规则，也不要写入任务状态。\n\n开发会话只检索和阅读 `wiki/`。新的记录先放进 `raw/`，再编译。\n",
+);
+
+const DEV_SCHEMA: (&str, &str) = (
+    "wiki/schema.md",
+    "# Schema\n\n## Page Types\n\n| type | directory |\n|------|-----------|\n| decision | wiki/decisions/ |\n| pitfall | wiki/pitfalls/ |\n| snippet | wiki/snippets/ |\n| runbook | wiki/runbooks/ |\n| project | wiki/projects/ |\n| source | wiki/sources/ |\n| overview | wiki/ |\n\n## Frontmatter\n\nEach page starts with `title`, `type`, `updated` (`YYYY-MM-DD`), `status` (`active` or `stale`), `projects`, `sources`, and `related`.\n\n`projects` lists a repository id such as `owner/repo` when the source has one, and a normalized path otherwise.\n\nDo not store secrets, full transcripts, product rules that already live in a repository, or task status.\n",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,6 +697,21 @@ mod tests {
             std::env::temp_dir().join(format!("atlas-wiki-scaffold-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn dev_template_creates_engineering_folders() {
+        let parent = scratch();
+        let created = scaffold(&parent, "notes", "dev").unwrap();
+        assert!(created.join("wiki/pitfalls").is_dir());
+        assert!(created.join("wiki/snippets").is_dir());
+        assert!(created.join("wiki/runbooks").is_dir());
+        assert!(created.join("raw/issues").is_dir());
+        let purpose = fs::read_to_string(created.join("wiki/purpose.md")).unwrap();
+        assert!(purpose.contains("踩坑"));
+        let schema = fs::read_to_string(created.join("schema.md")).unwrap();
+        assert!(schema.contains("wiki/runbooks/"));
+        let _ = fs::remove_dir_all(&parent);
     }
 
     #[test]

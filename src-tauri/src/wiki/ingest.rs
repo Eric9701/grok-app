@@ -28,7 +28,8 @@ page body
 ---END FILE---
 Paths stay under wiki/ and end in .md.
 Do not emit wiki/index.md, wiki/overview.md, or wiki/log.md.
-Each page starts with frontmatter containing title, type, sources (the raw source path), and related.
+Each page starts with frontmatter containing title, type, updated (YYYY-MM-DD), status (active or stale), projects, sources (the raw source path), and related.
+When the source contains a project-keys list, copy those values into projects. Do not store secrets.
 In the body, link an existing page as [[concepts/name]], using its path under wiki/ without the wiki/ prefix or .md.";
 
 const OVERVIEW_RECENT_START: &str = "<!-- llm-wiki:recent-start -->";
@@ -403,7 +404,8 @@ fn build_generation_prompt(
     let custom = instruction.trim();
     let body = if custom.is_empty() {
         format!(
-            "Write wiki pages from the analysis. Reply with text only. Do not call tools. Do not create or edit files.\nThe entire reply is one or more FILE blocks and nothing else. No introduction.\nEach page must use this exact fence:\n---FILE: wiki/concepts/example.md---\npage body\n---END FILE---\nPaths stay under wiki/ and end in .md.\nDo not emit wiki/index.md, wiki/overview.md, or wiki/log.md.\nEach page starts with frontmatter containing title, type, sources (the raw source path), and related.\nIn the body, link an existing page as [[concepts/name]], using its path under wiki/ without the wiki/ prefix or .md.\n\nSchema:\n{schema}\n\nAnalysis:\n{analysis}\n\nSource path: {source_path}\n{source}"
+            "Write wiki pages from the analysis. Reply with text only. Do not call tools. Do not create or edit files.\nThe entire reply is one or more FILE blocks and nothing else. No introduction.\nEach page must use this exact fence:\n---FILE: wiki/concepts/example.md---\npage body\n---END FILE---\nPaths stay under wiki/ and end in .md.\nDo not emit wiki/index.md, wiki/overview.md, or wiki/log.md.\nEach page starts with frontmatter containing title, type, updated (YYYY-MM-DD), status (active or stale), projects, sources (the raw source path), and related.
+When the source contains a project-keys list, copy those values into projects. Do not store secrets.\nIn the body, link an existing page as [[concepts/name]], using its path under wiki/ without the wiki/ prefix or .md.\n\nSchema:\n{schema}\n\nAnalysis:\n{analysis}\n\nSource path: {source_path}\n{source}"
         )
     } else {
         fill_prompt(

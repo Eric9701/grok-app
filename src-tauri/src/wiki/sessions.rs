@@ -170,7 +170,9 @@ fn materialize(
     let mut rollups = Vec::new();
     for (slug, cwd, bodies) in groups {
         let rel = format!("raw/sessions/projects/{slug}.md");
-        let mut page = format!("# {cwd}\n\n");
+        let identity = super::project_key::identity_for(&cwd);
+        let mut page = format!("# {cwd}\n\n{}", super::project_key::format_block(&identity));
+        page.push('\n');
         page.push_str(&bodies.join("\n\n"));
         if !page.ends_with('\n') {
             page.push('\n');

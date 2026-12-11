@@ -130,7 +130,7 @@ fn codex_toml(node: &str, script: &str, endpoint: &str) -> String {
 }
 
 /// Claude print mode reads this file; it does not take MCP servers from `session/new`.
-pub fn write_claude_config(actor: &str) -> Result<PathBuf, String> {
+pub fn write_claude_config(actor: &str, project_cwd: &str) -> Result<PathBuf, String> {
     let script = write_script(&mcp_home())?;
     let endpoint = crate::session_api::endpoint_path();
     let safe: String = actor
@@ -139,18 +139,22 @@ pub fn write_claude_config(actor: &str) -> Result<PathBuf, String> {
         .take(80)
         .collect();
     let path = mcp_home().join(format!("claude-{safe}.json"));
-    let body = json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "command": resolve_node(),
-                "args": [script.display().to_string()],
-                "env": {
-                    ENDPOINT_ENV: endpoint.display().to_string(),
-                    ACTOR_ENV: actor,
-                }
+    let mut servers = serde_json::Map::new();
+    servers.insert(
+        SERVER_NAME.to_string(),
+        json!({
+            "command": resolve_node(),
+            "args": [script.display().to_string()],
+            "env": {
+                ENDPOINT_ENV: endpoint.display().to_string(),
+                ACTOR_ENV: actor,
             }
-        }
-    });
+        }),
+    );
+    if let Some((name, value)) = crate::wiki::mcp::claude_stdio_server(Some(project_cwd)) {
+        servers.insert(name, value);
+    }
+    let body = json!({ "mcpServers": servers });
     fs::write(
         &path,
         serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?,

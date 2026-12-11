@@ -524,6 +524,11 @@ pub fn claim_available(conn: &Connection) -> Result<Vec<RunSpec>, String> {
                 Some(category) => category_prompt_label(&category),
                 None => claimed_issue.category_id.clone(),
             };
+            let has_wiki = crate::feature_mask::wiki_allowed()
+                && crate::store::load_settings()
+                    .wiki_libraries
+                    .iter()
+                    .any(|library| library.agent_default && !library.path.trim().is_empty());
             specs.push(RunSpec {
                 run_id: run.id,
                 issue_id: claimed_issue.id.clone(),
@@ -537,6 +542,7 @@ pub fn claim_available(conn: &Connection) -> Result<Vec<RunSpec>, String> {
                     &comments,
                     &agent,
                     &category_label,
+                    has_wiki,
                 ),
             });
         }

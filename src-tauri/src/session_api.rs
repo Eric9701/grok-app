@@ -2300,6 +2300,111 @@ async fn get_issue_run_log(
     issue_board_result(Ok(crate::issue_board::read_run_log(&id)))
 }
 
+#[derive(Deserialize)]
+struct WikiSearchQuery {
+    q: String,
+    #[serde(default)]
+    cwd: String,
+    #[serde(default, rename = "type")]
+    page_type: String,
+    #[serde(default)]
+    include_stale: String,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct WikiReadQuery {
+    path: String,
+}
+
+fn wiki_api_open(headers: &HeaderMap, token: &str) -> Result<(), axum::response::Response> {
+    if !token_ok(headers, token) {
+        return Err(unauthorized().into_response());
+    }
+    if !crate::feature_mask::wiki_allowed() {
+        return Err(bad_request("forbidden").into_response());
+    }
+    Ok(())
+}
+
+fn wiki_library_or_response(
+    headers: &HeaderMap,
+    token: &str,
+) -> Result<crate::wiki::DefaultLibrary, axum::response::Response> {
+    wiki_api_open(headers, token)?;
+    crate::wiki::agent_default_dir().map_err(|err| bad_request(&err).into_response())
+}
+
+async fn get_wiki_list(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let library = match wiki_library_or_response(&headers, &state.token) {
+        Ok(library) => library,
+        Err(resp) => return resp,
+    };
+    match crate::wiki::list_page_meta(&library.path) {
+        Ok(pages) => Json(serde_json::json!({
+            "name": library.name,
+            "path": crate::wiki::user_path(&library.path),
+            "pages": pages,
+        }))
+        .into_response(),
+        Err(err) => bad_request(&err).into_response(),
+    }
+}
+
+async fn get_wiki_search(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(query): Query<WikiSearchQuery>,
+) -> impl IntoResponse {
+    let library = match wiki_library_or_response(&headers, &state.token) {
+        Ok(library) => library,
+        Err(resp) => return resp,
+    };
+    let include_stale = matches!(
+        query.include_stale.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes"
+    );
+    let cwd = query.cwd.trim();
+    match crate::wiki::wiki_search(
+        library.path.to_string_lossy().to_string(),
+        query.q,
+        query.limit,
+        if cwd.is_empty() {
+            None
+        } else {
+            Some(cwd.to_string())
+        },
+        if query.page_type.trim().is_empty() {
+            None
+        } else {
+            Some(query.page_type)
+        },
+        Some(include_stale),
+    ) {
+        Ok(hits) => Json(hits).into_response(),
+        Err(err) => bad_request(&err).into_response(),
+    }
+}
+
+async fn get_wiki_read(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(query): Query<WikiReadQuery>,
+) -> impl IntoResponse {
+    let library = match wiki_library_or_response(&headers, &state.token) {
+        Ok(library) => library,
+        Err(resp) => return resp,
+    };
+    match crate::wiki::read_wiki_only(&library.path, &query.path) {
+        Ok(text) => Json(text).into_response(),
+        Err(err) => bad_request(&err).into_response(),
+    }
+}
+
 async fn post_issue_cancel_run(
     State(state): State<HttpState>,
     headers: HeaderMap,
@@ -2399,6 +2504,9 @@ pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionAp
             "/v1/issue-board/runs/{id}/cancel",
             post(post_issue_cancel_run),
         )
+        .route("/v1/wiki/list", get(get_wiki_list))
+        .route("/v1/wiki/search", get(get_wiki_search))
+        .route("/v1/wiki/read", get(get_wiki_read))
         .route("/v1/tabularis/events", post(post_tabularis_event))
         .route(
             "/v1/tabularis/bridge/pick-file",

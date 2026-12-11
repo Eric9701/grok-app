@@ -8,6 +8,7 @@ import type { WikiUsageEntry } from "@/lib/api";
 import { intlLocale, type Vars } from "@/i18n";
 import { useSettingsModel } from "@/providers/SettingsModelContext";
 import { WikiLibrariesField } from "./WikiLibrariesField";
+import { WikiMcpFields } from "./WikiMcpFields";
 import { WikiScheduleFields } from "./WikiScheduleFields";
 import { WikiSessionFields } from "./WikiSessionFields";
 
@@ -359,6 +360,7 @@ export function WikiSection() {
       <WikiCompileTurnsField t={t} rowHighlight={rowHighlight} />
       <WikiCompileTimeoutField t={t} rowHighlight={rowHighlight} />
       <WikiCompileHistory />
+      <WikiMcpFields />
     </>
   );
 }
