@@ -1,8 +1,9 @@
 //! Support zip: Doctor snapshot + redacted logs for bug reports.
 //! Never includes secrets.json, OS keychain material, auth tokens, or raw API keys.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
@@ -76,7 +77,7 @@ pub fn write_support_bundle(
 
     // 2) Safe settings snapshot (no secrets)
     if let Ok(settings_raw) = fs::read_to_string(paths::settings_file()) {
-        let scrubbed = store::redact_text(&settings_raw);
+        let scrubbed = store::redact_settings_json(&settings_raw);
         zip.start_file("settings.json", opts)
             .map_err(|e| format!("zip settings: {e}"))?;
         zip.write_all(scrubbed.as_bytes())
@@ -184,27 +185,161 @@ fn read_capped_text(path: &Path, max_bytes: u64) -> Result<String, String> {
     let meta = file.metadata().map_err(|e| e.to_string())?;
     let len = meta.len();
     if len > max_bytes {
-        // Tail the file so recent errors are kept
-        use std::io::Seek;
-        use std::io::SeekFrom;
+        // Tail the file so recent errors are kept. Read bytes, then snap to
+        // the next newline so the first kept row is a whole line / JSON object.
+        // Lossy decode: a cut inside a UTF-8 character must not drop the file.
         let skip = len - max_bytes;
         file.seek(SeekFrom::Start(skip))
             .map_err(|e| format!("seek {}: {e}", path.display()))?;
-        let mut buf = String::new();
-        buf.push_str(&format!(
-            "[…truncated {} bytes from start of {}…]\n",
-            skip,
-            path.file_name().and_then(|s| s.to_str()).unwrap_or("log")
-        ));
-        file.read_to_string(&mut buf)
+        let mut raw = Vec::with_capacity(max_bytes as usize);
+        file.read_to_end(&mut raw)
             .map_err(|e| format!("read {}: {e}", path.display()))?;
-        Ok(buf)
+        let (body, aligned_extra) = align_tail_to_line(&raw);
+        let text = String::from_utf8_lossy(body);
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("log");
+        Ok(format!(
+            "[…truncated {skip} bytes from start of {name}; aligned past {aligned_extra} more bytes to the next line…]\n{text}"
+        ))
     } else {
-        let mut buf = String::new();
-        file.read_to_string(&mut buf)
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw)
             .map_err(|e| format!("read {}: {e}", path.display()))?;
-        Ok(buf)
+        Ok(String::from_utf8_lossy(&raw).into_owned())
     }
+}
+
+/// Drop a partial first line. Returns the kept tail and how many leading bytes
+/// were discarded to reach the next line. No newline → keep the raw tail.
+fn align_tail_to_line(raw: &[u8]) -> (&[u8], usize) {
+    match raw.iter().position(|b| *b == b'\n') {
+        Some(i) if i + 1 < raw.len() => (&raw[i + 1..], i + 1),
+        _ => (raw, 0),
+    }
+}
+
+const EVENTS_SUMMARY_GAP_SECS: i64 = 60;
+const EVENTS_SUMMARY_MAX_GAPS: usize = 32;
+
+/// Lightweight full-file index for a truncated `events.jsonl`.
+/// Counts turns, stop reasons, and errors, and lists tool spans longer than 60s.
+fn summarize_events_jsonl(path: &Path) -> String {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) => {
+            return serde_json::json!({ "error": err.to_string() }).to_string();
+        }
+    };
+    let mut turn_started = 0u64;
+    let mut turn_completed = 0u64;
+    let mut errors = 0u64;
+    let mut lines = 0u64;
+    let mut stop_reasons: BTreeMap<String, u64> = BTreeMap::new();
+    let mut open: HashMap<String, (String, i64)> = HashMap::new();
+    let mut gaps: Vec<serde_json::Value> = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else { continue };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        lines += 1;
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match kind {
+            "turn_started" => turn_started += 1,
+            "turn_completed" => {
+                turn_completed += 1;
+                if let Some(reason) = value
+                    .get("stop_reason")
+                    .or_else(|| value.get("stopReason"))
+                    .and_then(|v| v.as_str())
+                {
+                    *stop_reasons.entry(reason.to_string()).or_default() += 1;
+                }
+            }
+            "error" => errors += 1,
+            "tool_started" | "tool_call" => {
+                if let (Some(id), Some(ts)) = (event_tool_id(&value), event_unix_secs(&value)) {
+                    let name = value
+                        .get("tool_name")
+                        .or_else(|| value.get("toolName"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    open.insert(id, (name, ts));
+                }
+            }
+            "tool_completed" | "tool_call_update" => {
+                let Some(id) = event_tool_id(&value) else {
+                    continue;
+                };
+                let Some((name, start)) = open.remove(&id) else {
+                    continue;
+                };
+                let Some(end) = event_unix_secs(&value) else {
+                    continue;
+                };
+                let secs = end.saturating_sub(start);
+                if secs >= EVENTS_SUMMARY_GAP_SECS && gaps.len() < EVENTS_SUMMARY_MAX_GAPS {
+                    gaps.push(serde_json::json!({
+                        "toolCallId": id,
+                        "tool": name,
+                        "startUnix": start,
+                        "endUnix": end,
+                        "secs": secs,
+                    }));
+                }
+            }
+            _ => {
+                if kind.contains("error") {
+                    errors += 1;
+                }
+            }
+        }
+    }
+    let summary = serde_json::json!({
+        "source": path.file_name().and_then(|s| s.to_str()).unwrap_or("events.jsonl"),
+        "lines": lines,
+        "turnStarted": turn_started,
+        "turnCompleted": turn_completed,
+        "errors": errors,
+        "stopReasons": stop_reasons,
+        "longToolGaps": gaps,
+        "gapThresholdSecs": EVENTS_SUMMARY_GAP_SECS,
+    });
+    let text = serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".into());
+    if text.len() > 64 * 1024 {
+        let mut capped: String = text.chars().take(16_000).collect();
+        capped.push_str("\n…\n");
+        capped
+    } else {
+        text
+    }
+}
+
+fn event_tool_id(value: &serde_json::Value) -> Option<String> {
+    value
+        .get("tool_call_id")
+        .or_else(|| value.get("toolCallId"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn event_unix_secs(value: &serde_json::Value) -> Option<i64> {
+    let raw = value
+        .get("ts")
+        .or_else(|| value.get("timestamp"))
+        .or_else(|| value.get("time"))?;
+    if let Some(n) = raw.as_i64() {
+        return Some(if n > 10_000_000_000 { n / 1000 } else { n });
+    }
+    let text = raw.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|dt| dt.timestamp())
 }
 
 const MAX_AGENT_FILES: usize = 24;
@@ -309,7 +444,7 @@ pub fn write_session_bundle(
             &mut zip,
             opts,
             "host/settings.json",
-            &store::redact_text(&settings_raw),
+            &store::redact_settings_json(&settings_raw),
         )?;
     }
 
@@ -587,6 +722,7 @@ fn append_agent_session_files(
         if !allow {
             continue;
         }
+        let file_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let text = match read_capped_text(&path, MAX_AGENT_FILE_BYTES) {
             Ok(t) => t,
             Err(_) => continue,
@@ -596,10 +732,22 @@ fn append_agent_session_files(
             break;
         }
         let scrubbed = store::redact_text(&text);
-        let zip_name = format!("agent/{}", rel.replace('\\', "/"));
+        let zip_rel = rel.replace('\\', "/");
+        let zip_name = format!("agent/{zip_rel}");
         write_zip_str(zip, opts, &zip_name, &scrubbed)?;
         total = total.saturating_add(bytes);
         count += 1;
+        // Tail cap drops the start of a huge events log. Keep a small full-file
+        // index so turn / error / long-tool facts are not lost with the head.
+        if file_len > MAX_AGENT_FILE_BYTES && zip_rel.ends_with("events.jsonl") {
+            let summary_rel = format!(
+                "{}events_summary.json",
+                zip_rel.trim_end_matches("events.jsonl")
+            );
+            let summary = summarize_events_jsonl(&path);
+            write_zip_str(zip, opts, &format!("agent/{summary_rel}"), &summary)?;
+            total = total.saturating_add(summary.len() as u64);
+        }
     }
     Ok(())
 }

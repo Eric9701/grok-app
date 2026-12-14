@@ -63,6 +63,8 @@ export const koChat = {
   "chatFind.noMatches": "일치 항목 없음",
   "chatFind.aria": "대화에서 찾기",
   "message.interjectionTag": "개입",
+  "message.incompleteStopped": "최종 답변 전에 중지됨",
+  "message.incompleteInterjected": "턴 중간에 개입함 — 위 내용은 진행 상황뿐입니다",
   "message.copy": "복사",
   "message.copied": "복사됨",
   "chat.selectionCopy": "복사",

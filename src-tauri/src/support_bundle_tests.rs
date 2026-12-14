@@ -264,3 +264,75 @@ fn session_bundle_includes_messages_without_secrets() {
     std::env::remove_var("GROK_APP_HOME");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn read_capped_text_aligns_past_split_utf8_and_keeps_full_json_line() {
+    let dir = std::env::temp_dir().join(format!(
+        "grok-app-cap-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("events.jsonl");
+    let mut raw = br#"{"partial":true}"#.to_vec();
+    raw.push(0xE4);
+    raw.extend("中文".as_bytes());
+    raw.push(b'\n');
+    raw.extend("{\"msg\":\"中文完整\"}\n".as_bytes());
+    fs::write(&path, &raw).unwrap();
+    let max = (raw.len() as u64) - (br#"{"partial":true}"#.len() as u64) - 1;
+    let text = read_capped_text(&path, max).expect("mid-char cut must not fail");
+    assert!(text.contains("aligned past"), "{text}");
+    assert!(text.contains("{\"msg\":\"中文完整\"}"), "{text}");
+    assert!(!text.contains("partial"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_capped_text_lossy_when_tail_has_no_newline() {
+    let dir = std::env::temp_dir().join(format!(
+        "grok-app-cap-nl-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.log");
+    fs::write(&path, [b'a', 0xE4, 0xB8, 0xAD]).unwrap();
+    let text = read_capped_text(&path, 2).expect("lossy decode must not fail");
+    assert!(text.contains("truncated"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn events_summary_counts_turns_errors_and_long_tool_gaps() {
+    let dir = std::env::temp_dir().join(format!(
+        "grok-app-evt-sum-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("events.jsonl");
+    fs::write(
+        &path,
+        r#"{"type":"turn_started","ts":"2026-12-13T17:00:00Z"}
+{"type":"tool_started","tool_call_id":"c1","tool_name":"run_terminal_command","ts":"2026-12-13T17:00:10Z"}
+{"type":"tool_completed","tool_call_id":"c1","ts":"2026-12-13T17:02:20Z"}
+{"type":"tool_started","tool_call_id":"c2","tool_name":"read_file","ts":"2026-12-13T17:02:21Z"}
+{"type":"tool_completed","tool_call_id":"c2","ts":"2026-12-13T17:02:30Z"}
+{"type":"turn_completed","stop_reason":"end_turn","ts":"2026-12-13T17:02:31Z"}
+{"type":"error","message":"boom","ts":"2026-12-13T17:03:00Z"}
+"#,
+    )
+    .unwrap();
+    let summary = summarize_events_jsonl(&path);
+    let value: serde_json::Value = serde_json::from_str(&summary).expect(&summary);
+    assert_eq!(value["turnStarted"], 1, "{summary}");
+    assert_eq!(value["turnCompleted"], 1, "{summary}");
+    assert_eq!(value["errors"], 1, "{summary}");
+    assert_eq!(value["stopReasons"]["end_turn"], 1, "{summary}");
+    let gaps = value["longToolGaps"].as_array().expect("gaps");
+    assert_eq!(gaps.len(), 1, "{summary}");
+    assert_eq!(gaps[0]["tool"], "run_terminal_command");
+    assert!(gaps[0]["secs"].as_i64().unwrap() >= 60);
+    let _ = fs::remove_dir_all(&dir);
+}

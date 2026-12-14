@@ -63,6 +63,8 @@ export const frChat = {
   "chatFind.noMatches": "Aucune correspondance",
   "chatFind.aria": "Rechercher dans la conversation",
   "message.interjectionTag": "Orienter",
+  "message.incompleteStopped": "Arrêté avant la réponse finale",
+  "message.incompleteInterjected": "Orienté en cours de tour — progrès partiel seulement",
   "message.copy": "Copier",
   "message.copied": "Copié",
   "chat.selectionCopy": "Copier",

@@ -63,6 +63,8 @@ export const deChat = {
   "chatFind.noMatches": "Keine Treffer",
   "chatFind.aria": "In Unterhaltung suchen",
   "message.interjectionTag": "Steuern",
+  "message.incompleteStopped": "Vor der endgültigen Antwort gestoppt",
+  "message.incompleteInterjected": "Mitten im Zug gelenkt — nur Zwischenstand",
   "message.copy": "Kopieren",
   "message.copied": "Kopiert",
   "chat.selectionCopy": "Kopieren",

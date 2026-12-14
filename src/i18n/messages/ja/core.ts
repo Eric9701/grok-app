@@ -170,7 +170,7 @@ export const jaCore = {
   "activity.cancelledToast": "ターンを停止しました",
   "endOfTurn.stall": "一時停止 — しばらく新しい出力がありません",
   "endOfTurn.stallPreToken": "まだ思考中です。公式の高努力では最初のトークンまで 1〜2 分かかることがあります。待ち続けるか、このターンを終了してください。",
-  "endOfTurn.stallWorkingTools": "一時停止 — ツールが静かになりました",
+  "endOfTurn.stallWorkingTools": "ツールが長い間進んでいません。待ち続けるか、このターンを終了できます。",
   "endOfTurn.stallMaybeDone": "このターンは既に完了している可能性があります",
   "endOfTurn.permissionDenied": "許可が拒否されました — ターンを停止しました",
   "endOfTurn.cliUpgrade": "停止 — Atlas CLI を更新しました",

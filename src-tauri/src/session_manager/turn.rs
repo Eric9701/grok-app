@@ -164,6 +164,7 @@ impl SessionManager {
             let mid = Uuid::new_v4().to_string();
             s.streaming_message_id = Some(mid.clone());
             s.stream_buf.clear();
+            s.stream_needs_paragraph_sep = false;
             s.stream_thought.clear();
             s.stream_last_was_assistant = false;
             s.stream_attachments.clear();
@@ -218,6 +219,7 @@ impl SessionManager {
                 s.active_turn_id = None;
                 s.streaming_message_id = None;
                 s.stream_buf.clear();
+                s.stream_needs_paragraph_sep = false;
                 s.stream_thought.clear();
                 s.stream_last_was_assistant = false;
                 s.stream_attachments.clear();
@@ -462,7 +464,7 @@ impl SessionManager {
                     );
                     let pending_journal = mgr.with_session_mut(&turn_sid, |s| {
                         SessionManager::touch_stream_progress_locked(s);
-                        s.stream_buf.push_str(&chunk.text);
+                        SessionManager::append_assistant_stream_text(s, &chunk.text);
                         // I04: throttle mid-stream; force on terminal done.
                         // Prepare under the lock, commit after it drops —
                         // same lock-vs-disk split as the real ACP stream path.
@@ -471,6 +473,7 @@ impl SessionManager {
                             SessionManager::prepare_stream_journal_flush(s, chunk.done, para);
                         if chunk.done {
                             s.stream_buf.clear();
+                            s.stream_needs_paragraph_sep = false;
                             s.journal_throttle.reset();
                             s.last_stall_emit = None;
                             // Mock backend has no `session/prompt` RPC — its
@@ -643,6 +646,7 @@ impl SessionManager {
                                 }
                                 SessionManager::maybe_flush_stream_journal(s, true, false);
                                 s.stream_buf.clear();
+                            s.stream_needs_paragraph_sep = false;
                                 s.stream_thought.clear();
                                 s.stream_last_was_assistant = false;
                                 let _ = s.fsm.end_stream();
@@ -973,6 +977,7 @@ impl SessionManager {
                 s.active_turn_id = None;
                 s.stream_message_id_locked = false;
                 s.stream_buf.clear();
+                s.stream_needs_paragraph_sep = false;
                 s.stream_thought.clear();
                 s.stream_last_was_assistant = false;
                 s.stream_attachments.clear();

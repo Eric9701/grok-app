@@ -63,6 +63,8 @@ export const taChat = {
   "chatFind.noMatches": "பொருத்தங்கள் இல்லை",
   "chatFind.aria": "உரையாடலில் தேடு",
   "message.interjectionTag": "வழிநடத்து",
+  "message.incompleteStopped": "இறுதி பதிலுக்கு முன் நிறுத்தப்பட்டது",
+  "message.incompleteInterjected": "நடுவழியில் வழிநடத்தப்பட்டது — மேலுள்ளது இடைநிலை முன்னேற்றம் மட்டும்",
   "message.copy": "நகலெடு",
   "message.copied": "நகலெடுக்கப்பட்டது",
   "chat.selectionCopy": "நகலெடு",

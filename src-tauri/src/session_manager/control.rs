@@ -523,6 +523,7 @@ impl SessionManager {
                 // Persist any in-flight assistant text before we drop the process.
                 Self::maybe_flush_stream_journal(s, true, false);
                 s.stream_buf.clear();
+                s.stream_needs_paragraph_sep = false;
                 s.stream_thought.clear();
                 s.stream_last_was_assistant = false;
                 s.stream_attachments.clear();
@@ -1713,6 +1714,7 @@ mod recycle_tests {
             stream_buf: String::new(),
             stream_thought: String::new(),
             stream_last_was_assistant: false,
+            stream_needs_paragraph_sep: false,
             stream_attachments: Vec::new(),
             model_id: None,
             effort: None,
@@ -1827,6 +1829,7 @@ mod recycle_tests {
             stream_buf: String::new(),
             stream_thought: String::new(),
             stream_last_was_assistant: false,
+            stream_needs_paragraph_sep: false,
             stream_attachments: Vec::new(),
             model_id: None,
             effort: None,

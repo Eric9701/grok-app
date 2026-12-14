@@ -170,7 +170,7 @@ export const ruCore = {
   "activity.cancelledToast": "Ход остановлен",
   "endOfTurn.stall": "Пауза — долго нет нового вывода",
   "endOfTurn.stallPreToken": "Ещё думает: официальный высокий effort часто 1–2 минуты без первого токена. Продолжайте ждать или завершите ход.",
-  "endOfTurn.stallWorkingTools": "Пауза — инструменты затихли",
+  "endOfTurn.stallWorkingTools": "Инструмент долго без прогресса. Можно подождать или завершить ход.",
   "endOfTurn.stallMaybeDone": "Этот ход, возможно, уже завершён",
   "endOfTurn.permissionDenied": "Разрешение отклонено — ход остановлен",
   "endOfTurn.cliUpgrade": "Остановлено — Atlas CLI обновлён",

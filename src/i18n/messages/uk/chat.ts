@@ -63,6 +63,8 @@ export const ukChat = {
   "chatFind.noMatches": "Збігів немає",
   "chatFind.aria": "Пошук у розмові",
   "message.interjectionTag": "Коригування",
+  "message.incompleteStopped": "Зупинено до остаточної відповіді",
+  "message.incompleteInterjected": "Коригування посеред ходу — вище лише проміжний текст",
   "message.copy": "Копіювати",
   "message.copied": "Скопійовано",
   "chat.selectionCopy": "Копіювати",

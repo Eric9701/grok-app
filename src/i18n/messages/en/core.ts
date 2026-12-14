@@ -170,7 +170,7 @@ export const enCore = {
   "activity.cancelledToast": "Turn stopped",
   "endOfTurn.stall": "Paused — no new output for a while",
   "endOfTurn.stallPreToken": "Still thinking — official high effort often has no first token for 1–2 minutes. Keep waiting, or end this turn.",
-  "endOfTurn.stallWorkingTools": "Paused — tools went quiet",
+  "endOfTurn.stallWorkingTools": "A tool has been quiet for a long time. Keep waiting, or end this turn.",
   "endOfTurn.stallMaybeDone": "This turn may already be finished",
   "endOfTurn.permissionDenied": "Permission rejected — turn stopped",
   "endOfTurn.cliUpgrade": "Stopped — Atlas CLI was updated",

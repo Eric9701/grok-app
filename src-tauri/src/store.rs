@@ -3657,35 +3657,158 @@ fn collect_agent_home_api_keys() -> Vec<String> {
 }
 
 /// Redact secrets from a string for logs/Doctor export.
+///
+/// Newlines are preserved. Known secrets (length ≥ 8) are replaced literally,
+/// then each line is scanned on whitespace so `sk-` / `xai-` / `Bearer` tokens
+/// are blanked without flattening JSONL or log files into one line.
 pub fn redact_text(input: &str) -> String {
     let mut out = input.to_string();
-    let secrets = load_secrets();
-    let mut keys: Vec<String> = [
-        secrets.official_api_key.clone(),
-        secrets.relay_api_key.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    keys.extend(collect_agent_home_api_keys());
+    let mut keys = collect_redact_secrets();
+    keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    keys.dedup();
     for key in keys {
         if key.len() >= 8 {
             out = out.replace(&key, "[REDACTED]");
         }
     }
-    // common token scrubbing without regex crate
-    let mut cleaned = String::with_capacity(out.len());
-    for word in out.split_whitespace() {
-        if word.len() > 20
-            && (word.starts_with("sk-") || word.starts_with("xai-") || word.contains("Bearer"))
-        {
-            cleaned.push_str("[REDACTED]");
-        } else {
-            cleaned.push_str(word);
+    scrub_tokenish_preserving_newlines(&out)
+}
+
+fn collect_redact_secrets() -> Vec<String> {
+    let secrets = load_secrets();
+    let mut keys: Vec<String> = Vec::new();
+    for key in [
+        secrets.official_api_key,
+        secrets.relay_api_key,
+        secrets.pexels_api_key,
+        secrets.stt_custom_api_key,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !key.is_empty() {
+            keys.push(key);
         }
-        cleaned.push(' ');
     }
-    cleaned
+    keys.extend(secrets.stt_custom_api_keys.into_values());
+    let settings = load_settings();
+    if let Some(token) = settings.atlas_relay_agent_token {
+        if !token.is_empty() {
+            keys.push(token);
+        }
+    }
+    if !settings.fleet_token.is_empty() {
+        keys.push(settings.fleet_token);
+    }
+    for agent in settings.atlas_relay_agents {
+        if !agent.token.is_empty() {
+            keys.push(agent.token);
+        }
+    }
+    keys.extend(collect_agent_home_api_keys());
+    keys
+}
+
+/// Blank credential fields in a settings JSON blob, then run [`redact_text`].
+///
+/// Field names cover camelCase settings (`fleetToken`, `token`, `apiKey`, …)
+/// so a short or non-`sk-` token cannot survive export even when it is not in
+/// the known-secret list. Invalid JSON falls back to text redaction.
+pub fn redact_settings_json(raw: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return redact_text(raw);
+    };
+    redact_sensitive_json(&mut value);
+    let pretty = serde_json::to_string_pretty(&value).unwrap_or_else(|_| raw.to_string());
+    redact_text(&pretty)
+}
+
+fn redact_sensitive_json(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                if json_key_is_secret(key) {
+                    if let serde_json::Value::String(text) = child {
+                        if !text.is_empty() {
+                            *child = serde_json::Value::String("[REDACTED]".into());
+                        }
+                    } else {
+                        redact_sensitive_json(child);
+                    }
+                } else {
+                    redact_sensitive_json(child);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_sensitive_json(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_key_is_secret(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    lower.ends_with("apikey")
+        || lower.ends_with("token")
+        || lower.ends_with("secret")
+        || lower.ends_with("password")
+}
+
+fn scrub_tokenish_preserving_newlines(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for (i, line) in input.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if let Some(body) = line.strip_suffix('\r') {
+            out.push_str(&scrub_tokenish_line(body));
+            out.push('\r');
+        } else {
+            out.push_str(&scrub_tokenish_line(line));
+        }
+    }
+    out
+}
+
+fn scrub_tokenish_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        let ws_len = rest
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if ws_len > 0 {
+            out.push_str(&rest[..ws_len]);
+            rest = &rest[ws_len..];
+            if rest.is_empty() {
+                break;
+            }
+        }
+        let word_len = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let word = &rest[..word_len];
+        if tokenish_word(word) {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(word);
+        }
+        rest = &rest[word_len..];
+    }
+    out
+}
+
+fn tokenish_word(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| c.is_ascii_punctuation());
+    trimmed.len() > 20
+        && (trimmed.starts_with("sk-") || trimmed.starts_with("xai-") || trimmed.contains("Bearer"))
 }
 
 fn global_model_id(settings: &AppSettings) -> String {
@@ -4299,12 +4422,32 @@ mod tests {
     fn redact_scrubs_long_tokenish() {
         let s = "header Bearer sk-abcdefghijklmnopqrstuvwxyz123456 tail";
         let r = redact_text(s);
-        assert!(
-            !r.contains("sk-abcdefghijklmnopqrstuvwxyz123456")
-                || r.contains("REDACTED")
-                || r.contains("sk-")
-        );
-        assert!(!r.is_empty());
+        assert!(!r.contains("sk-abcdefghijklmnopqrstuvwxyz123456"), "{r}");
+        assert!(r.contains("[REDACTED]"), "{r}");
+        assert!(r.contains("header"), "{r}");
+        assert!(r.contains("tail"), "{r}");
+    }
+
+    #[test]
+    fn redact_text_keeps_newlines_and_cjk() {
+        let s = "line one\nline two sk-abcdefghijklmnopqrstuvwxyz123456\n中文第三行\n";
+        let r = redact_text(s);
+        assert_eq!(r.matches('\n').count(), 3, "{r}");
+        assert!(r.contains("line one\nline two"), "{r}");
+        assert!(r.contains("中文第三行"), "{r}");
+        assert!(!r.contains("sk-abcdefghijklmnopqrstuvwxyz123456"), "{r}");
+    }
+
+    #[test]
+    fn redact_settings_json_blanks_relay_and_fleet_tokens() {
+        let raw = r#"{"fleetToken":"short","atlasRelayAgentToken":"relay-token-value","atlasRelayAgents":[{"token":"abc123456789","url":"https://example.test"}],"locale":"zh"}"#;
+        let r = redact_settings_json(raw);
+        assert!(!r.contains("relay-token-value"), "{r}");
+        assert!(!r.contains("abc123456789"), "{r}");
+        assert!(!r.contains("\"short\""), "{r}");
+        assert!(r.contains("https://example.test"), "{r}");
+        assert!(r.contains("\"locale\""), "{r}");
+        assert!(r.contains("[REDACTED]"), "{r}");
     }
 
     #[test]

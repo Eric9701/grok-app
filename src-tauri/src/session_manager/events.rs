@@ -279,6 +279,7 @@ impl SessionManager {
                         // "思考 2 / 思考 3" under the answer.
                         let thought_phase = match kind {
                             StreamKind::Thought => {
+                                Self::mark_assistant_paragraph_break(s);
                                 let phase = if s.stream_last_was_assistant {
                                     if !s.stream_thought.is_empty() {
                                         s.stream_thought.push_str("\n\n⟪phase⟫\n\n");
@@ -294,7 +295,7 @@ impl SessionManager {
                                 phase
                             }
                             StreamKind::Assistant => {
-                                s.stream_buf.push_str(&text);
+                                Self::append_assistant_stream_text(s, &text);
                                 // Only real body text flips the phase boundary.
                                 if !text.trim().is_empty() {
                                     s.stream_last_was_assistant = true;
@@ -559,6 +560,7 @@ impl SessionManager {
                         Self::emit_empty_run_if_any(app, empty);
                     }
                 } else {
+                    crate::remote_im::notify::on_approval_pending(&session_id, &tool_name, &title);
                     crate::audit_ledger::remember_permission(
                         &session_id,
                         rpc_id,
@@ -728,6 +730,9 @@ impl SessionManager {
                     if let Some(s) = guard.as_mut() {
                         // Tool events count as progress so long tools never false-stall (I06).
                         Self::touch_stream_progress_locked(s);
+                        // Progress sentences before this tool must not glue onto
+                        // the next assistant chunk in the journal.
+                        Self::mark_assistant_paragraph_break(s);
                         let already_terminal =
                             !tool_call_id.is_empty() && s.terminal_tool_ids.contains(&tool_call_id);
                         let open_changed = if !tool_call_id.is_empty() {

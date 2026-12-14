@@ -84,6 +84,7 @@ impl SessionManager {
                     Self::ensure_stream_message_id(s, kind, message_id);
                     let thought_phase = match kind {
                         StreamKind::Thought => {
+                            Self::mark_assistant_paragraph_break(s);
                             let phase = if s.stream_last_was_assistant {
                                 if !s.stream_thought.is_empty() {
                                     s.stream_thought.push_str("\n\n⟪phase⟫\n\n");
@@ -99,7 +100,7 @@ impl SessionManager {
                             phase
                         }
                         StreamKind::Assistant => {
-                            s.stream_buf.push_str(&text);
+                            Self::append_assistant_stream_text(s, &text);
                             // Only real body text flips the phase boundary.
                             if !text.trim().is_empty() {
                                 s.stream_last_was_assistant = true;
@@ -306,6 +307,7 @@ impl SessionManager {
                         }
                     }
                 } else {
+                    crate::remote_im::notify::on_approval_pending(&session_id, &tool_name, &title);
                     crate::audit_ledger::remember_permission(
                         &session_id,
                         rpc_id,
@@ -442,6 +444,7 @@ impl SessionManager {
                             return;
                         }
                         Self::touch_stream_progress_locked(s);
+                        Self::mark_assistant_paragraph_break(s);
                         let already_terminal =
                             !tool_call_id.is_empty() && s.terminal_tool_ids.contains(&tool_call_id);
                         let open_changed = if !tool_call_id.is_empty() {

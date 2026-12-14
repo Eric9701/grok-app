@@ -63,6 +63,8 @@ export const trChat = {
   "chatFind.noMatches": "Eşleşme yok",
   "chatFind.aria": "Sohbette bul",
   "message.interjectionTag": "Yönlendirme",
+  "message.incompleteStopped": "Son yanıttan önce durduruldu",
+  "message.incompleteInterjected": "Tur ortasında yönlendirildi — yalnızca ara ilerleme",
   "message.copy": "Kopyala",
   "message.copied": "Kopyalandı",
   "chat.selectionCopy": "Kopyala",

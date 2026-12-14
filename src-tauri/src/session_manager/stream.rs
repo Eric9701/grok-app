@@ -491,6 +491,7 @@ impl SessionManager {
             }
         }
         s.stream_buf.clear();
+        s.stream_needs_paragraph_sep = false;
         s.stream_thought.clear();
         s.stream_last_was_assistant = false;
         s.stream_attachments.clear();
@@ -717,6 +718,7 @@ impl SessionManager {
         Self::take_pending_stream_emit_done_into(s, pending_emits);
         Self::maybe_flush_stream_journal(s, true, false);
         s.stream_buf.clear();
+        s.stream_needs_paragraph_sep = false;
         s.stream_thought.clear();
         s.stream_last_was_assistant = false;
         s.stream_attachments.clear();
@@ -1257,15 +1259,18 @@ impl SessionManager {
         }
     }
 
-    /// Open-tool heartbeat: re-arm stall progress + emit explicit protocol event.
+    /// Open-tool heartbeat. The UI event keeps firing while the tool is open.
+    /// Stall-clock rearm stops after [`crate::tool_heartbeat::should_rearm_stall_progress`]
+    /// so a silent multi-minute tool can surface Keep waiting / End turn.
     pub(super) fn tick_tool_heartbeats(&self, app: &AppHandle) {
         let now = Instant::now();
-        let mut emits: Vec<(String, Vec<String>, u64)> = Vec::new();
+        let stall_secs = Self::stream_stall_seconds_from_settings();
+        let mut emits: Vec<(String, Vec<String>, u64, u64)> = Vec::new();
 
         {
             let mut guard = self.inner.lock();
             if let Some(s) = guard.as_mut() {
-                if let Some(e) = Self::maybe_tool_heartbeat_on_session(s, now) {
+                if let Some(e) = Self::maybe_tool_heartbeat_on_session(s, now, stall_secs) {
                     emits.push(e);
                 }
             }
@@ -1273,13 +1278,13 @@ impl SessionManager {
         {
             let mut bg = self.background.lock();
             for s in bg.values_mut() {
-                if let Some(e) = Self::maybe_tool_heartbeat_on_session(s, now) {
+                if let Some(e) = Self::maybe_tool_heartbeat_on_session(s, now, stall_secs) {
                     emits.push(e);
                 }
             }
         }
 
-        for (sid, tool_ids, open_count) in emits {
+        for (sid, tool_ids, open_count, oldest_open_secs) in emits {
             let _ = app.emit(
                 "session://tool_heartbeat",
                 serde_json::json!({
@@ -1287,6 +1292,7 @@ impl SessionManager {
                     "toolCallIds": tool_ids,
                     "openCount": open_count,
                     "intervalSecs": crate::tool_heartbeat::TOOL_HEARTBEAT_INTERVAL_SECS,
+                    "oldestOpenSecs": oldest_open_secs,
                 }),
             );
         }
@@ -1295,7 +1301,8 @@ impl SessionManager {
     pub(super) fn maybe_tool_heartbeat_on_session(
         s: &mut LiveSession,
         now: Instant,
-    ) -> Option<(String, Vec<String>, u64)> {
+        stall_secs: u32,
+    ) -> Option<(String, Vec<String>, u64, u64)> {
         if s.open_tool_ids.is_empty() {
             return None;
         }
@@ -1315,13 +1322,36 @@ impl SessionManager {
         ) {
             return None;
         }
-        // Re-arm stall progress — long tools without intermediate tool events
-        // must not false-trigger soft/hard stream stall.
-        Self::touch_stream_progress_locked(s);
+        // Young tools still postpone the stall clock. Past the rearm cap the
+        // clock stays put so `tick_stream_stall` can offer Keep waiting / End
+        // turn. The heartbeat itself still emits. Never cancels the turn.
+        if crate::tool_heartbeat::should_rearm_stall_progress(oldest, stall_secs, now) {
+            Self::touch_stream_progress_locked(s);
+        }
         s.last_tool_heartbeat_emit = Some(now);
         let ids: Vec<String> = s.open_tool_ids.iter().cloned().collect();
         let n = ids.len() as u64;
-        Some((s.app_session_id.clone(), ids, n))
+        let oldest_open_secs = oldest
+            .map(|t| now.saturating_duration_since(t).as_secs())
+            .unwrap_or(0);
+        Some((s.app_session_id.clone(), ids, n, oldest_open_secs))
+    }
+
+    /// Insert a paragraph break before the next assistant chunk when thought or
+    /// a tool call interrupted the previous progress sentence.
+    ///
+    /// Only the journal buffer is affected. Live `session://stream` chunks stay
+    /// as the agent sent them.
+    pub(super) fn mark_assistant_paragraph_break(s: &mut LiveSession) {
+        if !s.stream_buf.is_empty() {
+            s.stream_needs_paragraph_sep = true;
+        }
+    }
+
+    /// Append one assistant chunk onto the journal buffer, inserting `\n\n`
+    /// when [`Self::mark_assistant_paragraph_break`] armed a boundary.
+    pub(super) fn append_assistant_stream_text(s: &mut LiveSession, text: &str) {
+        append_assistant_stream_buf(&mut s.stream_buf, &mut s.stream_needs_paragraph_sep, text);
     }
 
     /// Start a fresh assistant journal/UI row after a mid-turn interjection.
@@ -1329,6 +1359,7 @@ impl SessionManager {
         s.streaming_message_id = Some(Uuid::new_v4().to_string());
         s.stream_message_id_locked = true;
         s.stream_buf.clear();
+        s.stream_needs_paragraph_sep = false;
         s.stream_thought.clear();
         s.stream_last_was_assistant = false;
         s.stream_attachments.clear();
@@ -1470,6 +1501,23 @@ impl SessionManager {
         if s.streaming_message_id.is_none() {
             s.streaming_message_id = Some(message_id.unwrap_or_else(|| Uuid::new_v4().to_string()));
         }
+    }
+}
+
+/// Append `text` to the assistant journal buffer.
+///
+/// When `needs_sep` is set, a non-empty chunk that does not already start a
+/// new line is separated from the previous progress sentence with a blank line.
+/// Empty ticks do not consume the flag, so a later real sentence still breaks.
+pub(super) fn append_assistant_stream_buf(buf: &mut String, needs_sep: &mut bool, text: &str) {
+    let nonempty = !text.trim().is_empty();
+    if *needs_sep && !buf.is_empty() && !buf.ends_with('\n') && nonempty && !text.starts_with('\n')
+    {
+        buf.push_str("\n\n");
+    }
+    buf.push_str(text);
+    if nonempty {
+        *needs_sep = false;
     }
 }
 
@@ -1615,6 +1663,43 @@ mod hard_end_tests {
 }
 
 #[cfg(test)]
+mod paragraph_sep_tests {
+    use super::*;
+
+    #[test]
+    fn consecutive_chunks_stay_glued_until_a_boundary() {
+        let mut buf = String::new();
+        let mut sep = false;
+        append_assistant_stream_buf(&mut buf, &mut sep, "先查证");
+        append_assistant_stream_buf(&mut buf, &mut sep, "：继续");
+        assert_eq!(buf, "先查证：继续");
+        assert!(!sep);
+    }
+
+    #[test]
+    fn armed_boundary_separates_the_next_nonempty_sentence() {
+        let mut buf = String::from("先做支撑查证：");
+        let mut sep = true;
+        append_assistant_stream_buf(&mut buf, &mut sep, "");
+        assert!(sep, "empty tick keeps the boundary armed");
+        append_assistant_stream_buf(&mut buf, &mut sep, "现在查当前库内全景数据：");
+        assert_eq!(buf, "先做支撑查证：\n\n现在查当前库内全景数据：");
+        assert!(!sep);
+        append_assistant_stream_buf(&mut buf, &mut sep, "补充");
+        assert_eq!(buf, "先做支撑查证：\n\n现在查当前库内全景数据：补充");
+    }
+
+    #[test]
+    fn chunk_that_already_starts_a_line_is_not_doubled() {
+        let mut buf = String::from("进度");
+        let mut sep = true;
+        append_assistant_stream_buf(&mut buf, &mut sep, "\n\n结论");
+        assert_eq!(buf, "进度\n\n结论");
+        assert!(!sep);
+    }
+}
+
+#[cfg(test)]
 mod stream_emit_lock_tests {
     use super::*;
     use crate::acp_client::StreamKind;
@@ -1677,6 +1762,7 @@ mod stream_emit_lock_tests {
             stream_buf: String::new(),
             stream_thought: String::new(),
             stream_last_was_assistant: false,
+            stream_needs_paragraph_sep: false,
             stream_attachments: Vec::new(),
             model_id: None,
             effort: None,
@@ -1989,5 +2075,15 @@ mod stream_emit_lock_tests {
             pending.chunk_lens.iter().sum::<usize>(),
             pending.text.encode_utf16().count()
         );
+    }
+
+    #[test]
+    fn interjection_clears_the_paragraph_separator() {
+        let mut s = minimal_streaming_session();
+        s.stream_buf = "进度短句".into();
+        s.stream_needs_paragraph_sep = true;
+        SessionManager::begin_post_interjection_stream(&mut s);
+        assert!(s.stream_buf.is_empty());
+        assert!(!s.stream_needs_paragraph_sep);
     }
 }

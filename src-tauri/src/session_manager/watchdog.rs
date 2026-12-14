@@ -120,8 +120,9 @@ impl SessionManager {
         }
         // Deferred prompt_complete + orphan open tools: try silent heal without
         // waiting for stall silence. Tool heartbeat re-arms last_stream_progress
-        // every 25s while open tools exist, so a leaked open id would otherwise
-        // never reach the stall path and the UI stays "running" forever.
+        // for up to the rearm cap while open tools exist. Past that cap a silent
+        // tool can reach the stall banner. A leaked open id still ages out via
+        // orphan prune so the UI does not stay "running" forever.
         // Normal mid-turn tools (journal not terminal, still young) are not pruned.
         #[allow(clippy::option_as_ref_deref, clippy::needless_option_as_deref)]
         let emits = pending_emits.as_mut().map(|v| &mut **v);

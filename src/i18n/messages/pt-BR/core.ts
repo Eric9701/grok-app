@@ -170,7 +170,7 @@ export const ptBRCore = {
   "activity.cancelledToast": "Turno interrompido",
   "endOfTurn.stall": "Pausado — sem nova saída por um tempo",
   "endOfTurn.stallPreToken": "Ainda pensando — o esforço alto oficial costuma ficar 1–2 min sem o primeiro token. Continue esperando, ou encerre este turno.",
-  "endOfTurn.stallWorkingTools": "Pausado — as ferramentas ficaram em silêncio",
+  "endOfTurn.stallWorkingTools": "Uma ferramenta está sem progresso há muito tempo. Continue esperando ou encerre este turno.",
   "endOfTurn.stallMaybeDone": "Este turno já pode ter terminado",
   "endOfTurn.permissionDenied": "Permissão recusada — turno parado",
   "endOfTurn.cliUpgrade": "Parado — o Atlas CLI foi atualizado",

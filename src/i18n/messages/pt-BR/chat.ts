@@ -63,6 +63,8 @@ export const ptBRChat = {
   "chatFind.noMatches": "Nenhuma ocorrência",
   "chatFind.aria": "Buscar na conversa",
   "message.interjectionTag": "Direcionar",
+  "message.incompleteStopped": "Interrompido antes da resposta final",
+  "message.incompleteInterjected": "Direcionado no meio do turno — só progresso parcial",
   "message.copy": "Copiar",
   "message.copied": "Copiado",
   "chat.selectionCopy": "Copiar",

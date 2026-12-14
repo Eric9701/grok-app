@@ -63,6 +63,8 @@ export const filChat = {
   "chatFind.noMatches": "Walang tugma",
   "chatFind.aria": "Maghanap sa usapan",
   "message.interjectionTag": "Gabay",
+  "message.incompleteStopped": "Huminto bago ang huling sagot",
+  "message.incompleteInterjected": "Ginabayan sa gitna ng turn — progreso lang",
   "message.copy": "Kopyahin",
   "message.copied": "Nakopya",
   "chat.selectionCopy": "Kopyahin",

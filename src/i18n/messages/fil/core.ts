@@ -170,7 +170,7 @@ export const filCore = {
   "activity.cancelledToast": "Hininto ang turn",
   "endOfTurn.stall": "Naka-pause — walang bagong output sa loob ng ilang panahon",
   "endOfTurn.stallPreToken": "Nag-iisip pa — madalas 1–2 minuto bago ang unang token sa official high effort. Maghintay pa, o tapusin ang turn.",
-  "endOfTurn.stallWorkingTools": "Naka-pause — tumahimik ang mga tool",
+  "endOfTurn.stallWorkingTools": "Matagal nang walang progreso ang isang tool. Maghintay pa, o tapusin ang turn na ito.",
   "endOfTurn.stallMaybeDone": "Maaaring tapos na ang turn na ito",
   "endOfTurn.permissionDenied": "Tinanggihan ang pahintulot — huminto ang turn",
   "endOfTurn.cliUpgrade": "Huminto — na-update ang Atlas CLI",

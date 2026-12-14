@@ -170,7 +170,7 @@ export const itCore = {
   "activity.cancelledToast": "Turno interrotto",
   "endOfTurn.stall": "In pausa — nessun nuovo output da un po’",
   "endOfTurn.stallPreToken": "Sta ancora pensando: l’effort alto ufficiale spesso non ha il primo token per 1–2 minuti. Continua ad attendere, o termina questo turno.",
-  "endOfTurn.stallWorkingTools": "In pausa — gli strumenti si sono fermati",
+  "endOfTurn.stallWorkingTools": "Uno strumento è fermo da molto tempo. Continua ad attendere o termina questo turno.",
   "endOfTurn.stallMaybeDone": "Questo turno potrebbe essere già finito",
   "endOfTurn.permissionDenied": "Permesso rifiutato — turno interrotto",
   "endOfTurn.cliUpgrade": "Interrotto — Atlas CLI è stato aggiornato",

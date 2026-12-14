@@ -170,7 +170,7 @@ export const deCore = {
   "activity.cancelledToast": "Vorgang gestoppt",
   "endOfTurn.stall": "Pausiert — lange kein neuer Output",
   "endOfTurn.stallPreToken": "Denkt noch — offizielles hohes Reasoning hat oft 1–2 Minuten kein erstes Token. Weiter warten oder Vorgang beenden.",
-  "endOfTurn.stallWorkingTools": "Pausiert — Werkzeuge wurden still",
+  "endOfTurn.stallWorkingTools": "Ein Werkzeug ist lange ohne Fortschritt. Weiter warten oder diesen Zug beenden.",
   "endOfTurn.stallMaybeDone": "Dieser Vorgang ist möglicherweise bereits fertig",
   "endOfTurn.permissionDenied": "Berechtigung abgelehnt — Vorgang gestoppt",
   "endOfTurn.cliUpgrade": "Gestoppt — Atlas CLI wurde aktualisiert",

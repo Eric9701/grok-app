@@ -63,6 +63,8 @@ export const zhChat = {
   "chatFind.noMatches": "无匹配",
   "chatFind.aria": "在对话中查找",
   "message.interjectionTag": "引导",
+  "message.incompleteStopped": "回合已停止，以上仅为中途进度，未生成最终结论",
+  "message.incompleteInterjected": "中途已插话引导，以上仅为阶段进度，未生成最终结论",
   "message.copy": "复制",
   "message.copied": "已复制",
   "chat.selectionCopy": "复制",

@@ -46,6 +46,7 @@ import {
 } from "@/lib/messageNodeDeepLink";
 import { MessageNodeRail } from "./MessageNodeRail";
 import { isEndOfTurnMarker } from "@/lib/endOfTurn";
+import { resolveIncompleteAssistantCut } from "@/lib/incompleteReply";
 import { latestContinuableEndMessageId } from "@/lib/continueInterruptedTurn";
 import type { Attachment } from "@/lib/attachments";
 import {
@@ -1322,6 +1323,7 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
   const timelineUnits = buildAssistantTimeline(segs, {
     streaming: !!m.streaming,
   });
+  const incompleteCut = resolveIncompleteAssistantCut(wovenMessages, msgIndex);
   // Live chrome follows the *current* episode (trailing thought / phase),
   // not “this message already has some body text”. Grok 4.x think→tool
   // loops keep reasoning after the first status sentence.
@@ -1344,7 +1346,11 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
       }
       message={
         <div
-          className="lobe-chat-assistant-timeline"
+          className={
+            "lobe-chat-assistant-timeline" +
+            (incompleteCut ? " lobe-chat-assistant-timeline--incomplete" : "")
+          }
+          data-incomplete-cut={incompleteCut || undefined}
           aria-busy={m.streaming ? true : undefined}
           aria-live={m.streaming ? "polite" : undefined}
           data-find-assistant={isFindCurrent ? "current" : undefined}
@@ -1573,6 +1579,13 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
                   : null
               }
             />
+          ) : null}
+          {incompleteCut ? (
+            <div className="lobe-chat-incomplete-notice" role="status">
+              {incompleteCut === "stopped"
+                ? tr("message.incompleteStopped")
+                : tr("message.incompleteInterjected")}
+            </div>
           ) : null}
           {(() => {
             if (m.streaming || !showReplyLength) return null;

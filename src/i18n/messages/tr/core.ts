@@ -170,7 +170,7 @@ export const trCore = {
   "activity.cancelledToast": "Tur durduruldu",
   "endOfTurn.stall": "Duraklatıldı; bir süredir yeni çıktı yok",
   "endOfTurn.stallPreToken": "Hâlâ düşünüyor; resmî yüksek efor modunda ilk yanıt 1–2 dakika gecikebilir. Bekleyin ya da bu turu bitirin.",
-  "endOfTurn.stallWorkingTools": "Duraklatıldı; araçlar sessizleşti",
+  "endOfTurn.stallWorkingTools": "Bir araç uzun süredir ilerlemiyor. Beklemeye devam edin veya bu turu bitirin.",
   "endOfTurn.stallMaybeDone": "Bu tur zaten bitmiş olabilir",
   "endOfTurn.permissionDenied": "İzin reddedildi; tur durduruldu",
   "endOfTurn.cliUpgrade": "Durduruldu; Grok Build güncellendi",

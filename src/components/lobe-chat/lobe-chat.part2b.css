@@ -146,6 +146,20 @@
   white-space: nowrap;
 }
 
+/* Assistant frozen before a final answer (stop or mid-turn steer). */
+.lobe-chat-assistant-timeline--incomplete {
+  border-left: 2px solid
+    color-mix(in srgb, var(--chat-text-3, #6e6e73) 55%, transparent);
+  padding-left: 10px;
+  margin-left: 2px;
+}
+.lobe-chat-incomplete-notice {
+  margin: 6px 0 2px;
+  color: var(--chat-text-3, #6e6e73);
+  font-size: var(--chat-fs-sm, 13px);
+  line-height: 1.35;
+}
+
 /* End-of-turn chip — quiet chrome metrics (20px row, 14px mark, fs-sm) */
 .lobe-end-turn {
   display: flex;

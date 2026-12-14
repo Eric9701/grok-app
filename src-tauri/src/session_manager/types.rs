@@ -233,6 +233,11 @@ pub(crate) struct LiveSession {
     /// Last emitted chunk was assistant body — next thought opens a new phase
     /// so thinking and body can interleave (think → write → think → write).
     pub(super) stream_last_was_assistant: bool,
+    /// Next assistant chunk should be separated from the previous progress
+    /// sentence. Set when thought or a tool call interrupts body text; consumed
+    /// by the next non-empty assistant chunk. Journal-only — live stream emits
+    /// stay raw so the UI does not paint a doubled break.
+    pub(super) stream_needs_paragraph_sep: bool,
     /// Image/file paths produced this turn (image_gen / image_edit).
     pub(super) stream_attachments: Vec<MessageAttachmentStored>,
     pub(super) model_id: Option<String>,

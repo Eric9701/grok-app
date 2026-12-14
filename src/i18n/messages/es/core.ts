@@ -170,7 +170,7 @@ export const esCore = {
   "activity.cancelledToast": "Turno detenido",
   "endOfTurn.stall": "En pausa — sin salida nueva desde hace un rato",
   "endOfTurn.stallPreToken": "Sigue pensando: el esfuerzo alto oficial a menudo tarda 1–2 min sin primer token. Sigue esperando, o termina este turno.",
-  "endOfTurn.stallWorkingTools": "En pausa — las herramientas se quedaron en silencio",
+  "endOfTurn.stallWorkingTools": "Una herramienta lleva mucho tiempo sin avanzar. Sigue esperando o termina este turno.",
   "endOfTurn.stallMaybeDone": "Es posible que este turno ya haya terminado",
   "endOfTurn.permissionDenied": "Permiso rechazado — turno detenido",
   "endOfTurn.cliUpgrade": "Detenido — se actualizó Atlas CLI",

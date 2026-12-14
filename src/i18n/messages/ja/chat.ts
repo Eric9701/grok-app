@@ -63,6 +63,8 @@ export const jaChat = {
   "chatFind.noMatches": "一致なし",
   "chatFind.aria": "会話内を検索",
   "message.interjectionTag": "介入",
+  "message.incompleteStopped": "最終回答の前に停止しました",
+  "message.incompleteInterjected": "ターン途中の介入です。上の文は途中経過です",
   "message.copy": "コピー",
   "message.copied": "コピーしました",
   "chat.selectionCopy": "コピー",

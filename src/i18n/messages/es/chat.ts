@@ -63,6 +63,8 @@ export const esChat = {
   "chatFind.noMatches": "Sin coincidencias",
   "chatFind.aria": "Buscar en la conversación",
   "message.interjectionTag": "Guiar",
+  "message.incompleteStopped": "Detenido antes de la respuesta final",
+  "message.incompleteInterjected": "Intervención a mitad del turno: solo avance parcial",
   "message.copy": "Copiar",
   "message.copied": "Copiado",
   "chat.selectionCopy": "Copiar",

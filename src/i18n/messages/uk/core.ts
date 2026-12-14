@@ -170,7 +170,7 @@ export const ukCore = {
   "activity.cancelledToast": "Хід зупинено",
   "endOfTurn.stall": "Пауза — довго немає нового виводу",
   "endOfTurn.stallPreToken": "Ще думає — офіційний високий effort часто 1–2 хв без першого токена. Чекайте далі або завершіть хід.",
-  "endOfTurn.stallWorkingTools": "Пауза — інструменти затихли",
+  "endOfTurn.stallWorkingTools": "Інструмент довго без прогресу. Можна зачекати або завершити хід.",
   "endOfTurn.stallMaybeDone": "Цей хід, можливо, уже завершено",
   "endOfTurn.permissionDenied": "Дозвіл відхилено — хід зупинено",
   "endOfTurn.cliUpgrade": "Зупинено — Atlas CLI оновлено",

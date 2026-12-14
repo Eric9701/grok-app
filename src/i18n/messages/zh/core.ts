@@ -170,7 +170,7 @@ export const zhCore = {
   "activity.cancelledToast": "本轮已停止",
   "endOfTurn.stall": "已暂停 — 暂时没有新输出",
   "endOfTurn.stallPreToken": "仍在思考。官方高推理常常 1–2 分钟都没有首个输出。可继续等待，或结束本轮。",
-  "endOfTurn.stallWorkingTools": "已暂停 — 工具长时间无新进度",
+  "endOfTurn.stallWorkingTools": "工具长时间无进展。可继续等待，或结束本轮。",
   "endOfTurn.stallMaybeDone": "本轮可能已经完成",
   "endOfTurn.permissionDenied": "权限被拒绝，本轮已停止",
   "endOfTurn.cliUpgrade": "已停止 — Atlas CLI 已升级",

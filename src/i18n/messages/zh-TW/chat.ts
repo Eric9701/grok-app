@@ -63,6 +63,8 @@ export const zhTWChat = {
   "chatFind.noMatches": "無相符",
   "chatFind.aria": "在對話中尋找",
   "message.interjectionTag": "引導",
+  "message.incompleteStopped": "回合已停止，以上僅為中途進度，未產生最終結論",
+  "message.incompleteInterjected": "中途已插話引導，以上僅為階段進度，未產生最終結論",
   "message.copy": "複製",
   "message.copied": "已複製",
   "chat.selectionCopy": "複製",

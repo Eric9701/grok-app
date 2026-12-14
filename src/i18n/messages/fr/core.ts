@@ -170,7 +170,7 @@ export const frCore = {
   "activity.cancelledToast": "Tour arrêté",
   "endOfTurn.stall": "En pause — aucune nouvelle sortie depuis un moment",
   "endOfTurn.stallPreToken": "Réflexion en cours — l’effort élevé officiel n’a souvent aucun jeton pendant 1–2 min. Continuez d’attendre, ou terminez ce tour.",
-  "endOfTurn.stallWorkingTools": "En pause — les outils se sont tus",
+  "endOfTurn.stallWorkingTools": "Un outil n'a plus avancé depuis longtemps. Continuer d'attendre, ou terminer ce tour.",
   "endOfTurn.stallMaybeDone": "Ce tour est peut-être déjà terminé",
   "endOfTurn.permissionDenied": "Autorisation rejetée — tour arrêté",
   "endOfTurn.cliUpgrade": "Arrêté — Atlas CLI a été mis à jour",

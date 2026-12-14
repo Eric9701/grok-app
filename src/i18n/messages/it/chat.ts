@@ -63,6 +63,8 @@ export const itChat = {
   "chatFind.noMatches": "Nessuna corrispondenza",
   "chatFind.aria": "Cerca nella conversazione",
   "message.interjectionTag": "Sterza",
+  "message.incompleteStopped": "Interrotto prima della risposta finale",
+  "message.incompleteInterjected": "Sterzato a metà turno — solo avanzamento parziale",
   "message.copy": "Copia",
   "message.copied": "Copiato",
   "chat.selectionCopy": "Copia",

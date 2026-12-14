@@ -87,6 +87,7 @@ fn streaming_session(now: Instant, mut patch: impl FnMut(&mut LiveSession)) -> L
         stream_buf: String::new(),
         stream_thought: String::new(),
         stream_last_was_assistant: false,
+        stream_needs_paragraph_sep: false,
         stream_attachments: Vec::new(),
         model_id: None,
         effort: None,
@@ -512,6 +513,7 @@ fn clearing_pending_ask_user_releases_busy_after_stream_markers_drop() {
     s.active_turn_id = None;
     s.stream_message_id_locked = false;
     s.stream_buf.clear();
+    s.stream_needs_paragraph_sep = false;
     s.open_tool_ids.clear();
     s.deferred_prompt_complete = None;
     s.prompt_in_flight = false;
@@ -521,4 +523,62 @@ fn clearing_pending_ask_user_releases_busy_after_stream_markers_drop() {
         !SessionManager::live_session_is_busy(&s),
         "after stop-style clear, pending ask_user must not leave the session busy"
     );
+}
+
+#[test]
+fn silent_open_tool_stops_rearming_and_soft_stalls_as_working_tools() {
+    with_temp_app_home(|| {
+        let t0 = Instant::now();
+        let mut s = streaming_session(t0, |s| {
+            s.open_tool_ids.insert("tool-wait".into());
+            s.open_tool_seen_at.insert("tool-wait".into(), t0);
+            s.tools_this_turn = 1;
+            s.prompt_in_flight = true;
+            s.last_stream_progress = t0;
+            s.last_stall_emit = Some(t0);
+        });
+        let young = t0 + Duration::from_secs(30);
+        let beat = SessionManager::maybe_tool_heartbeat_on_session(&mut s, young, 600);
+        assert!(beat.is_some(), "young open tool still heartbeats");
+        assert!(
+            s.last_stall_emit.is_none(),
+            "young heartbeat still rearms the stall clock"
+        );
+
+        s.last_tool_heartbeat_emit = None;
+        s.last_stall_emit = Some(t0);
+        s.last_stream_progress = t0;
+        let aged = t0 + Duration::from_secs(crate::tool_heartbeat::TOOL_HEARTBEAT_REARM_MAX_SECS);
+        let beat = SessionManager::maybe_tool_heartbeat_on_session(&mut s, aged, 600);
+        assert!(beat.is_some(), "heartbeat still emits after the rearm cap");
+        assert_eq!(s.last_stream_progress, t0, "stall clock is not reset");
+        assert_eq!(s.last_stall_emit, Some(t0));
+        let (_, _, _, oldest_open_secs) = beat.unwrap();
+        assert_eq!(
+            oldest_open_secs,
+            crate::tool_heartbeat::TOOL_HEARTBEAT_REARM_MAX_SECS
+        );
+
+        match SessionManager::tick_stream_stall_on_session(&mut s, None, None, 600, aged) {
+            Some(StallTickAction::SoftStall {
+                tier: crate::stream_stall::StallTier::WorkingTools,
+                ..
+            }) => {}
+            other => panic!("expected working_tools soft stall, got {other:?}"),
+        }
+        assert_eq!(s.fsm.state(), SessionState::Streaming);
+        assert!(s.prompt_in_flight, "soft stall must not cancel the turn");
+
+        // A real tool update refreshes the open-tool age and rearm resumes.
+        // Stall heal may have pruned the aged id; a fresh update opens it again.
+        let refreshed = Instant::now();
+        s.open_tool_ids.insert("tool-wait".into());
+        s.open_tool_seen_at.insert("tool-wait".into(), refreshed);
+        s.last_tool_heartbeat_emit = None;
+        s.last_stall_emit = Some(refreshed);
+        s.last_stream_progress = refreshed;
+        let soon = refreshed + Duration::from_secs(1);
+        assert!(SessionManager::maybe_tool_heartbeat_on_session(&mut s, soon, 600).is_some());
+        assert!(s.last_stall_emit.is_none(), "fresh tool age rearms again");
+    });
 }

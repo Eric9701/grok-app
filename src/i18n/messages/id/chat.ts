@@ -63,6 +63,8 @@ export const idChat = {
   "chatFind.noMatches": "Tidak ada kecocokan",
   "chatFind.aria": "Cari dalam percakapan",
   "message.interjectionTag": "Arahkan",
+  "message.incompleteStopped": "Berhenti sebelum jawaban akhir",
+  "message.incompleteInterjected": "Diarahkan di tengah giliran — hanya progres sementara",
   "message.copy": "Salin",
   "message.copied": "Disalin",
   "chat.selectionCopy": "Salin",

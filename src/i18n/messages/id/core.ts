@@ -170,7 +170,7 @@ export const idCore = {
   "activity.cancelledToast": "Giliran dihentikan",
   "endOfTurn.stall": "Dijeda — tidak ada keluaran baru untuk beberapa saat",
   "endOfTurn.stallPreToken": "Masih berpikir — effort tinggi resmi sering tanpa token pertama selama 1–2 menit. Terus tunggu, atau akhiri giliran ini.",
-  "endOfTurn.stallWorkingTools": "Dijeda — alat menjadi sunyi",
+  "endOfTurn.stallWorkingTools": "Sebuah alat lama tanpa progres. Tetap menunggu, atau akhiri giliran ini.",
   "endOfTurn.stallMaybeDone": "Giliran ini mungkin sudah selesai",
   "endOfTurn.permissionDenied": "Izin ditolak — giliran dihentikan",
   "endOfTurn.cliUpgrade": "Dihentikan — Atlas CLI diperbarui",

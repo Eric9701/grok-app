@@ -63,6 +63,8 @@ export const ruChat = {
   "chatFind.noMatches": "Совпадений нет",
   "chatFind.aria": "Поиск в диалоге",
   "message.interjectionTag": "Уточнение",
+  "message.incompleteStopped": "Остановлено до итогового ответа",
+  "message.incompleteInterjected": "Уточнение посреди хода — выше только промежуточный текст",
   "message.copy": "Копировать",
   "message.copied": "Скопировано",
   "chat.selectionCopy": "Копировать",

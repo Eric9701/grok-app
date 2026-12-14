@@ -137,6 +137,7 @@ fn sample_live_for_empty_run(body: &str, thought: &str, tools: u32, mode: &str) 
         stream_buf: body.into(),
         stream_thought: thought.into(),
         stream_last_was_assistant: !body.is_empty(),
+        stream_needs_paragraph_sep: false,
         stream_attachments: Vec::new(),
         model_id: None,
         effort: None,

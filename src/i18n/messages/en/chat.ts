@@ -63,6 +63,8 @@ export const enChat = {
   "chatFind.noMatches": "No matches",
   "chatFind.aria": "Find in conversation",
   "message.interjectionTag": "Steer",
+  "message.incompleteStopped": "Stopped before final answer",
+  "message.incompleteInterjected": "Steered mid-turn — partial progress only",
   "message.copy": "Copy",
   "message.copied": "Copied",
   "chat.selectionCopy": "Copy",
