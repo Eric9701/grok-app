@@ -49,6 +49,7 @@ See `docs/llm-wiki/release.md`.
 - Switching models warns you when the live agent did not actually switch.
 - A WeCom image or file that failed to download now arrives.
 - An exported diagnostic package keeps line breaks and hides relay tokens.
+- A wait for permission shows on the chat and in the session list. Raising the policy releases a request it now allows, and the turn does not end while you decide.
 
 **中文 · 修复**
 
@@ -56,6 +57,7 @@ See `docs/llm-wiki/release.md`.
 - 切换模型时，如果正在运行的智能体没有换过去，会提醒你。
 - 以前下不来的企业微信图片或文件现在可以收到。
 - 导出的诊断包保留换行，并隐去中转密钥。
+- 等待权限时，对话和会话列表会标明需要权限。提高权限策略后，新策略允许的请求会放行，你还没决定时这一轮不会结束。
 
 ## [0.2.53] - 2026-12-07
 
