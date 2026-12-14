@@ -8,6 +8,7 @@ export const enSession = {
   "session.muted": "Desktop notifications muted — unread dots still show when a background reply finishes",
   "session.unreadAria": "Unread — reply finished in background",
   "session.planPendingAria": "Plan awaiting your review",
+  "session.permissionPending": "Needs permission",
   "session.clearUnread": "Mark as read",
   "session.markUnread": "Mark as unread",
   "session.clearAllUnread": "Clear all unread",

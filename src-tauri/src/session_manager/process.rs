@@ -520,6 +520,9 @@ impl SessionManager {
         s.pending_permission_options = None;
         s.pending_permission_tool_name = None;
         s.pending_permission_ui = None;
+        if let Some(acp) = s.acp.clone() {
+            acp.release_user_gate(acp.agent_session_id().as_deref());
+        }
         s.pending_stream_emit = None;
         s.journal_throttle.reset();
         s.last_stall_emit = None;

@@ -8,6 +8,7 @@ export const itSession = {
   "session.muted": "Notifiche desktop silenziate — i punti non letti restano quando una risposta in background finisce",
   "session.unreadAria": "Non letta — risposta completata in background",
   "session.planPendingAria": "Piano in attesa della tua revisione",
+  "session.permissionPending": "Serve un permesso",
   "session.clearUnread": "Segna come letta",
   "session.markUnread": "Segna come non letta",
   "session.clearAllUnread": "Cancella tutti i non letti",

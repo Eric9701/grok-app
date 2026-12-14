@@ -8,6 +8,7 @@ export const jaSession = {
   "session.muted": "デスクトップ通知をミュートしました — バックグラウンドで返信が完了しても未読ドットは表示されます",
   "session.unreadAria": "未読 — バックグラウンドで返信が完了しました",
   "session.planPendingAria": "レビュー待ちのプラン",
+  "session.permissionPending": "許可が必要",
   "session.clearUnread": "既読にする",
   "session.markUnread": "未読にする",
   "session.clearAllUnread": "すべて既読にする",

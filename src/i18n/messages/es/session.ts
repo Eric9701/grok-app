@@ -8,6 +8,7 @@ export const esSession = {
   "session.muted": "Notificaciones de escritorio silenciadas — los puntos de no leídos siguen apareciendo cuando termina una respuesta en segundo plano",
   "session.unreadAria": "No leído — la respuesta terminó en segundo plano",
   "session.planPendingAria": "Plan pendiente de revisión",
+  "session.permissionPending": "Requiere permiso",
   "session.clearUnread": "Marcar como leído",
   "session.markUnread": "Marcar como no leído",
   "session.clearAllUnread": "Borrar todos los no leídos",

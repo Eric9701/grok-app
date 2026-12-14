@@ -226,6 +226,23 @@
   box-shadow: var(--glass-shadow);
 }
 
+/* In-thread hint while a permission card is pending. Not the thinking row. */
+.chat-waiting-permission {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px auto 0;
+  width: 100%;
+  max-width: var(--chat-width-max, 800px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  color: var(--warning, #e8a838);
+  background: color-mix(in srgb, var(--warning, #e8a838) 12%, transparent);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .perm-bar__head {
   display: flex;
   align-items: center;

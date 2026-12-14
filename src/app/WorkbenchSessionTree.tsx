@@ -105,6 +105,8 @@ export type WorkbenchSessionTreeProps = {
   trustProject: (proj?: Project | null) => void | Promise<void>;
   viewingSessionId: string | null;
   busyIds: ReadonlySet<string>;
+  /** Sessions waiting on a permission card. Badge replaces the spinner. */
+  permissionPendingSessionIds: ReadonlySet<string>;
   planPendingSessionIds: ReadonlySet<string>;
   mutedSessionIds: ReadonlySet<string>;
   sessionNotesMap: Record<string, string | undefined>;
@@ -162,6 +164,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
     trustProject,
     viewingSessionId,
     busyIds,
+    permissionPendingSessionIds,
     planPendingSessionIds,
     mutedSessionIds,
     sessionNotesMap,
@@ -287,6 +290,8 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                     }
                     renderItem={(s) => {
                       const working = busyIds.has(s.id);
+                      const permissionPending =
+                        permissionPendingSessionIds.has(s.id);
                       const checked = selectedSessionIds.has(s.id);
                       const unread = unreadSessionIds.has(s.id);
                       const planPending = planPendingSessionIds.has(s.id);
@@ -301,6 +306,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                           }
                           active={session.sessionId === s.id}
                           working={working}
+                          permissionPending={permissionPending}
                           unread={unread}
                           planPending={planPending}
                           checked={checked}
@@ -707,6 +713,8 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                                   }
                                   renderItem={(s) => {
                                     const working = busyIds.has(s.id);
+                                    const permissionPending =
+                                      permissionPendingSessionIds.has(s.id);
                                     const checked =
                                       selectedSessionIds.has(s.id);
                                     const unread = unreadSessionIds.has(s.id);
@@ -720,6 +728,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                                         variant="project"
                                         active={session.sessionId === s.id}
                                         working={working}
+                                        permissionPending={permissionPending}
                                         unread={unread}
                                         planPending={planPending}
                                         checked={checked}
@@ -900,6 +909,8 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                         }
                         renderItem={(s) => {
                           const working = busyIds.has(s.id);
+                          const permissionPending =
+                            permissionPendingSessionIds.has(s.id);
                           const checked = selectedSessionIds.has(s.id);
                           const unread = unreadSessionIds.has(s.id);
                           const planPending =
@@ -912,6 +923,7 @@ export function WorkbenchSessionTree(props: WorkbenchSessionTreeProps) {
                               variant="orphan"
                               active={session.sessionId === s.id}
                               working={working}
+                              permissionPending={permissionPending}
                               unread={unread}
                               planPending={planPending}
                               checked={checked}

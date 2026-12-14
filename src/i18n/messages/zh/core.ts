@@ -235,6 +235,8 @@ export const zhCore = {
   "a11y.composerInput": "消息输入框",
   "a11y.resourcesPane": "项目文件",
   "perm.title": "权限",
+  "perm.restoring": "正在恢复授权请求…",
+  "perm.retryRestore": "重试",
   "perm.allowOnce": "允许一次",
   "perm.allowSession": "会话内允许",
   "perm.deny": "拒绝",

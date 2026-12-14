@@ -8,6 +8,7 @@ export const ruSession = {
   "session.muted": "Уведомления рабочего стола отключены — метки непрочитанных всё равно появляются после фонового ответа",
   "session.unreadAria": "Непрочитано — ответ завершился в фоне",
   "session.planPendingAria": "План ожидает вашей проверки",
+  "session.permissionPending": "Нужно разрешение",
   "session.clearUnread": "Отметить прочитанным",
   "session.markUnread": "Отметить непрочитанным",
   "session.clearAllUnread": "Отметить всё прочитанным",

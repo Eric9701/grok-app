@@ -1,7 +1,7 @@
 //! Real ACP client: spawn `grok agent stdio`, JSON-RPC line framing.
 //! Default production transport. Mock only when GROK_APP_ACP=mock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -312,6 +312,8 @@ const PROMPT_COMPLETE_FALLBACK_GRACE_MS: u64 = 3000;
 /// - `last_update`: last inbound `session/update` (None → use wait start as baseline)
 /// - `wait_started`: when the RPC was dispatched
 /// - `now`: current time
+/// - `user_gate`: permission / ask-user is holding the turn — silence is the
+///   user, not a wedged provider, so the idle clock must not fire.
 ///
 /// Progress resets the clock. A turn that keeps emitting updates may run
 /// indefinitely; the user can Stop. Lost RPC / wedged silence still dies
@@ -321,9 +323,27 @@ fn prompt_wait_should_timeout(
     wait_started: Instant,
     now: Instant,
     idle_timeout: Duration,
+    user_gate: bool,
 ) -> bool {
+    if user_gate {
+        return false;
+    }
     let baseline = last_update.unwrap_or(wait_started);
     now.saturating_duration_since(baseline) >= idle_timeout
+}
+
+/// Session id a user gate (permission / ask-user) should pin the idle clock to.
+///
+/// Prefer the envelope `sessionId`. When the CLI omits it, use the process's
+/// current agent session so the matching prompt waiter is the one held.
+fn user_gate_session_id(params: &Value, fallback: Option<String>) -> Option<String> {
+    params
+        .get("sessionId")
+        .or_else(|| params.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .or(fallback)
 }
 
 /// Whether a pending prompt belongs to the fallback target session.
@@ -442,6 +462,10 @@ pub struct AcpClient {
     /// Last inbound `session/update` per agent session id (P0-4).
     /// Stamped updates only extend that session's idle / prompt_complete grace.
     last_update_by_session: ParkingMutex<HashMap<String, Instant>>,
+    /// Agent session ids whose prompt is blocked on the user (permission or
+    /// ask-user). While set, the prompt idle timeout does not fire — a 30 min
+    /// approval wait is not a wedged provider stream.
+    user_gate_sessions: ParkingMutex<HashSet<String>>,
     /// Unstamped `session/update` (CLI omitted sessionId) — process-level only.
     last_update_unstamped: ParkingMutex<Option<Instant>>,
     /// Official side-channel: skip App MCP inject on session/new.
@@ -1351,6 +1375,7 @@ impl AcpClient {
             stderr_tail: ParkingMutex::new(Vec::new()),
             last_update_by_session: ParkingMutex::new(HashMap::new()),
             last_update_unstamped: ParkingMutex::new(None),
+            user_gate_sessions: ParkingMutex::new(HashSet::new()),
             empty_mcp_servers,
             app_session_id: app_session_id.clone(),
             sandbox_profile: ParkingMutex::new(sandbox.map(|sb| sb.profile.clone())),
@@ -1456,6 +1481,7 @@ impl AcpClient {
             stderr_tail: ParkingMutex::new(Vec::new()),
             last_update_by_session: ParkingMutex::new(HashMap::new()),
             last_update_unstamped: ParkingMutex::new(None),
+            user_gate_sessions: ParkingMutex::new(HashSet::new()),
             // TCP connect path keeps default MCP inject (not official side-channel).
             empty_mcp_servers: false,
             app_session_id: None,
@@ -1520,6 +1546,7 @@ impl AcpClient {
             stderr_tail: ParkingMutex::new(Vec::new()),
             last_update_by_session: ParkingMutex::new(HashMap::new()),
             last_update_unstamped: ParkingMutex::new(None),
+            user_gate_sessions: ParkingMutex::new(HashSet::new()),
             empty_mcp_servers: foreign,
             app_session_id,
             sandbox_profile: ParkingMutex::new(None),
@@ -1804,6 +1831,9 @@ impl AcpClient {
             if method == "session/request_permission" {
                 let rpc_id = req_id.unwrap_or(0);
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
+                // Hold the prompt idle clock before the host paints the card.
+                // Leaving 30 min to approve used to kill the turn as a provider timeout.
+                self.hold_user_gate(user_gate_session_id(&params, self.agent_session_id()));
                 let _ = self
                     .event_tx
                     .send((None, decode_permission_request(rpc_id, &params)));
@@ -1861,6 +1891,10 @@ impl AcpClient {
                                 warn!("failed to auto-cancel empty ask_user_question: {e}");
                             }
                         } else {
+                            self.hold_user_gate(user_gate_session_id(
+                                &params,
+                                self.agent_session_id(),
+                            ));
                             let _ = self.event_tx.send((
                                 None,
                                 AcpEvent::AskUserQuestion {
@@ -1952,6 +1986,37 @@ impl AcpClient {
         } else {
             *self.last_update_unstamped.lock() = Some(at);
         }
+    }
+
+    /// Pause the prompt idle clock while this agent session waits on the user.
+    ///
+    /// `session_id` is the agent session (envelope), falling back to the
+    /// process's current agent session. An empty id uses a process-wide hold
+    /// so an unstamped gate still cannot expire the waiter.
+    pub fn hold_user_gate(&self, session_id: Option<String>) {
+        let key = session_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "*".to_string());
+        self.user_gate_sessions.lock().insert(key);
+    }
+
+    /// Resume the idle clock after the user answers (or the gate is dropped).
+    pub fn release_user_gate(&self, session_id: Option<&str>) {
+        let mut gates = self.user_gate_sessions.lock();
+        if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+            gates.remove(sid);
+        }
+        gates.remove("*");
+    }
+
+    fn user_gate_held(&self, session_id: Option<&str>) -> bool {
+        let gates = self.user_gate_sessions.lock();
+        if gates.contains("*") {
+            return true;
+        }
+        session_id
+            .filter(|s| !s.is_empty())
+            .is_some_and(|sid| gates.contains(sid))
     }
 
     fn last_update_for(&self, session_id: Option<&str>) -> Option<Instant> {
@@ -2567,7 +2632,13 @@ impl AcpClient {
                     }
                     let last = self.last_update_for(prompt_sid.as_deref());
                     let now = Instant::now();
-                    if prompt_wait_should_timeout(last, wait_started, now, idle) {
+                    if prompt_wait_should_timeout(
+                        last,
+                        wait_started,
+                        now,
+                        idle,
+                        self.user_gate_held(prompt_sid.as_deref()),
+                    ) {
                         self.pending.lock().remove(&id);
                         let idle_secs = last
                             .unwrap_or(wait_started)
@@ -2629,6 +2700,7 @@ impl AcpClient {
             stderr_tail: ParkingMutex::new(Vec::new()),
             last_update_by_session: ParkingMutex::new(HashMap::new()),
             last_update_unstamped: ParkingMutex::new(None),
+            user_gate_sessions: ParkingMutex::new(HashSet::new()),
             empty_mcp_servers: false,
             app_session_id: None,
             sandbox_profile: ParkingMutex::new(None),
@@ -3554,7 +3626,11 @@ impl AcpClient {
         outcome: PermissionOutcome,
     ) -> Result<(), String> {
         let msg = wire_jsonrpc_result(rpc_id, wire_permission_result(&outcome));
-        self.write_line(&msg).await
+        self.write_line(&msg).await?;
+        // The user answered (or the host auto-answered). Resume the idle clock
+        // only after the reply is on the wire; a failed write keeps the hold.
+        self.release_user_gate(self.agent_session_id().as_deref());
+        Ok(())
     }
 
     /// Reply to `_x.ai/exit_plan_mode` reverse-request.
@@ -3599,7 +3675,9 @@ impl AcpClient {
                 "cancelled"
             }
         );
-        self.write_line(&msg).await
+        self.write_line(&msg).await?;
+        self.release_user_gate(self.agent_session_id().as_deref());
+        Ok(())
     }
 
     #[allow(dead_code)]
@@ -6483,7 +6561,8 @@ mod prompt_wait_timeout_tests {
             Some(last),
             started,
             now,
-            idle()
+            idle(),
+            false
         ));
     }
 
@@ -6491,7 +6570,9 @@ mod prompt_wait_timeout_tests {
     fn pure_silence_hits_idle() {
         let started = Instant::now();
         let now = started + idle();
-        assert!(prompt_wait_should_timeout(None, started, now, idle()));
+        assert!(prompt_wait_should_timeout(
+            None, started, now, idle(), false
+        ));
     }
 
     #[test]
@@ -6499,7 +6580,24 @@ mod prompt_wait_timeout_tests {
         let started = Instant::now();
         let last = started + Duration::from_secs(10);
         let now = last + idle();
-        assert!(prompt_wait_should_timeout(Some(last), started, now, idle()));
+        assert!(prompt_wait_should_timeout(
+            Some(last),
+            started,
+            now,
+            idle(),
+            false
+        ));
+    }
+
+    #[test]
+    fn user_gate_never_times_out() {
+        // 30+ min of silence while the user has not answered a permission card
+        // must not kill the turn (T-36).
+        let started = Instant::now();
+        let now = started + idle() + Duration::from_secs(120);
+        assert!(!prompt_wait_should_timeout(
+            None, started, now, idle(), true
+        ));
     }
 
     #[test]
@@ -6512,7 +6610,8 @@ mod prompt_wait_timeout_tests {
             Some(last),
             started,
             now,
-            idle()
+            idle(),
+            false
         ));
     }
 }

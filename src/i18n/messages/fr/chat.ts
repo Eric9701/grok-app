@@ -94,6 +94,7 @@ export const frChat = {
   "message.regenerateSameModel": "Même modèle",
   "message.regeneratePickModel": "Régénérer avec le modèle…",
   "chat.thinking": "Réflexion…",
+  "chat.waitingPermission": "En attente d'autorisation — utilisez la carte ci-dessous pour autoriser ou refuser",
   "chat.thinkingLabel": "Réflexion",
   "chat.thinkingFor": "Réflexion pendant {duration}",
   "chat.waitingFirstToken": "Toujours en attente de la première réponse…",

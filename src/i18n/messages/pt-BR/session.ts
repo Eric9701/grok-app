@@ -8,6 +8,7 @@ export const ptBRSession = {
   "session.muted": "Notificações de desktop silenciadas — os pontos de não lidas ainda aparecem quando uma resposta em segundo plano termina",
   "session.unreadAria": "Não lida — resposta terminou em segundo plano",
   "session.planPendingAria": "Plano aguardando sua revisão",
+  "session.permissionPending": "Precisa de permissão",
   "session.clearUnread": "Marcar como lida",
   "session.markUnread": "Marcar como não lida",
   "session.clearAllUnread": "Limpar todas as não lidas",

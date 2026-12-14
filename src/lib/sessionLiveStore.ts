@@ -375,6 +375,17 @@ export function busySessionIds(map: SessionLiveMap): Set<string> {
   return out;
 }
 
+/** Sessions whose sidebar row should show "needs permission", not a spinner. */
+export function permissionPendingSessionIds(map: SessionLiveMap): Set<string> {
+  const out = new Set<string>();
+  for (const s of Object.values(map)) {
+    if (s.awaitingPermission || s.state === "awaiting_permission") {
+      out.add(s.sessionId);
+    }
+  }
+  return out;
+}
+
 export function isSessionLiveBusy(
   map: SessionLiveMap,
   sessionId: string | null | undefined,

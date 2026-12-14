@@ -31,6 +31,7 @@ import {
 import {
   useLiveMapActions,
   useLiveMapBusyIds,
+  useLiveMapPermissionIds,
 } from "@/hooks/useSessionLiveMap";
 import {
   useFocusedSession,
@@ -53,6 +54,7 @@ export function useSessionRuntime(opts?: {
 
   const { setLiveMap } = useLiveMapActions();
   const busyIdsFromStore = useLiveMapBusyIds();
+  const permissionPendingSessionIds = useLiveMapPermissionIds();
   // Refs only — no full-map React subscription on the workbench shell.
   const { liveMapRef, liveHostRef } = useSessionRuntimeRefs({ liveHost });
 
@@ -198,6 +200,7 @@ export function useSessionRuntime(opts?: {
     bumpViewEpoch,
     patchSessionMessages,
     busyIds,
+    permissionPendingSessionIds,
     getLiveMap,
     settleStoppedSessionUi,
     stopGate,

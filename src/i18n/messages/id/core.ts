@@ -235,6 +235,8 @@ export const idCore = {
   "a11y.composerInput": "Composer pesan",
   "a11y.resourcesPane": "Berkas proyek",
   "perm.title": "Izin",
+  "perm.restoring": "Memulihkan permintaan izin…",
+  "perm.retryRestore": "Coba lagi",
   "perm.allowOnce": "Izinkan sekali",
   "perm.allowSession": "Izinkan selama sesi",
   "perm.deny": "Tolak",

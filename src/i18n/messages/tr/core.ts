@@ -235,6 +235,8 @@ export const trCore = {
   "a11y.composerInput": "Mesaj yazma kutusu",
   "a11y.resourcesPane": "Proje dosyaları",
   "perm.title": "İzin",
+  "perm.restoring": "İzin isteği geri yükleniyor…",
+  "perm.retryRestore": "Yeniden dene",
   "perm.allowOnce": "Bir kez izin ver",
   "perm.allowSession": "Bu oturum için izin ver",
   "perm.deny": "Reddet",

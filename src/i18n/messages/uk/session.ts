@@ -8,6 +8,7 @@ export const ukSession = {
   "session.muted": "Настільні сповіщення вимкнено — крапки непрочитаного все одно з’являються, коли фонова відповідь завершиться",
   "session.unreadAria": "Непрочитане — відповідь завершилась у фоні",
   "session.planPendingAria": "План чекає на ваш перегляд",
+  "session.permissionPending": "Потрібен дозвіл",
   "session.clearUnread": "Позначити як прочитане",
   "session.markUnread": "Позначити як непрочитане",
   "session.clearAllUnread": "Очистити всі непрочитані",

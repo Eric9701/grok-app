@@ -235,6 +235,8 @@ export const ptBRCore = {
   "a11y.composerInput": "Campo de mensagem",
   "a11y.resourcesPane": "Arquivos do projeto",
   "perm.title": "Permissão",
+  "perm.restoring": "Restaurando a solicitação de permissão…",
+  "perm.retryRestore": "Tentar de novo",
   "perm.allowOnce": "Permitir uma vez",
   "perm.allowSession": "Permitir nesta sessão",
   "perm.deny": "Negar",

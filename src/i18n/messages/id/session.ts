@@ -8,6 +8,7 @@ export const idSession = {
   "session.muted": "Notifikasi desktop dibisukan — titik belum dibaca tetap tampil saat balasan latar belakang selesai",
   "session.unreadAria": "Belum dibaca — balasan selesai di latar belakang",
   "session.planPendingAria": "Rencana menunggu tinjauan Anda",
+  "session.permissionPending": "Perlu izin",
   "session.clearUnread": "Tandai sudah dibaca",
   "session.markUnread": "Tandai belum dibaca",
   "session.clearAllUnread": "Hapus semua belum dibaca",

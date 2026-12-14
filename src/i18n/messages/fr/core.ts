@@ -235,6 +235,8 @@ export const frCore = {
   "a11y.composerInput": "Zone de saisie de message",
   "a11y.resourcesPane": "Fichiers du projet",
   "perm.title": "Autorisation",
+  "perm.restoring": "Restauration de la demande d'autorisation…",
+  "perm.retryRestore": "Réessayer",
   "perm.allowOnce": "Autoriser une fois",
   "perm.allowSession": "Autoriser pour la session",
   "perm.deny": "Refuser",

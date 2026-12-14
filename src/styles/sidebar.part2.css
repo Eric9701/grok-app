@@ -308,6 +308,24 @@ html[data-sidebar-density="compact"] .tree-date-group__head {
   pointer-events: none;
 }
 
+/* Waiting on a permission card — warn tone, distinct from the working spinner. */
+.tree-l3__permission-pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--warning, #e8a838);
+  background: color-mix(in srgb, var(--warning, #e8a838) 22%, transparent);
+  pointer-events: none;
+}
+
+.tree-l3--permission-pending .tree-l3__title {
+  color: var(--text-primary);
+}
+
 /* Muted desktop-notify badge — soft pill so it stays readable next to unread. */
 .tree-l3__muted {
   color: var(--text-tertiary);

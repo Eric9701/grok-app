@@ -8,6 +8,7 @@ export const taSession = {
   "session.muted": "டெஸ்க்டாப் அறிவிப்புகள் முடக்கப்பட்டன - பின்புல பதில் முடிந்ததும் படிக்காத புள்ளிகள் காண்பிக்கப்படும்",
   "session.unreadAria": "படிக்காதது — பின்னணியில் பதில் முடிந்தது",
   "session.planPendingAria": "உங்கள் மதிப்பாய்வுக்காகத் திட்டமிடுங்கள்",
+  "session.permissionPending": "அனுமதி தேவை",
   "session.clearUnread": "படித்ததாகக் குறி",
   "session.markUnread": "படிக்காததாகக் குறி",
   "session.clearAllUnread": "படிக்காதவற்றை அழி",

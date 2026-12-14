@@ -175,6 +175,9 @@ export type WorkbenchComposerColumnProps = {
   askUserTimeoutSec: number;
   clearPendingGates: (sessionId?: string | null | undefined) => void;
   perm: PermissionPayload | null;
+  /** True while the viewed chat is blocked on a permission the card lost. */
+  permRestorePending?: boolean;
+  onRetryPermRestore?: () => void;
   permBarRef: RefObject<HTMLDivElement | null>;
   setAskUser: Dispatch<SetStateAction<AskUserPayload | null>>;
   permCountdownStartedAt: number;
@@ -329,6 +332,8 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
     askUserTimeoutSec,
     clearPendingGates,
     perm,
+    permRestorePending = false,
+    onRetryPermRestore,
     permBarRef,
     permCountdownStartedAt,
     permissionTimeoutSec,
@@ -557,6 +562,27 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                   }
                 }}
               />
+            ) : null}
+            {!perm && permRestorePending ? (
+              <div
+                className="perm-bar perm-bar--restoring"
+                role="status"
+                data-testid="perm-restore"
+              >
+                <div className="perm-bar__head">
+                  <span className="perm-bar__badge">{tr("perm.restoring")}</span>
+                </div>
+                <div className="perm-bar__actions">
+                  <button
+                    type="button"
+                    className="perm-bar__btn perm-bar__btn--allow"
+                    data-testid="perm-restore-retry"
+                    onClick={() => onRetryPermRestore?.()}
+                  >
+                    {tr("perm.retryRestore")}
+                  </button>
+                </div>
+              </div>
             ) : null}
             {perm ? (
               <div

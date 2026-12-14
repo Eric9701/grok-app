@@ -235,6 +235,8 @@ export const deCore = {
   "a11y.composerInput": "Nachrichteneingabe",
   "a11y.resourcesPane": "Projektdateien",
   "perm.title": "Berechtigung",
+  "perm.restoring": "Berechtigungsanfrage wird wiederhergestellt…",
+  "perm.retryRestore": "Erneut versuchen",
   "perm.allowOnce": "Einmal erlauben",
   "perm.allowSession": "Für diese Sitzung erlauben",
   "perm.deny": "Ablehnen",

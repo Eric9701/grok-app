@@ -685,6 +685,7 @@ import {
 } from "@/lib/projectSpaces";
 import type { ContextMenuState } from "@/lib/app/appDialogTypes";
 import { useSessionRuntime } from "@/hooks/useSessionRuntime";
+import { usePermissionCardRestore } from "@/hooks/usePermissionCardRestore";
 import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 import { useSessionConnect, createSessionConnectHost } from "@/hooks/useSessionConnect";
 import { useSessionProviderChip } from "@/hooks/useSessionProviderChip";
@@ -989,6 +990,7 @@ export function AppWorkbench() {
     bumpViewEpoch,
     patchSessionMessages,
     busyIds,
+    permissionPendingSessionIds,
     settleStoppedSessionUi,
     stopGate,
     effectiveCanSend,
@@ -1675,6 +1677,17 @@ export function AppWorkbench() {
   const pendingPermBySessionRef = useRef<Map<string, PermissionPayload>>(
     new Map(),
   );
+  const permCardRestore = usePermissionCardRestore({
+    sessionId: session.sessionId,
+    awaiting: session.state === "awaiting_permission",
+    perm,
+    enabled: api.isTauri(),
+    pull: api.sessionPendingPermission,
+    apply: (gate) => {
+      pendingPermBySessionRef.current.set(gate.sessionId, gate);
+      if (viewingSessionIdRef.current === gate.sessionId) setPerm(gate);
+    },
+  });
   /**
    * When each pending permission request first started its clock
    * (`sessionId:rpcId` → epoch ms).
@@ -5219,6 +5232,7 @@ export function AppWorkbench() {
     () => ({
       unreadAria: tr("session.unreadAria"),
       planPendingAria: tr("session.planPendingAria"),
+      permissionPending: tr("session.permissionPending"),
       pinned: tr("session.pinned"),
       muted: tr("session.muted"),
       noteAria: tr("session.noteAria"),
@@ -12442,6 +12456,7 @@ export function AppWorkbench() {
             trustProject={trustProject}
             viewingSessionId={session.sessionId}
             busyIds={busyIds}
+            permissionPendingSessionIds={permissionPendingSessionIds}
             planPendingSessionIds={planPendingSessionIds}
             mutedSessionIds={mutedSessionIds}
             sessionNotesMap={sessionNotesMap}
@@ -12781,6 +12796,10 @@ export function AppWorkbench() {
             askUserTimeoutSec={askUserTimeoutSec}
             clearPendingGates={clearPendingGates}
             perm={perm}
+            permRestorePending={
+              session.state === "awaiting_permission" && perm == null
+            }
+            onRetryPermRestore={permCardRestore.retry}
             permBarRef={permBarRef}
             setAskUser={setAskUser}
             permCountdownStartedAt={permCountdownStartedAt}

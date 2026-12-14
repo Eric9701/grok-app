@@ -235,6 +235,8 @@ export const itCore = {
   "a11y.composerInput": "Compositore del messaggio",
   "a11y.resourcesPane": "File del progetto",
   "perm.title": "Permesso",
+  "perm.restoring": "Ripristino della richiesta di permesso…",
+  "perm.retryRestore": "Riprova",
   "perm.allowOnce": "Consenti una volta",
   "perm.allowSession": "Consenti per la sessione",
   "perm.deny": "Nega",

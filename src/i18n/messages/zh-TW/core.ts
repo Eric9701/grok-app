@@ -235,6 +235,8 @@ export const zhTWCore = {
   "a11y.composerInput": "訊息輸入框",
   "a11y.resourcesPane": "專案檔案",
   "perm.title": "權限",
+  "perm.restoring": "正在恢復授權請求…",
+  "perm.retryRestore": "重試",
   "perm.allowOnce": "允許一次",
   "perm.allowSession": "對話內允許",
   "perm.deny": "拒絕",

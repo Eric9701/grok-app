@@ -94,6 +94,7 @@ export const deChat = {
   "message.regenerateSameModel": "Gleiches Modell",
   "message.regeneratePickModel": "Mit Modell neu generieren…",
   "chat.thinking": "Denkt nach…",
+  "chat.waitingPermission": "Wartet auf Freigabe — unten erlauben oder ablehnen",
   "chat.thinkingLabel": "Denken",
   "chat.thinkingFor": "Denkt nach {duration}",
   "chat.waitingFirstToken": "Warte noch auf die erste Antwort…",

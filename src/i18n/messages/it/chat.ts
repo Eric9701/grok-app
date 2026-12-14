@@ -94,6 +94,7 @@ export const itChat = {
   "message.regenerateSameModel": "Stesso modello",
   "message.regeneratePickModel": "Rigenera con modello…",
   "chat.thinking": "Sto pensando…",
+  "chat.waitingPermission": "In attesa del permesso — usa la scheda sotto per consentire o negare",
   "chat.thinkingLabel": "Pensiero",
   "chat.thinkingFor": "Pensiero per {duration}",
   "chat.waitingFirstToken": "Ancora in attesa della prima risposta…",

@@ -7,7 +7,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::acp_client::{AcpClient, AskUserOutcome, PermissionOutcome};
-use crate::permission::{permission_reply_unanswerable, PermissionPolicy};
+use crate::permission::{
+    coerce_wire_option_id_for_tool, may_auto_allow, permission_reply_unanswerable, scope_key,
+    PermissionPolicy, SessionAllowCache,
+};
 use crate::process_limits::{normalize_idle_minutes, normalize_max_concurrent};
 use crate::session_fsm::SessionState;
 use crate::store::{self};
@@ -478,6 +481,9 @@ impl SessionManager {
         s.pending_permission_options = None;
         s.pending_permission_tool_name = None;
         s.pending_permission_ui = None;
+        if let Some(acp) = s.acp.clone() {
+            acp.release_user_gate(acp.agent_session_id().as_deref());
+        }
         s.pending_plan_rpc_id = None;
         s.pending_ask_user_rpc_id = None;
         Some(row)
@@ -703,6 +709,20 @@ impl SessionManager {
                 });
             }
         }
+        // Live first (before soft_respawn takes its acp), then background.
+        // Auto-allow must not wait for a deferred respawn.
+        if let Some(id) = live_sid.as_deref() {
+            self.release_pending_permission_if_auto(&app, id, policy)
+                .await;
+        }
+        {
+            let bg_ids: Vec<String> = self.background.lock().keys().cloned().collect();
+            for id in bg_ids {
+                self.release_pending_permission_if_auto(&app, &id, policy)
+                    .await;
+            }
+        }
+
         if need_respawn {
             self.soft_respawn_with_reason(app, "permission_policy")
                 .await;
@@ -734,6 +754,105 @@ impl SessionManager {
         if let Some(s) = self.background.lock().get_mut(session_id) {
             s.meta.provider_id = Some(owned);
         }
+    }
+
+    /// Whether a policy change should answer a card that is already on screen.
+    ///
+    /// Only an upgrade that `may_auto_allow`s the pending tool qualifies. A change
+    /// that still needs a human (Ask, or AcceptEdits on a shell tool) keeps the
+    /// card. The decision is pure so it can be tested without an ACP process.
+    pub(crate) fn policy_upgrade_auto_allows(
+        policy: PermissionPolicy,
+        cache: &SessionAllowCache,
+        tool_name: &str,
+        project_root: Option<&std::path::Path>,
+    ) -> bool {
+        // No raw tool input is stored with the card. An empty path is in-project
+        // for may_auto_allow, which is what AcceptEdits needs. AlwaysApprove
+        // approves regardless of path.
+        may_auto_allow(
+            policy,
+            cache,
+            &scope_key(tool_name, ""),
+            project_root,
+            "",
+            tool_name,
+            "",
+        )
+    }
+
+    /// If the session is sitting on a permission card the new policy would have
+    /// auto-approved, answer it now. Switching to YOLO mid-wait used to update
+    /// `s.policy` and leave the already-issued RPC hanging until the user
+    /// clicked the card (or the idle timer killed the turn).
+    async fn release_pending_permission_if_auto(
+        &self,
+        app: &AppHandle,
+        session_id: &str,
+        policy: PermissionPolicy,
+    ) {
+        let prepared = self.with_session_mut(session_id, |s| {
+            let rpc_id = s.pending_permission_rpc_id?;
+            let acp = s.acp.clone()?;
+            let tool_name = s.pending_permission_tool_name.clone().unwrap_or_default();
+            let options = s
+                .pending_permission_options
+                .clone()
+                .unwrap_or(serde_json::Value::Null);
+            // The stored card has no raw tool input. An empty path is treated
+            // as in-project by may_auto_allow, which is what AcceptEdits needs
+            // for an edit tool. AlwaysApprove does not care about the path.
+            let root = s.project_path.as_ref().map(std::path::PathBuf::from);
+            if !Self::policy_upgrade_auto_allows(policy, &s.allow_cache, &tool_name, root.as_deref()) {
+                return None;
+            }
+            let option_id =
+                coerce_wire_option_id_for_tool("allow_once", None, &options, &tool_name);
+            Some((acp, rpc_id, option_id))
+        });
+        let Some(Some((acp, rpc_id, option_id))) = prepared else {
+            return;
+        };
+        if acp
+            .respond_permission(rpc_id, PermissionOutcome::Selected { option_id })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let mut pending_emits = Vec::new();
+        let mut pending_persists = Vec::new();
+        self.with_session_mut(session_id, |s| {
+            if s.pending_permission_rpc_id != Some(rpc_id) {
+                return;
+            }
+            s.pending_permission_rpc_id = None;
+            s.pending_permission_options = None;
+            s.pending_permission_tool_name = None;
+            s.pending_permission_ui = None;
+            if s.fsm.state() == SessionState::AwaitingPermission {
+                let _ = s.fsm.permission_resolved_continue();
+            }
+            let _ = Self::try_finish_deferred_prompt_complete(
+                s,
+                Some(&mut pending_emits),
+                Some(&mut pending_persists),
+            );
+        });
+        Self::emit_stream_payloads(app, pending_emits);
+        Self::commit_session_persists(Some(app), pending_persists);
+        let _ = app.emit(
+            "session://permission_cleared",
+            serde_json::json!({
+                "sessionId": session_id,
+                "rpcId": rpc_id,
+            }),
+        );
+        self.emit_for_session(app, session_id);
+        tracing::info!(
+            "permission auto-allowed after policy upgrade sid={session_id} rpc={rpc_id} policy={}",
+            policy.as_str()
+        );
     }
 
     /// Apply model id on the live ACP session (best-effort session/set_model).
@@ -1132,6 +1251,9 @@ impl SessionManager {
             s.pending_permission_options = None;
             s.pending_permission_tool_name = None;
             s.pending_permission_ui = None;
+            if let Some(acp) = s.acp.clone() {
+                acp.release_user_gate(acp.agent_session_id().as_deref());
+            }
             if s.fsm.state() == SessionState::AwaitingPermission {
                 let _ = s.fsm.end_stream();
             }
@@ -1165,6 +1287,9 @@ impl SessionManager {
         s.pending_permission_options = None;
         s.pending_permission_tool_name = None;
         s.pending_permission_ui = None;
+        if let Some(acp) = s.acp.clone() {
+            acp.release_user_gate(acp.agent_session_id().as_deref());
+        }
         if s.fsm.state() == SessionState::AwaitingPermission {
             let _ = s.fsm.permission_resolved_continue();
         }
@@ -1487,6 +1612,7 @@ impl SessionManager {
             _ => AskUserOutcome::Cancelled,
         };
         acp.respond_ask_user_question(id, outcome).await?;
+        acp.release_user_gate(acp.agent_session_id().as_deref());
         let mut pending_emits = Vec::new();
         let mut pending_persists = Vec::new();
         let empty_run = self

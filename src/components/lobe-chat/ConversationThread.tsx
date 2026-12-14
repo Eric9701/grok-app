@@ -145,6 +145,7 @@ import {
   USER_MSG_PREVIEW_CHARS,
 } from "@/lib/userMessageFold";
 import { detectAppPlatform } from "@/lib/appPlatform";
+import { IconShield } from "@/components/icons";
 import { Thinking } from "./Thinking";
 import { LeadFragmentsStrip } from "./LeadFragmentsStrip";
 import { BackBottom } from "./BackBottom";
@@ -2478,9 +2479,11 @@ export function ConversationThread({
    */
   const sessionPathMap = useStableSessionPathMap(messages, projectPath);
 
-  // Quiet thinking when busy, no tool motion, no assistant yet.
+  // Quiet thinking when the model is working with nothing on screen yet.
+  // Awaiting permission is not thinking — show a distinct waiting hint.
+  const awaitingPermission = sessionState === "awaiting_permission";
   const showQuietThinking =
-    turnBusy && !liveTool && !hasStreamingAssistant;
+    turnBusy && !awaitingPermission && !liveTool && !hasStreamingAssistant;
 
   const empty =
     messages.length === 0 &&
@@ -3184,6 +3187,17 @@ export function ConversationThread({
                   ),
                 })}
               />
+            </div>
+          ) : null}
+
+          {awaitingPermission ? (
+            <div
+              className="chat-waiting-permission"
+              data-testid="waiting-permission"
+              role="status"
+            >
+              <IconShield size={14} aria-hidden />
+              <span>{tr("chat.waitingPermission")}</span>
             </div>
           ) : null}
 

@@ -235,6 +235,8 @@ export const taCore = {
   "a11y.composerInput": "செய்தி எழுதி",
   "a11y.resourcesPane": "திட்ட கோப்புகள்",
   "perm.title": "அனுமதி",
+  "perm.restoring": "அனுமதி கோரிக்கையை மீட்டமைக்கிறது…",
+  "perm.retryRestore": "மீண்டும் முயற்சி",
   "perm.allowOnce": "ஒருமுறை அனுமதி",
   "perm.allowSession": "இந்த அமர்வுக்கு அனுமதி",
   "perm.deny": "மறு",

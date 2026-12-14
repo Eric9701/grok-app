@@ -8,6 +8,7 @@ export const trSession = {
   "session.muted": "Masaüstü bildirimleri sessizde; arka planda yanıt bitince okunmadı noktası yine görünür",
   "session.unreadAria": "Okunmadı; yanıt arka planda tamamlandı",
   "session.planPendingAria": "Plan incelemenizi bekliyor",
+  "session.permissionPending": "İzin gerekiyor",
   "session.clearUnread": "Okundu olarak işaretle",
   "session.markUnread": "Okunmadı olarak işaretle",
   "session.clearAllUnread": "Tüm okunmadıları temizle",

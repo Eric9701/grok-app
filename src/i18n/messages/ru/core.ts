@@ -235,6 +235,8 @@ export const ruCore = {
   "a11y.composerInput": "Поле ввода сообщения",
   "a11y.resourcesPane": "Файлы проекта",
   "perm.title": "Разрешение",
+  "perm.restoring": "Восстанавливаем запрос разрешения…",
+  "perm.retryRestore": "Повторить",
   "perm.allowOnce": "Разрешить один раз",
   "perm.allowSession": "Разрешить для сессии",
   "perm.deny": "Запретить",

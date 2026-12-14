@@ -8,6 +8,7 @@ export const frSession = {
   "session.muted": "Notifications de bureau coupées — les points non lus s’affichent encore lorsqu’une réponse d’arrière-plan se termine",
   "session.unreadAria": "Non lu — réponse terminée en arrière-plan",
   "session.planPendingAria": "Plan en attente de votre relecture",
+  "session.permissionPending": "Autorisation requise",
   "session.clearUnread": "Marquer comme lu",
   "session.markUnread": "Marquer comme non lu",
   "session.clearAllUnread": "Effacer tous les non lus",

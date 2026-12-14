@@ -235,6 +235,8 @@ export const esCore = {
   "a11y.composerInput": "Cuadro de mensaje",
   "a11y.resourcesPane": "Archivos del proyecto",
   "perm.title": "Permiso",
+  "perm.restoring": "Restaurando la solicitud de permiso…",
+  "perm.retryRestore": "Reintentar",
   "perm.allowOnce": "Permitir una vez",
   "perm.allowSession": "Permitir durante la sesión",
   "perm.deny": "Denegar",

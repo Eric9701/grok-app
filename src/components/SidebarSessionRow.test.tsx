@@ -10,6 +10,7 @@ import { SidebarSessionRelativeTime } from "@/components/SidebarSessionRelativeT
 const labels: SidebarSessionRowLabels = {
   unreadAria: "Unread",
   planPendingAria: "Plan awaiting review",
+  permissionPending: "Needs permission",
   pinned: "Pinned",
   muted: "Muted",
   noteAria: "Note",
@@ -224,6 +225,39 @@ describe("SidebarSessionRow", () => {
     expect(html).toContain("tree-l3__spinner");
     expect(html).toContain("tree-l3__actions");
     expect(html).toContain("tabler-icon-pinned");
+  });
+
+  it("shows a permission badge instead of the working spinner", () => {
+    const html = renderToString(
+      React.createElement(SidebarSessionRow, {
+        session: { id: "s-perm", title: "Waiting chat" },
+        variant: "project",
+        active: false,
+        working: true,
+        permissionPending: true,
+        unread: false,
+        checked: false,
+        selectMode: false,
+        muted: false,
+        noteTitle: null,
+        worktreeBadge: null,
+        labels,
+        locale: "en",
+        showRelativeTime: false,
+        onOpen: vi.fn(),
+        onContextMenu: vi.fn(),
+        onToggleSelect: vi.fn(),
+        onPin: vi.fn(),
+        onArchive: vi.fn(),
+        onMenu: vi.fn(),
+        onRename: vi.fn(),
+      }),
+    );
+    expect(html).toContain("sidebar-session-permission-pending");
+    expect(html).toContain("tree-l3--permission-pending");
+    expect(html).toContain("Needs permission");
+    expect(html).not.toContain("tree-l3--working");
+    expect(html).not.toContain("tree-l3__spinner");
   });
 
   it("does not render a row attach icon (drag-to-composer / context menu instead)", () => {

@@ -94,6 +94,7 @@ export const enChat = {
   "message.regenerateSameModel": "Same model",
   "message.regeneratePickModel": "Regenerate with model…",
   "chat.thinking": "Thinking…",
+  "chat.waitingPermission": "Waiting for permission — use the card below to allow or deny",
   "chat.thinkingLabel": "Thinking",
   /** Live bare-thought chrome with wall-clock (matches Working for …). */
   "chat.thinkingFor": "Thinking for {duration}",

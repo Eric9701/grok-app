@@ -235,6 +235,8 @@ export const enCore = {
   "a11y.composerInput": "Message composer",
   "a11y.resourcesPane": "Project files",
   "perm.title": "Permission",
+  "perm.restoring": "Restoring the permission request…",
+  "perm.retryRestore": "Retry",
   "perm.allowOnce": "Allow once",
   "perm.allowSession": "Allow for session",
   "perm.deny": "Deny",

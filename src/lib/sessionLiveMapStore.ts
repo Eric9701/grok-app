@@ -7,6 +7,7 @@
 
 import {
   busySessionIds,
+  permissionPendingSessionIds,
   type SessionLiveMap,
   type SessionLiveSnapshot,
 } from "@/lib/sessionLiveStore";
@@ -15,6 +16,8 @@ export type LiveMapBusyMeta = {
   /** Sorted busy session ids joined — identity for Set membership. */
   busyKey: string;
   busyCount: number;
+  /** Sorted ids waiting on a permission card. */
+  permissionKey: string;
   /** Bumps when busyKey changes. */
   rev: number;
 };
@@ -24,16 +27,23 @@ type MapReducer = (prev: SessionLiveMap) => SessionLiveMap;
 
 function busyMetaFromMap(map: SessionLiveMap, rev: number): LiveMapBusyMeta {
   const ids = [...busySessionIds(map)].sort();
+  const permission = [...permissionPendingSessionIds(map)].sort();
   return {
     busyKey: ids.join("\0"),
     busyCount: ids.length,
+    permissionKey: permission.join("\0"),
     rev,
   };
 }
 
 class SessionLiveMapStore {
   private map: SessionLiveMap = {};
-  private busyMeta: LiveMapBusyMeta = { busyKey: "", busyCount: 0, rev: 0 };
+  private busyMeta: LiveMapBusyMeta = {
+    busyKey: "",
+    busyCount: 0,
+    permissionKey: "",
+    rev: 0,
+  };
   private mapListeners = new Set<Listener>();
   private busyListeners = new Set<Listener>();
 
@@ -76,8 +86,12 @@ class SessionLiveMapStore {
     if (next === this.map) return;
     this.map = next;
     const prevKey = this.busyMeta.busyKey;
+    const prevPerm = this.busyMeta.permissionKey;
     const nextBusy = busyMetaFromMap(next, this.busyMeta.rev);
-    if (nextBusy.busyKey !== prevKey) {
+    if (
+      nextBusy.busyKey !== prevKey ||
+      nextBusy.permissionKey !== prevPerm
+    ) {
       this.busyMeta = {
         ...nextBusy,
         rev: this.busyMeta.rev + 1,
@@ -99,7 +113,7 @@ class SessionLiveMapStore {
 
   resetForTests(): void {
     this.map = {};
-    this.busyMeta = { busyKey: "", busyCount: 0, rev: 0 };
+    this.busyMeta = { busyKey: "", busyCount: 0, permissionKey: "", rev: 0 };
   }
 }
 

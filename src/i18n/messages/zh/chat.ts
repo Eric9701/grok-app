@@ -94,6 +94,7 @@ export const zhChat = {
   "message.regenerateSameModel": "使用当前模型",
   "message.regeneratePickModel": "选择模型重新生成…",
   "chat.thinking": "思考中…",
+  "chat.waitingPermission": "等待授权 — 用下方卡片允许或拒绝",
   "chat.thinkingLabel": "思考中",
   /** 进行中裸思考折叠头：思考中 + 计时（与工作中对称）。 */
   "chat.thinkingFor": "思考中 {duration}",

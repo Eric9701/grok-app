@@ -94,6 +94,7 @@ export const ptBRChat = {
   "message.regenerateSameModel": "Mesmo modelo",
   "message.regeneratePickModel": "Regenerar com o modelo…",
   "chat.thinking": "Pensando…",
+  "chat.waitingPermission": "Aguardando permissão — use o cartão abaixo para permitir ou negar",
   "chat.thinkingLabel": "Pensando",
   "chat.thinkingFor": "Pensando por {duration}",
   "chat.waitingFirstToken": "Ainda aguardando a primeira resposta…",

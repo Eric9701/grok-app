@@ -94,6 +94,7 @@ export const taChat = {
   "message.regenerateSameModel": "அதே மாதிரி",
   "message.regeneratePickModel": "மாதிரியுடன் மீண்டும் உருவாக்கு…",
   "chat.thinking": "சிந்திக்கிறது…",
+  "chat.waitingPermission": "அனுமதிக்காகக் காத்திருக்கிறது — கீழே உள்ள அட்டையில் அனுமதி அல்லது மறுக்கவும்",
   "chat.thinkingLabel": "சிந்தனை",
   "chat.thinkingFor": "{duration}க்கு யோசிக்கிறேன்",
   "chat.waitingFirstToken": "முதல் பதிலுக்காக இன்னும் காத்திருக்கிறோம்…",

@@ -94,6 +94,7 @@ export const filChat = {
   "message.regenerateSameModel": "Parehong modelo",
   "message.regeneratePickModel": "I-generate ulit gamit ang modelo…",
   "chat.thinking": "Nag-iisip…",
+  "chat.waitingPermission": "Naghihintay ng pahintulot — gamitin ang card sa ibaba para payagan o tanggihan",
   "chat.thinkingLabel": "Nag-iisip",
   "chat.thinkingFor": "Nag-iisip nang {duration}",
   "chat.waitingFirstToken": "Naghihintay pa ng unang sagot…",

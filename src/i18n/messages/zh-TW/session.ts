@@ -8,6 +8,7 @@ export const zhTWSession = {
   "session.muted": "已靜音桌面通知 — 背景回覆完成時仍會顯示未讀圓點",
   "session.unreadAria": "未讀 — 背景回合已完成",
   "session.planPendingAria": "計劃待你審閱",
+  "session.permissionPending": "需要授權",
   "session.clearUnread": "標為已讀",
   "session.markUnread": "標為未讀",
   "session.clearAllUnread": "清除全部未讀",

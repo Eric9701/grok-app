@@ -94,6 +94,7 @@ export const koChat = {
   "message.regenerateSameModel": "같은 모델",
   "message.regeneratePickModel": "모델로 다시 생성…",
   "chat.thinking": "생각 중…",
+  "chat.waitingPermission": "권한 대기 중 — 아래 카드에서 허용 또는 거절하세요",
   "chat.thinkingLabel": "생각",
   "chat.thinkingFor": "{duration} 동안 생각함",
   "chat.waitingFirstToken": "첫 응답을 기다리는 중…",

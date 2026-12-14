@@ -94,6 +94,7 @@ export const ukChat = {
   "message.regenerateSameModel": "Та сама модель",
   "message.regeneratePickModel": "Згенерувати знову з моделлю…",
   "chat.thinking": "Міркує…",
+  "chat.waitingPermission": "Очікування дозволу — дозвольте або відхиліть карткою нижче",
   "chat.thinkingLabel": "Міркування",
   "chat.thinkingFor": "Міркував {duration}",
   "chat.waitingFirstToken": "Досі чекаємо першу відповідь…",

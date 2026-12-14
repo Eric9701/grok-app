@@ -235,6 +235,8 @@ export const filCore = {
   "a11y.composerInput": "Composer ng mensahe",
   "a11y.resourcesPane": "Mga file ng proyekto",
   "perm.title": "Pahintulot",
+  "perm.restoring": "Ibinabalik ang kahilingan ng pahintulot…",
+  "perm.retryRestore": "Subukan muli",
   "perm.allowOnce": "Payagan minsan",
   "perm.allowSession": "Payagan sa session na ito",
   "perm.deny": "Tanggihan",

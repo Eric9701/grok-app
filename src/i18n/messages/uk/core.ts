@@ -235,6 +235,8 @@ export const ukCore = {
   "a11y.composerInput": "Поле введення повідомлення",
   "a11y.resourcesPane": "Файли проєкту",
   "perm.title": "Дозвіл",
+  "perm.restoring": "Відновлюємо запит на дозвіл…",
+  "perm.retryRestore": "Повторити",
   "perm.allowOnce": "Дозволити один раз",
   "perm.allowSession": "Дозволити на цю сесію",
   "perm.deny": "Відхилити",

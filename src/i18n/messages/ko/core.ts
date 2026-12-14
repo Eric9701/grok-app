@@ -235,6 +235,8 @@ export const koCore = {
   "a11y.composerInput": "메시지 작성기",
   "a11y.resourcesPane": "프로젝트 파일",
   "perm.title": "권한",
+  "perm.restoring": "권한 요청을 복원하는 중…",
+  "perm.retryRestore": "다시 시도",
   "perm.allowOnce": "한 번만 허용",
   "perm.allowSession": "이 세션 동안 허용",
   "perm.deny": "거부",

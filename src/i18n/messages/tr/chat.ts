@@ -94,6 +94,7 @@ export const trChat = {
   "message.regenerateSameModel": "Aynı model",
   "message.regeneratePickModel": "Başka modelle yeniden oluştur…",
   "chat.thinking": "Düşünüyor…",
+  "chat.waitingPermission": "İzin bekleniyor — aşağıdaki karttan izin verin veya reddedin",
   "chat.thinkingLabel": "Düşünüyor",
   "chat.thinkingFor": "{duration} süredir düşünüyor",
   "chat.waitingFirstToken": "İlk yanıt hâlâ bekleniyor…",

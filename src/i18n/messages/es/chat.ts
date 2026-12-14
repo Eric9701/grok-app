@@ -94,6 +94,7 @@ export const esChat = {
   "message.regenerateSameModel": "Mismo modelo",
   "message.regeneratePickModel": "Regenerar con modelo…",
   "chat.thinking": "Pensando…",
+  "chat.waitingPermission": "Esperando permiso — usa la tarjeta de abajo para permitir o denegar",
   "chat.thinkingLabel": "Pensando",
   "chat.thinkingFor": "Pensando durante {duration}",
   "chat.waitingFirstToken": "Aún esperando la primera respuesta…",

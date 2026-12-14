@@ -7,6 +7,7 @@ import {
   markSawModelOutput,
   markSawToolActivity,
   mergeTurnProgressFromMessages,
+  permissionPendingSessionIds,
   projectHostIntoLiveMap,
   resumeStateForSession,
   settleStoppedSessionInLiveMap,
@@ -45,6 +46,9 @@ describe("sessionLiveStore", () => {
     expect(busy.has("b")).toBe(true);
     expect(busy.has("c")).toBe(false);
     expect(isSessionLiveBusy(map, "a")).toBe(true);
+    const waiting = permissionPendingSessionIds(map);
+    expect(waiting.has("b")).toBe(true);
+    expect(waiting.has("a")).toBe(false);
   });
 
   it("clears live tool when host leaves streaming", () => {

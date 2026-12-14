@@ -20,6 +20,7 @@ afterEach(cleanup);
 const labels: SidebarSessionRowLabels = {
   unreadAria: "Unread",
   planPendingAria: "Plan awaiting review",
+  permissionPending: "Needs permission",
   pinned: "Pinned",
   muted: "Muted",
   noteAria: "Note",

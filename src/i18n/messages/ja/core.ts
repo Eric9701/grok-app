@@ -235,6 +235,8 @@ export const jaCore = {
   "a11y.composerInput": "メッセージ入力",
   "a11y.resourcesPane": "プロジェクトファイル",
   "perm.title": "許可",
+  "perm.restoring": "許可リクエストを復元しています…",
+  "perm.retryRestore": "再試行",
   "perm.allowOnce": "今回だけ許可",
   "perm.allowSession": "このセッション中は許可",
   "perm.deny": "拒否",

@@ -60,6 +60,15 @@ export function useLiveMapBusyIds(): Set<string> {
   }, [meta.busyKey]);
 }
 
+/** Sessions waiting on a permission card — sidebar badge, not the spinner. */
+export function useLiveMapPermissionIds(): Set<string> {
+  const meta = useLiveMapBusyMeta();
+  return useMemo(() => {
+    if (!meta.permissionKey) return new Set<string>();
+    return new Set(meta.permissionKey.split("\0").filter(Boolean));
+  }, [meta.permissionKey]);
+}
+
 export function useLiveMapActions() {
   const setLiveMap = useCallback(
     (next: SessionLiveMap | ((prev: SessionLiveMap) => SessionLiveMap)) => {

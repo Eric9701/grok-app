@@ -247,6 +247,38 @@ fn unanswerable_permission_closes_the_gate_and_unblocks_the_composer() {
 }
 
 #[test]
+fn policy_upgrade_auto_allows_a_pending_edit_and_keeps_a_shell_card() {
+    // T-36: switching ask → always_approve while a write card is up must
+    // release it. AcceptEdits releases edits only; a shell card stays.
+    let cache = SessionAllowCache::default();
+    let root = std::path::Path::new("/proj");
+    assert!(SessionManager::policy_upgrade_auto_allows(
+        PermissionPolicy::AlwaysApprove,
+        &cache,
+        "search_replace",
+        Some(root),
+    ));
+    assert!(SessionManager::policy_upgrade_auto_allows(
+        PermissionPolicy::AcceptEdits,
+        &cache,
+        "search_replace",
+        Some(root),
+    ));
+    assert!(!SessionManager::policy_upgrade_auto_allows(
+        PermissionPolicy::AcceptEdits,
+        &cache,
+        "run_terminal_command",
+        Some(root),
+    ));
+    assert!(!SessionManager::policy_upgrade_auto_allows(
+        PermissionPolicy::Ask,
+        &cache,
+        "search_replace",
+        Some(root),
+    ));
+}
+
+#[test]
 fn finished_tool_drops_matching_permission() {
     let mut s = sample_live_for_empty_run("", "", 0, "agent");
     s.fsm.await_permission().expect("streaming → awaiting");

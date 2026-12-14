@@ -94,6 +94,7 @@ export const jaChat = {
   "message.regenerateSameModel": "同じモデル",
   "message.regeneratePickModel": "モデルを選んで再生成…",
   "chat.thinking": "考え中…",
+  "chat.waitingPermission": "許可待ち — 下のカードで許可または拒否してください",
   "chat.thinkingLabel": "思考",
   "chat.thinkingFor": "{duration} 考え中",
   "chat.waitingFirstToken": "最初の応答を待っています…",

@@ -8,6 +8,7 @@ export const koSession = {
   "session.muted": "데스크톱 알림이 음소거됨 — 백그라운드 응답이 끝나면 읽지 않음 점은 그대로 표시됩니다",
   "session.unreadAria": "읽지 않음 — 백그라운드에서 응답이 끝났습니다",
   "session.planPendingAria": "검토 대기 중인 계획",
+  "session.permissionPending": "권한 필요",
   "session.clearUnread": "읽음으로 표시",
   "session.markUnread": "읽지 않음으로 표시",
   "session.clearAllUnread": "모든 읽지 않음 지우기",

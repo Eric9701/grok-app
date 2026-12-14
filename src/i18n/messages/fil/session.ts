@@ -8,6 +8,7 @@ export const filSession = {
   "session.muted": "Naka-mute ang mga desktop notification — lumalabas pa rin ang mga unread dot kapag natapos ang background na sagot",
   "session.unreadAria": "Hindi pa nababasa — natapos ang sagot sa background",
   "session.planPendingAria": "Naghihintay ng iyong pagsusuri ang plano",
+  "session.permissionPending": "Kailangan ng pahintulot",
   "session.clearUnread": "Markahan na nabasa",
   "session.markUnread": "Markahan na hindi pa nababasa",
   "session.clearAllUnread": "I-clear lahat ng hindi pa nababasa",

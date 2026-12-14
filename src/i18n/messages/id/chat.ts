@@ -94,6 +94,7 @@ export const idChat = {
   "message.regenerateSameModel": "Model yang sama",
   "message.regeneratePickModel": "Hasilkan ulang dengan model…",
   "chat.thinking": "Berpikir…",
+  "chat.waitingPermission": "Menunggu izin — gunakan kartu di bawah untuk mengizinkan atau menolak",
   "chat.thinkingLabel": "Berpikir",
   "chat.thinkingFor": "Berpikir selama {duration}",
   "chat.waitingFirstToken": "Masih menunggu balasan pertama…",

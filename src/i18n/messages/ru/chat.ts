@@ -94,6 +94,7 @@ export const ruChat = {
   "message.regenerateSameModel": "Та же модель",
   "message.regeneratePickModel": "Сгенерировать другой моделью…",
   "chat.thinking": "Размышляет…",
+  "chat.waitingPermission": "Ожидание разрешения — разрешите или отклоните карточкой ниже",
   "chat.thinkingLabel": "Размышление",
   "chat.thinkingFor": "Размышляет {duration}",
   "chat.waitingFirstToken": "Всё ещё ждём первый ответ…",

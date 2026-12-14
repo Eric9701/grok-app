@@ -25,6 +25,7 @@ import {
   IconPin,
   IconPinOff,
   IconPlan,
+  IconShield,
 } from "@/components/icons";
 import { Spinner } from "@/components/ui/spinner";
 import { Tip } from "@/components/ui/tooltip";
@@ -55,6 +56,8 @@ export type SidebarSessionRowLabels = {
   unreadAria: string;
   /** Plan review / re-park pending — decorative only. */
   planPendingAria: string;
+  /** Waiting on a permission card — distinct from the working spinner. */
+  permissionPending: string;
   pinned: string;
   muted: string;
   noteAria: string;
@@ -75,6 +78,8 @@ export type SidebarSessionRowProps = {
   variant: "project" | "orphan";
   active: boolean;
   working: boolean;
+  /** Needs a permission decision. Primary visual beats the working spinner. */
+  permissionPending?: boolean;
   unread: boolean;
   /**
    * Plan awaiting user approve / re-park. Pure badge — does not change row
@@ -115,6 +120,7 @@ function SidebarSessionRowInner({
   variant,
   active,
   working,
+  permissionPending = false,
   unread,
   planPending = false,
   checked,
@@ -147,7 +153,8 @@ function SidebarSessionRowInner({
     (variant === "orphan" ? "tree-l3 tree-l3--orphan" : "tree-l3") +
     (active ? " tree-l3--active" : "") +
     (variant === "project" && session.archived ? " tree-l3--archived" : "") +
-    (working ? " tree-l3--working" : "") +
+    (working && !permissionPending ? " tree-l3--working" : "") +
+    (permissionPending ? " tree-l3--permission-pending" : "") +
     (unread ? " tree-l3--unread" : "") +
     (planPending ? " tree-l3--plan-pending" : "") +
     (selectMode ? " tree-l3--select-mode" : "") +
@@ -302,7 +309,16 @@ function SidebarSessionRowInner({
             <IconPlan size={12} aria-hidden />
           </span>
         ) : null}
-        {working ? (
+        {permissionPending ? (
+          <span
+            className="tree-l3__permission-pending"
+            title={labels.permissionPending}
+            aria-label={labels.permissionPending}
+            data-testid="sidebar-session-permission-pending"
+          >
+            <IconShield size={12} aria-hidden />
+          </span>
+        ) : working ? (
           <span
             className="tree-l3__kind"
             title={labels.working}
@@ -472,6 +488,7 @@ function sidebarSessionRowPropsEqual(
     prev.variant === next.variant &&
     prev.active === next.active &&
     prev.working === next.working &&
+    prev.permissionPending === next.permissionPending &&
     prev.unread === next.unread &&
     prev.planPending === next.planPending &&
     prev.checked === next.checked &&

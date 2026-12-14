@@ -8,6 +8,7 @@ export const deSession = {
   "session.muted": "Desktop-Benachrichtigungen stumm — Ungelesen-Punkte erscheinen weiter, wenn eine Hintergrundantwort fertig ist",
   "session.unreadAria": "Ungelesen — Antwort im Hintergrund fertig",
   "session.planPendingAria": "Plan wartet auf deine Prüfung",
+  "session.permissionPending": "Freigabe nötig",
   "session.clearUnread": "Als gelesen markieren",
   "session.markUnread": "Als ungelesen markieren",
   "session.clearAllUnread": "Alle Ungelesen leeren",
