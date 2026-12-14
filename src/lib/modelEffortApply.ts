@@ -1,3 +1,5 @@
+import type { MessageKey } from "@/i18n";
+
 /**
  * Model / effort mid-session apply-path honesty.
  *
@@ -167,7 +169,7 @@ export function buildApplyFooterNote(input: {
 /** Message key for a classified model/effort apply error. */
 export function modelEffortErrorMessageKey(
   kind: ModelEffortErrorKind,
-): string {
+): MessageKey {
   switch (kind) {
     case "set_model_failed":
       return "composer.apply.error.setModelFailed";
@@ -192,7 +194,7 @@ export function modelEffortErrorMessageKey(
  */
 export function composerPrefsApplyWarningMessageKey(
   warning: string | null | undefined,
-): string | null {
+): MessageKey | null {
   const text = warning?.trim();
   if (!text) return null;
   const kind = classifyModelEffortError(text);
