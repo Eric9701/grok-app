@@ -242,6 +242,7 @@ export const zhTWCore = {
   "perm.hintSession": "本對話內同類操作不再詢問。",
   "perm.hintDeny": "阻止本次操作並告知 Agent。",
   "perm.autoDenyCountdown": "{seconds} 秒後自動拒絕",
+  "perm.expiredClosed": "授權已逾時或已取消，提示已關閉。",
   "askUser.title": "Agent 提問",
   "askUser.submit": "提交",
   "askUser.cancel": "略過",

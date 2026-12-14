@@ -242,6 +242,7 @@ export const idCore = {
   "perm.hintSession": "Izinkan tindakan serupa selama sisa obrolan ini.",
   "perm.hintDeny": "Blokir tindakan ini dan beri tahu agen.",
   "perm.autoDenyCountdown": "Penolakan otomatis dalam {seconds} d",
+  "perm.expiredClosed": "Permintaan izin habis waktu atau dibatalkan, jadi dialog ditutup.",
   "askUser.title": "Pertanyaan agen",
   "askUser.submit": "Kirim",
   "askUser.cancel": "Tutup",

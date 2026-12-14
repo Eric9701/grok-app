@@ -242,6 +242,7 @@ export const deCore = {
   "perm.hintSession": "Ähnliche Aktionen für den Rest dieses Chats erlauben.",
   "perm.hintDeny": "Diese Aktion blockieren und dem Agenten mitteilen.",
   "perm.autoDenyCountdown": "Automatische Ablehnung in {seconds} s",
+  "perm.expiredClosed": "Die Freigabeanfrage ist abgelaufen oder wurde abgebrochen. Der Dialog wurde geschlossen.",
   "askUser.title": "Frage des Agenten",
   "askUser.submit": "Senden",
   "askUser.cancel": "Ausblenden",

@@ -242,6 +242,7 @@ export const ruCore = {
   "perm.hintSession": "Разрешить похожие действия до конца этого чата.",
   "perm.hintDeny": "Запретить это действие и сообщить агенту.",
   "perm.autoDenyCountdown": "Автозапрет через {seconds} с",
+  "perm.expiredClosed": "Запрос разрешения истёк или отменён, поэтому окно закрыто.",
   "askUser.title": "Вопрос агента",
   "askUser.submit": "Отправить",
   "askUser.cancel": "Закрыть",

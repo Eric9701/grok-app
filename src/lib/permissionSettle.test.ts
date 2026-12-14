@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  classifyPermissionResolveFailure,
   parkedPermissionAfterSettle,
+  permissionBarAfterAction,
   shouldClearPermissionGate,
+  shouldDismissPermissionOnFailure,
   visiblePermissionAfterSettle,
 } from "./permissionSettle";
 
@@ -79,5 +82,63 @@ describe("visiblePermissionAfterSettle", () => {
     expect(visiblePermissionAfterSettle(other, card(7, "s1"), null)).toEqual(
       other,
     );
+  });
+});
+
+describe("permission bar close policy", () => {
+  it("closes after a delivered allow, deny, or timeout", () => {
+    for (const action of ["allow", "deny", "timeout"] as const) {
+      expect(
+        permissionBarAfterAction({ action, delivered: true }),
+      ).toBe("closed");
+    }
+  });
+
+  it("closes when the request already timed out or was cancelled", () => {
+    const expired = [
+      "PERMISSION_GATE_GONE",
+      "no pending permission on this chat — request expired or was cancelled",
+      "agent process is no longer running; permission request expired — reopen the chat",
+      "no agent process for this chat; permission request expired",
+      "stale permission request — this approval no longer matches the pending gate",
+    ];
+    for (const errorMessage of expired) {
+      expect(shouldDismissPermissionOnFailure(
+        classifyPermissionResolveFailure(errorMessage),
+      )).toBe(true);
+      expect(
+        permissionBarAfterAction({
+          action: "allow",
+          delivered: false,
+          errorMessage,
+        }),
+      ).toBe("closed");
+    }
+  });
+
+  it("closes on deny or timeout even when delivery fails", () => {
+    const wedged = "stdin write timeout after 8s (agent may be wedged)";
+    expect(classifyPermissionResolveFailure(wedged)).toBe("retryable");
+    expect(
+      permissionBarAfterAction({
+        action: "deny",
+        delivered: false,
+        errorMessage: wedged,
+      }),
+    ).toBe("closed");
+    expect(
+      permissionBarAfterAction({
+        action: "timeout",
+        delivered: false,
+        errorMessage: wedged,
+      }),
+    ).toBe("closed");
+    expect(
+      permissionBarAfterAction({
+        action: "allow",
+        delivered: false,
+        errorMessage: wedged,
+      }),
+    ).toBe("open");
   });
 });

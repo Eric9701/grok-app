@@ -101,6 +101,27 @@ export function registerGateAndMetaSubscriptions(
             }
           }),
         );
+        // Tool already finished (CLI timeout / failure) — drop only that card.
+       track(
+          listenWithRetry<{ sessionId?: string; rpcId?: number }>(
+            "session://permission_cleared",
+            (p) => {
+              if (isCancelled() || !p?.sessionId) return;
+              const sid = p.sessionId;
+              const rpc = p.rpcId;
+              const parked = c.pendingPermBySessionRef.current.get(sid);
+              if (!parked || rpc == null || parked.rpcId === rpc) {
+                c.pendingPermBySessionRef.current.delete(sid);
+              }
+              if (sid !== c.viewingSessionIdRef.current) return;
+              c.setPerm((cur) => {
+                if (!cur || cur.sessionId !== sid) return cur;
+                if (rpc != null && cur.rpcId !== rpc) return cur;
+                return null;
+              });
+            },
+          ),
+        );
        track(
           listenWithRetry<AskUserPayload>("session://ask_user", (p) => {
             if (isCancelled()) return;

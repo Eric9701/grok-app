@@ -214,6 +214,65 @@ fn pending_permission_recovers_card_until_invalidated() {
 }
 
 #[test]
+fn unanswerable_permission_closes_the_gate_and_unblocks_the_composer() {
+    let mgr = SessionManager::new();
+    let mut s = sample_live_for_empty_run("", "", 0, "agent");
+    s.fsm.await_permission().expect("streaming → awaiting");
+    s.pending_permission_rpc_id = Some(7);
+    s.pending_permission_ui = Some(UiPermissionRequest {
+        rpc_id: 7,
+        session_id: "session-1".into(),
+        tool_call_id: "tc-1".into(),
+        tool_name: "run_terminal_command".into(),
+        title: "Run command".into(),
+        preview: "sed".into(),
+        scope_key: "shell:sed".into(),
+        options: serde_json::json!([]),
+    });
+    *mgr.inner.lock() = Some(s);
+
+    // A newer card must survive a click aimed at the expired one.
+    assert!(!mgr.release_unanswerable_permission_gate("session-1", Some(9)));
+    assert_eq!(
+        mgr.pending_permission(Some("session-1".into()))
+            .expect("newer card")
+            .rpc_id,
+        7
+    );
+    assert_eq!(mgr.snapshot().state, SessionState::AwaitingPermission);
+
+    assert!(mgr.release_unanswerable_permission_gate("session-1", Some(7)));
+    assert!(mgr.pending_permission(Some("session-1".into())).is_none());
+    assert_eq!(mgr.snapshot().state, SessionState::Ready);
+}
+
+#[test]
+fn finished_tool_drops_matching_permission() {
+    let mut s = sample_live_for_empty_run("", "", 0, "agent");
+    s.fsm.await_permission().expect("streaming → awaiting");
+    s.pending_permission_rpc_id = Some(4);
+    s.pending_permission_ui = Some(UiPermissionRequest {
+        rpc_id: 4,
+        session_id: "session-1".into(),
+        tool_call_id: "tc-sed".into(),
+        tool_name: "run_terminal_command".into(),
+        title: "Execute sed".into(),
+        preview: "sed".into(),
+        scope_key: "shell:sed".into(),
+        options: serde_json::json!([]),
+    });
+    assert!(SessionManager::take_finished_tool_permission(&mut s, "tc-other", "failed").is_none());
+    assert_eq!(s.pending_permission_rpc_id, Some(4));
+    assert_eq!(
+        SessionManager::take_finished_tool_permission(&mut s, "tc-sed", "failed"),
+        Some(4)
+    );
+    assert!(s.pending_permission_rpc_id.is_none());
+    assert!(s.pending_permission_ui.is_none());
+    assert_eq!(s.fsm.state(), SessionState::Streaming);
+}
+
+#[test]
 fn pending_ask_user_recovers_questionnaire_until_invalidated() {
     // Same one-shot recovery as the approval bar, and more urgent: the agent
     // blocks on the `_x.ai/ask_user_question` reverse RPC and the stall

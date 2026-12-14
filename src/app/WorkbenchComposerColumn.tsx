@@ -206,7 +206,7 @@ export type WorkbenchComposerColumnProps = {
   requestClearComposerDraft: () => void;
   requestClearSendQueue: () => void;
   resizingSidebar: boolean;
-  resolvePermission: (p: PermissionPayload, decision: "allow_once" | "allow_session" | "deny", optionId: string) => Promise<void>;
+  resolvePermission: (p: PermissionPayload, decision: "allow_once" | "allow_session" | "deny" | "cancel", optionId: string) => Promise<void>;
   resolveSlashDescription: (item: SlashItem) => string;
   resolveSlashTitle: (item: SlashItem) => string;
   send: () => Promise<void>;
@@ -596,9 +596,28 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                   <pre className="perm-bar__preview">{previewText}</pre>
                 ) : null}
                 {permError ? (
-                  <p className="perm-bar__error" role="alert">
-                    {permError}
-                  </p>
+                  <div className="perm-bar__error" role="alert">
+                    <p>{permError}</p>
+                    <button
+                      type="button"
+                      className="perm-bar__btn perm-bar__btn--deny"
+                      disabled={permBusy}
+                      onClick={() => {
+                        if (permBusy) return;
+                        setPermBusy(true);
+                        setPermError(null);
+                        void Promise.resolve(
+                          resolvePermission(perm, "cancel", "reject-once"),
+                        )
+                          .catch((e: unknown) => {
+                            setPermError(String(e));
+                          })
+                          .finally(() => setPermBusy(false));
+                      }}
+                    >
+                      {tr("common.close")}
+                    </button>
+                  </div>
                 ) : null}
                 <div className="perm-bar__actions" role="group">
                   {mapPermissionButtons(
@@ -633,13 +652,28 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                         if (permBusy) return;
                         setPermBusy(true);
                         setPermError(null);
+                        const finish = () => setPermBusy(false);
                         void Promise.resolve(
                           resolvePermission(perm, btn.decision, btn.optionId),
                         )
+                          .then(() => finish())
                           .catch((e: unknown) => {
-                            setPermError(String(e));
-                          })
-                          .finally(() => setPermBusy(false));
+                            // Allow stays retryable. Deny must still close:
+                            // after a timeout the reject RPC often cannot be
+                            // delivered, and leaving the card up blocks the chat.
+                            if (btn.decision !== "deny") {
+                              setPermError(String(e));
+                              finish();
+                              return;
+                            }
+                            void Promise.resolve(
+                              resolvePermission(perm, "cancel", btn.optionId),
+                            )
+                              .catch((err: unknown) => {
+                                setPermError(String(err));
+                              })
+                              .finally(finish);
+                          });
                       }}
                     >
                       {btn.label}

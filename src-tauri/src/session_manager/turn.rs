@@ -1062,9 +1062,9 @@ impl SessionManager {
                     "session://permissions_invalidated",
                     serde_json::json!({
                         "reason": "user_stop",
-                        "gates": [{
+                        "sessions": [{
                             "sessionId": target,
-                            "rpcId": id,
+                            "permissionRpcId": id,
                         }],
                     }),
                 );

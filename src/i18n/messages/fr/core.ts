@@ -242,6 +242,7 @@ export const frCore = {
   "perm.hintSession": "Autoriser les actions similaires jusqu’à la fin de cette conversation.",
   "perm.hintDeny": "Bloquer cette action et en informer l’agent.",
   "perm.autoDenyCountdown": "Refus automatique dans {seconds} s",
+  "perm.expiredClosed": "La demande d’autorisation a expiré ou a été annulée. L’invite a été fermée.",
   "askUser.title": "Question de l’agent",
   "askUser.submit": "Envoyer",
   "askUser.cancel": "Masquer",

@@ -513,6 +513,13 @@ impl SessionManager {
         s.deferred_prompt_complete = None;
         s.pending_plan_rpc_id = None;
         s.pending_ask_user_rpc_id = None;
+        // A failed turn (prompt timeout included) can no longer be approved.
+        // Leaving the permission card up blocked the composer after the
+        // "this turn timed out" row.
+        s.pending_permission_rpc_id = None;
+        s.pending_permission_options = None;
+        s.pending_permission_tool_name = None;
+        s.pending_permission_ui = None;
         s.pending_stream_emit = None;
         s.journal_throttle.reset();
         s.last_stall_emit = None;

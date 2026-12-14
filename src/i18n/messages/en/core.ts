@@ -242,6 +242,7 @@ export const enCore = {
   "perm.hintSession": "Allow similar actions for the rest of this chat.",
   "perm.hintDeny": "Block this action and tell the agent.",
   "perm.autoDenyCountdown": "Auto-deny in {seconds}s",
+  "perm.expiredClosed": "This permission request timed out or was cancelled, so the prompt was closed.",
   "askUser.title": "Agent question",
   "askUser.submit": "Submit",
   "askUser.cancel": "Dismiss",

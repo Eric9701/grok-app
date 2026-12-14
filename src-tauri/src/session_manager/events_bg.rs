@@ -431,6 +431,7 @@ impl SessionManager {
                     open_changed,
                     already_terminal,
                     journal_job,
+                    cleared_perm,
                 ) = {
                     let mut bg = self.background.lock();
                     if let Some(s) = bg.get_mut(app_session_id) {
@@ -453,6 +454,8 @@ impl SessionManager {
                             false
                         };
                         s.tools_this_turn = s.tools_this_turn.saturating_add(1);
+                        let cleared_perm =
+                            Self::take_finished_tool_permission(s, &tool_call_id, &status);
                         let finished = Self::try_finish_deferred_prompt_complete(
                             s,
                             Some(&mut pending_emits),
@@ -506,11 +509,37 @@ impl SessionManager {
                             open_changed,
                             already_terminal,
                             journal_job,
+                            cleared_perm,
                         )
                     } else {
                         return;
                     }
                 };
+                if let Some(rpc_id) = cleared_perm {
+                    let _ = app.emit(
+                        "session://permission_cleared",
+                        serde_json::json!({
+                            "sessionId": app_sid,
+                            "rpcId": rpc_id,
+                        }),
+                    );
+                    if !finished {
+                        Self::emit_runtime(
+                            app,
+                            &SessionSnapshot {
+                                session_id: Some(app_sid.clone()),
+                                agent_session_id: None,
+                                state: SessionState::Streaming,
+                                last_error: None,
+                                streaming_message_id: None,
+                                backend: Self::backend_name(),
+                                model_id: None,
+                                project_path: None,
+                                title: String::new(),
+                            },
+                        );
+                    }
+                }
                 Self::emit_stream_payloads(app, pending_emits);
                 Self::commit_session_persists(Some(app), pending_persists);
                 if let Some(job) = journal_job {

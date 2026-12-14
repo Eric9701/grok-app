@@ -725,7 +725,7 @@ impl SessionManager {
 
                 let mut pending_emits = Vec::new();
                 let mut pending_persists = Vec::new();
-                let (app_sid, project_path, empty_run, open_changed, already_terminal) = {
+                let (app_sid, project_path, empty_run, open_changed, already_terminal, cleared_perm) = {
                     let mut guard = self.inner.lock();
                     if let Some(s) = guard.as_mut() {
                         // Tool events count as progress so long tools never false-stall (I06).
@@ -741,6 +741,11 @@ impl SessionManager {
                             false
                         };
                         s.tools_this_turn = s.tools_this_turn.saturating_add(1);
+                        // CLI timeout / failure finishes the tool without an
+                        // answer. Drop the bar before deferred turn-complete
+                        // so AwaitingPermission cannot pin the composer.
+                        let cleared_perm =
+                            Self::take_finished_tool_permission(s, &tool_call_id, &status);
                         // Tools settled → apply deferred prompt_complete if any (#52).
                         let finished = Self::try_finish_deferred_prompt_complete(
                             s,
@@ -753,11 +758,24 @@ impl SessionManager {
                             finished,
                             open_changed,
                             already_terminal,
+                            cleared_perm,
                         )
                     } else {
-                        (String::new(), None, None, false, false)
+                        (String::new(), None, None, false, false, None)
                     }
                 };
+                if let Some(rpc_id) = cleared_perm {
+                    if !app_sid.is_empty() {
+                        let _ = app.emit(
+                            "session://permission_cleared",
+                            serde_json::json!({
+                                "sessionId": app_sid,
+                                "rpcId": rpc_id,
+                            }),
+                        );
+                        Self::emit_state(app, &self.snapshot());
+                    }
+                }
                 Self::emit_stream_payloads(app, pending_emits);
                 Self::commit_session_persists(Some(app), pending_persists);
                 Self::emit_empty_run_if_any(app, empty_run.clone().flatten());

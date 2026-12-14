@@ -242,6 +242,7 @@ export const jaCore = {
   "perm.hintSession": "このチャットの間、同種の操作を許可します。",
   "perm.hintDeny": "この操作をブロックし、エージェントに伝えます。",
   "perm.autoDenyCountdown": "{seconds} 秒後に自動で拒否",
+  "perm.expiredClosed": "権限リクエストはタイムアウトまたはキャンセルされたため、閉じました。",
   "askUser.title": "エージェントからの質問",
   "askUser.submit": "送信",
   "askUser.cancel": "閉じる",

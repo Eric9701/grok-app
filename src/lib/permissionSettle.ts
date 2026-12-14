@@ -54,3 +54,59 @@ export function visiblePermissionAfterSettle<
   if (current.rpcId === settled.rpcId) return null;
   return current;
 }
+
+/**
+ * Why a `session_resolve_permission` failure happened.
+ *
+ * `gone` — the request already timed out, was cancelled, or the agent is
+ * dead. The bar must close.
+ * `stale` — this card is not the live request. Drop it and restore whatever
+ * the host still has.
+ * `retryable` — the answer may still be deliverable (stdin timeout, etc.).
+ */
+export type PermissionResolveFailure = "gone" | "stale" | "retryable";
+
+/** Host token: the gate was released because it can no longer be answered. */
+export const PERMISSION_GATE_GONE = "PERMISSION_GATE_GONE";
+
+export function classifyPermissionResolveFailure(
+  message: string,
+): PermissionResolveFailure {
+  const m = message.toLowerCase();
+  if (m.includes(PERMISSION_GATE_GONE.toLowerCase())) return "gone";
+  if (m.includes("stale permission")) return "stale";
+  if (
+    m.includes("no pending permission") ||
+    m.includes("request expired") ||
+    m.includes("was cancelled") ||
+    m.includes("was canceled") ||
+    m.includes("no longer running") ||
+    m.includes("no agent process")
+  ) {
+    return "gone";
+  }
+  return "retryable";
+}
+
+export function shouldDismissPermissionOnFailure(
+  kind: PermissionResolveFailure,
+): boolean {
+  return kind === "gone" || kind === "stale";
+}
+
+/**
+ * Whether the permission bar is still on screen after an allow / deny /
+ * timeout. Success, an already-dead request, and deny-or-timeout (even when
+ * delivery fails) all close it. A failed Allow stays up so the user can retry.
+ */
+export function permissionBarAfterAction(input: {
+  action: "allow" | "deny" | "timeout";
+  delivered: boolean;
+  errorMessage?: string;
+}): "closed" | "open" {
+  if (input.delivered) return "closed";
+  const kind = classifyPermissionResolveFailure(input.errorMessage ?? "");
+  if (shouldDismissPermissionOnFailure(kind)) return "closed";
+  if (input.action === "deny" || input.action === "timeout") return "closed";
+  return "open";
+}

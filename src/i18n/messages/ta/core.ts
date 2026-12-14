@@ -242,6 +242,7 @@ export const taCore = {
   "perm.hintSession": "இந்த உரையாடலின் மீதி முழுவதும் இதே போன்ற செயல்களை அனுமதி.",
   "perm.hintDeny": "இந்தச் செயலைத் தடுத்து முகவரிடம் தெரிவி.",
   "perm.autoDenyCountdown": "{seconds} வினாடிகளில் தானாக மறுக்கப்படும்",
+  "perm.expiredClosed": "அனுமதி கோரிக்கை நேரம் முடிந்தது அல்லது ரத்து செய்யப்பட்டது, எனவே சாளரம் மூடப்பட்டது.",
   "askUser.title": "முகவரின் கேள்வி",
   "askUser.submit": "அனுப்பு",
   "askUser.cancel": "நிராகரி",

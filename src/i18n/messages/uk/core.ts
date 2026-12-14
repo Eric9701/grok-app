@@ -242,6 +242,7 @@ export const ukCore = {
   "perm.hintSession": "Дозволити подібні дії до кінця цього чату.",
   "perm.hintDeny": "Заблокувати цю дію та повідомити агента.",
   "perm.autoDenyCountdown": "Автовідхилення через {seconds} с",
+  "perm.expiredClosed": "Запит дозволу минув або скасовано, тому вікно закрито.",
   "askUser.title": "Запитання агента",
   "askUser.submit": "Надіслати",
   "askUser.cancel": "Приховати",

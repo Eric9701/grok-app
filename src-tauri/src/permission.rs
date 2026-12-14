@@ -1,5 +1,31 @@
 //! Permission scope_key rules (§17.3) + session allow cache.
 
+/// A finished tool call means the agent is no longer blocked on approval
+/// for that call. The permission bar must close — including when the CLI
+/// times the request out and reports the tool as failed or cancelled.
+pub fn tool_status_ends_permission_wait(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "failed" | "error" | "cancelled" | "canceled"
+    )
+}
+
+/// The permission reverse-RPC can no longer be answered (already finished,
+/// process gone, or the channel closed). A later click must close the bar
+/// instead of leaving it up.
+pub fn permission_reply_unanswerable(err: &str) -> bool {
+    let m = err.to_ascii_lowercase();
+    m.contains("expired")
+        || m.contains("cancelled")
+        || m.contains("canceled")
+        || m.contains("no pending")
+        || m.contains("not found")
+        || m.contains("unknown id")
+        || m.contains("no longer running")
+        || m.contains("channel closed")
+        || m.contains("stdout closed")
+}
+
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -995,6 +1021,34 @@ mod tests {
     #[test]
     fn default_policy_is_ask_not_always() {
         assert_eq!(PermissionPolicy::default(), PermissionPolicy::Ask);
+    }
+
+    #[test]
+    fn terminal_tool_status_ends_permission_wait() {
+        assert!(tool_status_ends_permission_wait("completed"));
+        assert!(tool_status_ends_permission_wait("failed"));
+        assert!(tool_status_ends_permission_wait("error"));
+        assert!(tool_status_ends_permission_wait("cancelled"));
+        assert!(tool_status_ends_permission_wait("canceled"));
+        assert!(!tool_status_ends_permission_wait("in_progress"));
+        assert!(!tool_status_ends_permission_wait("pending"));
+        assert!(!tool_status_ends_permission_wait(""));
+    }
+
+    #[test]
+    fn unanswerable_permission_reply_is_not_a_transient_write_error() {
+        assert!(permission_reply_unanswerable(
+            "no pending permission on this chat — request expired or was cancelled"
+        ));
+        assert!(permission_reply_unanswerable(
+            "agent process is no longer running; permission request expired"
+        ));
+        assert!(permission_reply_unanswerable(
+            "rpc channel closed while waiting"
+        ));
+        assert!(!permission_reply_unanswerable(
+            "stdin write timeout after 8s (agent may be wedged)"
+        ));
     }
 
     #[test]

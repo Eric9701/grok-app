@@ -242,6 +242,7 @@ export const itCore = {
   "perm.hintSession": "Consenti azioni simili per il resto di questa chat.",
   "perm.hintDeny": "Blocca questa azione e comunicalo all’agente.",
   "perm.autoDenyCountdown": "Rifiuto automatico tra {seconds} s",
+  "perm.expiredClosed": "La richiesta di permesso è scaduta o è stata annullata. La finestra è stata chiusa.",
   "askUser.title": "Domanda dell’agente",
   "askUser.submit": "Invia",
   "askUser.cancel": "Ignora",

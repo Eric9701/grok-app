@@ -7,7 +7,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::acp_client::{AcpClient, AskUserOutcome, PermissionOutcome};
-use crate::permission::PermissionPolicy;
+use crate::permission::{permission_reply_unanswerable, PermissionPolicy};
 use crate::process_limits::{normalize_idle_minutes, normalize_max_concurrent};
 use crate::session_fsm::SessionState;
 use crate::store::{self};
@@ -1108,6 +1108,69 @@ impl SessionManager {
         }
     }
 
+    /// Stable token the UI treats as "close the bar" — the request timed out,
+    /// was cancelled, or the agent can no longer accept an answer.
+    pub(crate) const PERMISSION_GATE_GONE: &'static str = "PERMISSION_GATE_GONE";
+
+    /// Drop a permission card that can no longer be answered, and leave
+    /// `AwaitingPermission` when that card was the thing holding the composer.
+    ///
+    /// `rpc_id: Some(other)` does not clear a newer pending request.
+    /// Returns whether this call released the gate.
+    pub(crate) fn release_unanswerable_permission_gate(
+        &self,
+        session_id: &str,
+        rpc_id: Option<u64>,
+    ) -> bool {
+        self.with_session_mut(session_id, |s| {
+            if let (Some(id), Some(cur)) = (rpc_id, s.pending_permission_rpc_id) {
+                if id != cur {
+                    return false;
+                }
+            }
+            s.pending_permission_rpc_id = None;
+            s.pending_permission_options = None;
+            s.pending_permission_tool_name = None;
+            s.pending_permission_ui = None;
+            if s.fsm.state() == SessionState::AwaitingPermission {
+                let _ = s.fsm.end_stream();
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// The tool this permission was raised for already finished (CLI timeout
+    /// deny, failure, or completion). The bar is stale.
+    pub(super) fn take_finished_tool_permission(
+        s: &mut LiveSession,
+        tool_call_id: &str,
+        status: &str,
+    ) -> Option<u64> {
+        if tool_call_id.is_empty()
+            || !crate::permission::tool_status_ends_permission_wait(status)
+        {
+            return None;
+        }
+        let pending_tool = s
+            .pending_permission_ui
+            .as_ref()
+            .map(|u| u.tool_call_id.as_str())
+            .unwrap_or("");
+        if pending_tool != tool_call_id {
+            return None;
+        }
+        let rpc = s.pending_permission_rpc_id?;
+        s.pending_permission_rpc_id = None;
+        s.pending_permission_options = None;
+        s.pending_permission_tool_name = None;
+        s.pending_permission_ui = None;
+        if s.fsm.state() == SessionState::AwaitingPermission {
+            let _ = s.fsm.permission_resolved_continue();
+        }
+        Some(rpc)
+    }
+
     /// Answer a pending tool permission for `session_id` (defaults to live).
     ///
     /// `session_id` comes from `session://permission`; background turns raise
@@ -1130,12 +1193,14 @@ impl SessionManager {
     ) -> Result<SessionSnapshot, String> {
         let target = self.resolve_target_session(session_id)?;
         // Collect ACP + option material only — do **not** mutate FSM / allow_cache
-        // until respond_permission succeeds (failed RPC must leave gate intact).
+        // until the reply is delivered. A request that can no longer be answered
+        // (timeout, cancel, dead agent) is released instead, so the bar can close.
         let scope_to_cache = if decision == "allow_session" || decision == "allow_for_session" {
             scope.filter(|s| !s.trim().is_empty())
         } else {
             None
         };
+        let force_close = decision == "cancel";
         let (acp, project_path, pending_options, tool_name, pending_rpc) = self
             .with_session_mut(&target, |s| {
                 Self::touch_activity_locked(s);
@@ -1163,21 +1228,28 @@ impl SessionManager {
                 )
             })
             .ok_or("no session")?;
+        // A click after timeout must close the bar. Releasing here also leaves
+        // AwaitingPermission so the composer is not stuck behind a dead card.
+        let gone = |this: &Arc<Self>| {
+            this.release_unanswerable_permission_gate(&target, Some(rpc_id));
+            this.emit_for_session(&app, &target);
+            Err(Self::PERMISSION_GATE_GONE.to_string())
+        };
         // Stale / double-click / recycled Approve must not write an arbitrary
-        // rpc_id into a live process (P1-18).
+        // rpc_id into a live process (P1-18). Cancel of a stale card only
+        // tells the UI to drop that card — the newer gate stays.
         match pending_rpc {
             Some(id) if id == rpc_id => {}
+            Some(_) if force_close => {
+                return Err(Self::PERMISSION_GATE_GONE.to_string());
+            }
             Some(_) => {
                 return Err(
                     "stale permission request — this approval no longer matches the pending gate"
                         .into(),
                 );
             }
-            None => {
-                return Err(
-                    "no pending permission on this chat — request expired or was cancelled".into(),
-                );
-            }
+            None => return gone(self),
         }
 
         // Prefer Host-stored options; if empty, accept the UI snapshot so we
@@ -1199,14 +1271,11 @@ impl SessionManager {
         };
 
         let Some(acp) = acp else {
-            return Err("no agent process for this chat; permission request expired".into());
+            return gone(self);
         };
-        // Dead agent after recycle/provider switch: refuse stale UI answers (#524).
+        // Dead agent after recycle/provider switch: the card cannot be answered (#524).
         if !acp.is_alive() {
-            return Err(
-                "agent process is no longer running; permission request expired — reopen the chat"
-                    .into(),
-            );
+            return gone(self);
         }
         let outcome = match decision.as_str() {
             "cancel" => PermissionOutcome::Cancelled,
@@ -1234,7 +1303,14 @@ impl SessionManager {
                 PermissionOutcome::Selected { option_id: wire }
             }
         };
-        acp.respond_permission(rpc_id, outcome).await?;
+        if let Err(e) = acp.respond_permission(rpc_id, outcome).await {
+            // Cancel, or a reply the agent will never accept: close the bar.
+            // A transient stdin timeout on Allow stays retryable.
+            if force_close || permission_reply_unanswerable(&e) {
+                return gone(self);
+            }
+            return Err(e);
+        }
 
         // Success path only: clear pending, cache session-allow, leave AwaitingPermission.
         let mut pending_emits = Vec::new();

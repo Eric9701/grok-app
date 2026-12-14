@@ -242,6 +242,7 @@ export const koCore = {
   "perm.hintSession": "이 대화가 끝날 때까지 비슷한 작업을 허용합니다.",
   "perm.hintDeny": "이 작업을 차단하고 에이전트에 알립니다.",
   "perm.autoDenyCountdown": "{seconds}초 후 자동 거부",
+  "perm.expiredClosed": "권한 요청이 시간 초과되었거나 취소되어 창을 닫았습니다.",
   "askUser.title": "에이전트 질문",
   "askUser.submit": "보내기",
   "askUser.cancel": "닫기",

@@ -83,7 +83,9 @@ import {
   resumeGateClock,
 } from "@/lib/gateClock";
 import {
+  classifyPermissionResolveFailure,
   parkedPermissionAfterSettle,
+  shouldDismissPermissionOnFailure,
   visiblePermissionAfterSettle,
 } from "@/lib/permissionSettle";
 import { WallpaperMediaLayer } from "@/components/WallpaperMediaLayer";
@@ -1711,6 +1713,13 @@ export function AppWorkbench() {
     // The request is settled — its clock must not outlive it.
     dropGateClocks(permRaisedAtRef.current, sessionId);
     dropAskUserClocks(sessionId);
+    // Parked maps are not the visible bar. A turn timeout used to clear only
+    // the map and leave the permission card on screen, where later clicks
+    // could not dismiss it.
+    if (sessionId === viewingSessionIdRef.current) {
+      setPerm((cur) => (cur?.sessionId === sessionId ? null : cur));
+      setAskUser((cur) => (cur?.sessionId === sessionId ? null : cur));
+    }
     const cached = planBySessionRef.current.get(sessionId);
     if (cached && cached.rpcId != null) {
       const next = invalidatePlanGate(cached);
@@ -10934,9 +10943,37 @@ export function AppWorkbench() {
   const resolvePermission = useCallback(
     (
       p: PermissionPayload,
-      decision: "allow_once" | "allow_session" | "deny",
+      decision: "allow_once" | "allow_session" | "deny" | "cancel",
       optionId: string,
     ) => {
+      const settleAnswered = () => {
+        // Only drop the request we just answered. A follow-up
+        // session://permission can land before this IPC returns; clearing
+        // the whole chat here wiped that card and left Needs permission
+        // with nothing to click.
+        const kept = parkedPermissionAfterSettle(
+          pendingPermBySessionRef.current,
+          p.sessionId,
+          p.rpcId,
+        );
+        dropGateClock(
+          permRaisedAtRef.current,
+          gateClockKey(p.sessionId, p.rpcId),
+        );
+        if (viewingSessionIdRef.current !== p.sessionId) return;
+        setPerm((cur) => visiblePermissionAfterSettle(cur, p, kept));
+        if (pendingPermBySessionRef.current.has(p.sessionId)) return;
+        restoreSessionGate(
+          p.sessionId,
+          () => viewingSessionIdRef.current === p.sessionId,
+          {
+            parked: pendingPermBySessionRef,
+            apply: setPerm,
+            pull: api.sessionPendingPermission,
+            enabled: api.isTauri(),
+          },
+        );
+      };
       return api
         .sessionResolvePermission({
           rpcId: p.rpcId,
@@ -10950,32 +10987,7 @@ export function AppWorkbench() {
           toolName: p.toolName,
         })
         .then(() => {
-          // Only drop the request we just answered. A follow-up
-          // session://permission can land before this IPC returns; clearing
-          // the whole chat here wiped that card and left Needs permission
-          // with nothing to click.
-          const kept = parkedPermissionAfterSettle(
-            pendingPermBySessionRef.current,
-            p.sessionId,
-            p.rpcId,
-          );
-          dropGateClock(
-            permRaisedAtRef.current,
-            gateClockKey(p.sessionId, p.rpcId),
-          );
-          if (viewingSessionIdRef.current !== p.sessionId) return;
-          setPerm((cur) => visiblePermissionAfterSettle(cur, p, kept));
-          if (pendingPermBySessionRef.current.has(p.sessionId)) return;
-          restoreSessionGate(
-            p.sessionId,
-            () => viewingSessionIdRef.current === p.sessionId,
-            {
-              parked: pendingPermBySessionRef,
-              apply: setPerm,
-              pull: api.sessionPendingPermission,
-              enabled: api.isTauri(),
-            },
-          );
+          settleAnswered();
         })
         .catch((e) => {
           const code =
@@ -10984,6 +10996,14 @@ export function AppWorkbench() {
               : "";
           const msg =
             code === "UNSUPPORTED" ? tr("mirror.unsupported") : String(e);
+          const failure = classifyPermissionResolveFailure(msg);
+          // Timed out / cancelled / stale: close the card. Leaving it up
+          // blocked every later click (T-34).
+          if (shouldDismissPermissionOnFailure(failure)) {
+            settleAnswered();
+            if (failure === "gone") showToast(tr("perm.expiredClosed"), 4000);
+            return;
+          }
           showToast(msg, 4000);
           throw e instanceof Error ? e : new Error(msg);
         });
@@ -11002,9 +11022,13 @@ export function AppWorkbench() {
         },
         p.toolName,
       ).find((b) => b.decision === "deny");
-      if (!deny) return;
-      void resolvePermission(p, deny.decision, deny.optionId).catch(() => {
-        /* toast already shown */
+      const optionId = deny?.optionId ?? "reject-once";
+      const decision = deny?.decision ?? "cancel";
+      // Timeout / Escape / Deny: if the answer cannot be delivered, cancel
+      // so the card still closes instead of sticking in the timed-out state.
+      void resolvePermission(p, decision, optionId).catch(() => {
+        if (decision === "cancel") return;
+        return resolvePermission(p, "cancel", optionId);
       });
     },
     [resolvePermission, tr],
