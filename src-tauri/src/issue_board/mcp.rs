@@ -154,6 +154,9 @@ pub fn write_claude_config(actor: &str, project_cwd: &str) -> Result<PathBuf, St
     if let Some((name, value)) = crate::wiki::mcp::claude_stdio_server(Some(project_cwd)) {
         servers.insert(name, value);
     }
+    if let Some((name, value)) = crate::remote_im::mcp::claude_stdio_server() {
+        servers.insert(name, value);
+    }
     let body = json!({ "mcpServers": servers });
     fs::write(
         &path,

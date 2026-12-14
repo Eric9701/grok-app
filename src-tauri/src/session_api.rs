@@ -2336,10 +2336,7 @@ fn wiki_library_or_response(
     crate::wiki::agent_default_dir().map_err(|err| bad_request(&err).into_response())
 }
 
-async fn get_wiki_list(
-    State(state): State<HttpState>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn get_wiki_list(State(state): State<HttpState>, headers: HeaderMap) -> impl IntoResponse {
     let library = match wiki_library_or_response(&headers, &state.token) {
         Ok(library) => library,
         Err(resp) => return resp,
@@ -2440,6 +2437,61 @@ async fn delete_pr_watch(
     Json(result).into_response()
 }
 
+#[derive(Debug, Deserialize)]
+struct RemoteImTargetsQuery {
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RemoteImNotifyBody {
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    text: String,
+}
+
+async fn get_remote_im_channels(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !token_ok(&headers, &state.token) {
+        return unauthorized().into_response();
+    }
+    Json(crate::remote_im::notify::http_channels()).into_response()
+}
+
+async fn get_remote_im_targets(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(q): Query<RemoteImTargetsQuery>,
+) -> impl IntoResponse {
+    if !token_ok(&headers, &state.token) {
+        return unauthorized().into_response();
+    }
+    Json(crate::remote_im::notify::http_targets(q.channel.as_deref())).into_response()
+}
+
+async fn post_remote_im_notify(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Json(body): Json<RemoteImNotifyBody>,
+) -> impl IntoResponse {
+    if !token_ok(&headers, &state.token) {
+        return unauthorized().into_response();
+    }
+    if body.text.trim().is_empty() || body.target.trim().is_empty() {
+        return bad_request("target and text are required").into_response();
+    }
+    Json(
+        crate::remote_im::notify::http_send(body.channel.as_deref(), &body.target, &body.text)
+            .await,
+    )
+    .into_response()
+}
+
 pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionApiHandle, String> {
     let token = random_token();
     fanout_persisted_queue(&app);
@@ -2507,6 +2559,9 @@ pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionAp
         .route("/v1/wiki/list", get(get_wiki_list))
         .route("/v1/wiki/search", get(get_wiki_search))
         .route("/v1/wiki/read", get(get_wiki_read))
+        .route("/v1/remote-im/channels", get(get_remote_im_channels))
+        .route("/v1/remote-im/targets", get(get_remote_im_targets))
+        .route("/v1/remote-im/notify", post(post_remote_im_notify))
         .route("/v1/tabularis/events", post(post_tabularis_event))
         .route(
             "/v1/tabularis/bridge/pick-file",

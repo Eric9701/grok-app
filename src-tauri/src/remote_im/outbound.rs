@@ -113,6 +113,32 @@ impl OutboundRouter {
         }
     }
 
+    /// Proactive markdown that is not tied to an inbound reply id.
+    /// Webhook mode has no long-connection push, so it returns an error.
+    pub async fn send_proactive(
+        &self,
+        instance_id: &str,
+        chat_id: &str,
+        chat_type: &str,
+        markdown: &str,
+    ) -> Result<(), String> {
+        let cred = self
+            .creds
+            .read()
+            .get(instance_id)
+            .cloned()
+            .ok_or_else(|| format!("no outbound creds for {instance_id}"))?;
+        if cred.channel != "wecom" {
+            return Err("proactive push is only supported for WeCom".into());
+        }
+        let mode = secret_or_opt(&cred.secrets, &cred.options, "connect_mode")
+            .unwrap_or_else(|| "websocket".into());
+        if let Some(reason) = super::notify::proactive_block_reason(&mode) {
+            return Err(reason.to_string());
+        }
+        super::channels::wecom::send_proactive(instance_id, chat_id, chat_type, markdown).await
+    }
+
     /// Interactive card (Feishu / DingTalk action card / Telegram inline keyboard).
     pub async fn reply_card(
         &self,
@@ -344,6 +370,22 @@ pub fn empty_json() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn webhook_proactive_is_rejected_without_opening_a_socket() {
+        let router = OutboundRouter::new();
+        router.register(
+            "inst",
+            "wecom",
+            HashMap::new(),
+            json!({ "connect_mode": "webhook" }),
+        );
+        let err = router
+            .send_proactive("inst", "chat", "p2p", "hi")
+            .await
+            .unwrap_err();
+        assert!(err.contains("WebSocket"));
+    }
 
     #[test]
     fn register_always_injects_instance_id() {

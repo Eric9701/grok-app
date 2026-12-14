@@ -528,6 +528,10 @@ pub fn app_invoke_handler(
         remote_im::remote_im_save_instance,
         remote_im::remote_im_delete_instance,
         remote_im::remote_im_doctor,
+        remote_im::remote_im_notify_sessions,
+        remote_im::remote_im_notify_forget,
+        remote_im::remote_im_notify_test,
+        remote_im::remote_im_notify_send,
         // ── Wallpaper: remote provider search & media ──
         wallpaper_remote_commands::wallpaper_remote_search,
         wallpaper_remote_commands::wallpaper_remote_search_more,

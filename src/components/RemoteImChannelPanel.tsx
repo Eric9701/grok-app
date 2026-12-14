@@ -45,10 +45,16 @@ import {
 } from "@/lib/remoteIm";
 import type { TestConnectionResult } from "@/lib/remoteIm/bridgeClient";
 import {
+  remoteImDoctor,
   remoteImScanBegin,
   remoteImScanPoll,
   remoteImSaveInstance,
 } from "@/lib/remoteIm/bridgeClient";
+import {
+  readNotifyDraft,
+  WecomNotifySection,
+  type NotifyDraft,
+} from "@/components/remoteIm/WecomNotifySection";
 import {
   RimBadge,
   RimCheck,
@@ -234,6 +240,16 @@ export function RemoteImChannelPanel({
   const [scanError, setScanError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [doctorCopied, setDoctorCopied] = useState(false);
+  const [notifyDraft, setNotifyDraft] = useState<NotifyDraft | null>(() =>
+    channelId === "wecom" ? readNotifyDraft(instance.options) : null,
+  );
+  const [notifyDoctor, setNotifyDoctor] = useState<{
+    lastError?: string | null;
+    minuteUsed?: number;
+    minuteLimit?: number;
+    hourUsed?: number;
+    hourLimit?: number;
+  } | null>(null);
 
   useEffect(() => {
     setValues({ ...instance.options });
@@ -260,7 +276,37 @@ export function RemoteImChannelPanel({
     setShowSecret({});
     setPairPaste("");
     setPairPasteRevealed(false);
+    setNotifyDraft(channelId === "wecom" ? readNotifyDraft(instance.options) : null);
   }, [instance.id, instance, channelId]);
+
+  useEffect(() => {
+    if (!doctorOpen || channelId !== "wecom") return;
+    let cancelled = false;
+    void remoteImDoctor().then((report) => {
+      if (cancelled || !report) return;
+      const notify = report.notify;
+      if (!notify || typeof notify !== "object") {
+        setNotifyDoctor(null);
+        return;
+      }
+      const row = (notify as Record<string, unknown>)[instance.id];
+      if (!row || typeof row !== "object") {
+        setNotifyDoctor(null);
+        return;
+      }
+      const item = row as Record<string, unknown>;
+      setNotifyDoctor({
+        lastError: typeof item.lastError === "string" ? item.lastError : null,
+        minuteUsed: Number(item.minuteUsed ?? 0),
+        minuteLimit: Number(item.minuteLimit ?? 30),
+        hourUsed: Number(item.hourUsed ?? 0),
+        hourLimit: Number(item.hourLimit ?? 1000),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [doctorOpen, channelId, instance.id]);
 
   /**
    * Save + connect. Optional overrides used by scan success (auto-save)
@@ -366,6 +412,18 @@ export function RemoteImChannelPanel({
       // §3.2 / §6.1: group_reply_all is inverse of require @mention (ACL control).
       options.group_reply_all = !acl.requireMention;
       options.require_mention = acl.requireMention;
+      if (channelId === "wecom" && notifyDraft) {
+        options.notify = {
+          mcpEnabled: notifyDraft.mcpEnabled,
+          events: notifyDraft.events,
+          targets: notifyDraft.targets.map((row) => ({
+            chatId: row.chatId,
+            chatType: row.chatType,
+            alias: row.alias,
+            selected: row.selected,
+          })),
+        };
+      }
 
       const nextAcl: AclConfig = {
         ...acl,
@@ -417,6 +475,7 @@ export function RemoteImChannelPanel({
       acl,
       name,
       presenter,
+      notifyDraft,
       onSave,
       t,
     ],
@@ -1616,6 +1675,18 @@ export function RemoteImChannelPanel({
         ) : null}
       </div>
 
+      {channelId === "wecom" ? (
+        <WecomNotifySection
+          instanceId={instance.id}
+          locale={locale}
+          connectMode={String(values.connect_mode ?? "websocket")}
+          linked={bridgeLinked}
+          saved={instance.options}
+          t={t}
+          onChange={setNotifyDraft}
+        />
+      ) : null}
+
       <h3 className="settings-page__h2">{t("settings.remoteIm.doctor")}</h3>
       <div className="settings-card">
         <div className="settings-row">
@@ -1652,6 +1723,25 @@ export function RemoteImChannelPanel({
               <li>
                 status: <code>{instance.status}</code>
               </li>
+              {channelId === "wecom" && notifyDoctor ? (
+                <>
+                  <li>
+                    {t("settings.remoteIm.notify.doctorError")}:{" "}
+                    <code>
+                      {notifyDoctor.lastError ||
+                        t("settings.remoteIm.notify.doctorNone")}
+                    </code>
+                  </li>
+                  <li>
+                    {t("settings.remoteIm.notify.doctorRate", {
+                      minute: notifyDoctor.minuteUsed ?? 0,
+                      minuteLimit: notifyDoctor.minuteLimit ?? 30,
+                      hour: notifyDoctor.hourUsed ?? 0,
+                      hourLimit: notifyDoctor.hourLimit ?? 1000,
+                    })}
+                  </li>
+                </>
+              ) : null}
             </ul>
             <button
               type="button"

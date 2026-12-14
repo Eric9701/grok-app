@@ -15,6 +15,8 @@ mod fixture_http;
 mod grok_agent;
 mod i18n;
 mod inbound_files;
+pub(crate) mod mcp;
+pub(crate) mod notify;
 mod outbound;
 mod pb_frame;
 mod projects;
@@ -319,4 +321,36 @@ pub async fn remote_im_delete_instance(
 #[tauri::command]
 pub fn remote_im_doctor() -> Result<serde_json::Value, String> {
     Ok(bridge::doctor_report())
+}
+
+#[tauri::command]
+pub fn remote_im_notify_sessions(
+    instance_id: String,
+) -> Result<Vec<notify::ListedSession>, String> {
+    Ok(notify::list_sessions(&instance_id))
+}
+
+#[tauri::command]
+pub fn remote_im_notify_forget(instance_id: String, chat_id: String) -> Result<(), String> {
+    notify::forget_session(&instance_id, &chat_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remote_im_notify_test(
+    instance_id: String,
+    targets: Vec<notify::NotifyTarget>,
+) -> Result<Vec<notify::SendOutcome>, String> {
+    notify::send_test(&instance_id, &targets).await
+}
+
+#[tauri::command]
+pub async fn remote_im_notify_send(
+    instance_id: String,
+    chat_id: String,
+    chat_type: String,
+    text: String,
+    files: Vec<String>,
+) -> Result<notify::SendOutcome, String> {
+    notify::send_compose(&instance_id, &chat_id, &chat_type, &text, &files).await
 }

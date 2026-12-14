@@ -456,5 +456,6 @@ pub fn doctor_report() -> serde_json::Value {
             "rateGlobal": super::resilience::RATE_GLOBAL,
             "rateWindowSecs": super::resilience::RATE_WINDOW_SECS,
         },
+        "notify": super::notify::doctor_map(),
     })
 }

@@ -1678,6 +1678,12 @@ impl Engine {
         .await;
 
         if result.cancelled || !active_turn.complete() {
+            if result.cancelled && msg.channel == "wecom" {
+                let instance_id = msg.instance_id.clone();
+                spawn_notify(async move {
+                    super::notify::dispatch_turn(&instance_id, "failed", "cancelled").await;
+                });
+            }
             tracing::info!(scope = %scope, "remote_im: grok turn cancelled");
             return;
         }
@@ -1774,6 +1780,12 @@ impl Engine {
         if msg.channel == "wecom" {
             self.send_wecom_images(msg, &text, &stored_attachments, &work_dir)
                 .await;
+            let instance_id = msg.instance_id.clone();
+            let kind = if is_error { "failed" } else { "completed" };
+            let summary: String = text.chars().take(800).collect();
+            spawn_notify(async move {
+                super::notify::dispatch_turn(&instance_id, kind, &summary).await;
+            });
         }
     }
 
@@ -1889,6 +1901,12 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+}
+
+fn spawn_notify(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(fut);
     }
 }
 

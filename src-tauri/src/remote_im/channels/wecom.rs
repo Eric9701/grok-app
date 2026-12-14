@@ -27,6 +27,81 @@ enum WecomOutbound {
         plan: super::super::wecom_image::ImageUploadPlan,
         done: oneshot::Sender<Result<(), String>>,
     },
+    Proactive {
+        chat_id: String,
+        chat_type: i64,
+        markdown: String,
+        done: oneshot::Sender<Result<(), String>>,
+    },
+    ProactiveMedia {
+        chat_id: String,
+        chat_type: i64,
+        kind: String,
+        plan: super::super::wecom_image::ImageUploadPlan,
+        done: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+struct PendingSend {
+    instance_id: String,
+    done: oneshot::Sender<Result<(), String>>,
+}
+
+static PENDING_SENDS: LazyLock<Mutex<HashMap<String, PendingSend>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn register_pending(instance_id: &str, req_id: &str, done: oneshot::Sender<Result<(), String>>) {
+    if let Ok(mut map) = PENDING_SENDS.lock() {
+        map.insert(
+            req_id.to_string(),
+            PendingSend {
+                instance_id: instance_id.to_string(),
+                done,
+            },
+        );
+    }
+}
+
+fn finish_pending(req_id: &str, result: Result<(), String>) {
+    if let Ok(mut map) = PENDING_SENDS.lock() {
+        if let Some(pending) = map.remove(req_id) {
+            let _ = pending.done.send(result);
+        }
+    }
+}
+
+fn fail_instance_pending(instance_id: &str, err: &str) {
+    let Ok(mut map) = PENDING_SENDS.lock() else {
+        return;
+    };
+    let ids: Vec<String> = map
+        .iter()
+        .filter(|(_, pending)| pending.instance_id == instance_id)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in ids {
+        if let Some(pending) = map.remove(&id) {
+            let _ = pending.done.send(Err(err.to_string()));
+        }
+    }
+}
+
+struct PendingGuard {
+    instance_id: String,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        fail_instance_pending(&self.instance_id, "wecom ws: connection closed");
+    }
+}
+
+pub fn ws_is_live(instance_id: &str) -> bool {
+    WECOM_WS_SINKS
+        .lock()
+        .ok()
+        .and_then(|map| map.get(instance_id).map(|_| ()))
+        .is_some()
 }
 
 struct WecomSinkSlot {
@@ -138,6 +213,42 @@ fn wecom_reply_frame(req_id: &str, stream_id: &str, text: &str) -> Value {
     })
 }
 
+pub(crate) fn chat_type_code(chat_type: &str) -> i64 {
+    if chat_type == "group" || chat_type == "2" {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn wecom_proactive_frame(
+    req_id: &str,
+    chat_id: &str,
+    chat_type: i64,
+    markdown: &str,
+) -> Value {
+    json!({
+        "cmd": "aibot_send_msg",
+        "headers": { "req_id": req_id },
+        "body": {
+            "chatid": chat_id,
+            "chat_type": chat_type,
+            "msgtype": "markdown",
+            "markdown": { "content": markdown }
+        }
+    })
+}
+
+/// `Ok` when the server accepted the proactive frame.
+pub(crate) fn classify_proactive_ack(errcode: i64, errmsg: &str) -> Result<(), String> {
+    if errcode == 0 {
+        return Ok(());
+    }
+    Err(format!("wecom: reach: errcode={errcode} {errmsg}")
+        .trim()
+        .to_string())
+}
+
 fn ws_req_id(v: &Value) -> &str {
     v.pointer("/headers/req_id")
         .or_else(|| v.get("req_id"))
@@ -215,9 +326,21 @@ async fn run_websocket(
     }
 }
 
-struct QueuedImage {
-    callback_req_id: String,
-    plan: super::super::wecom_image::ImageUploadPlan,
+enum PendingUpload {
+    Reply {
+        callback_req_id: String,
+        plan: super::super::wecom_image::ImageUploadPlan,
+    },
+    Proactive {
+        chat_id: String,
+        chat_type: i64,
+        kind: String,
+        plan: super::super::wecom_image::ImageUploadPlan,
+    },
+}
+
+struct QueuedUpload {
+    upload: PendingUpload,
     done: oneshot::Sender<Result<(), String>>,
 }
 
@@ -226,19 +349,31 @@ struct ImageJob {
     done: oneshot::Sender<Result<(), String>>,
 }
 
-async fn begin_image_job<S>(
+async fn begin_upload_job<S>(
     write: &mut S,
     image_job: &mut Option<ImageJob>,
     image_deadline: &mut Option<tokio::time::Instant>,
-    callback_req_id: String,
-    plan: super::super::wecom_image::ImageUploadPlan,
+    upload: PendingUpload,
     done: oneshot::Sender<Result<(), String>>,
 ) -> Result<(), String>
 where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
     let req_id = format!("img_init_{}", uuid::Uuid::new_v4().simple());
-    let (machine, frame) = super::super::wecom_image::begin_upload(&callback_req_id, plan, &req_id);
+    let (machine, frame) = match upload {
+        PendingUpload::Reply {
+            callback_req_id,
+            plan,
+        } => super::super::wecom_image::begin_upload(&callback_req_id, plan, &req_id),
+        PendingUpload::Proactive {
+            chat_id,
+            chat_type,
+            kind,
+            plan,
+        } => super::super::wecom_image::begin_proactive_upload(
+            &kind, plan, &req_id, &chat_id, chat_type,
+        ),
+    };
     tracing::info!(req_id = %req_id, "wecom image: upload init");
     if let Err(error) = write.send(Message::Text(frame.to_string().into())).await {
         let message = format!("wecom ws: image send failed: {error}");
@@ -265,8 +400,11 @@ async fn run_ws_once(
 
     let (reply_tx, mut reply_rx) = mpsc::channel::<WecomOutbound>(8);
     let _sink = register_wecom_sink(&inst.id, reply_tx);
+    let _pending = PendingGuard {
+        instance_id: inst.id.clone(),
+    };
     let mut image_job: Option<ImageJob> = None;
-    let mut image_queue: VecDeque<QueuedImage> = VecDeque::new();
+    let mut image_queue: VecDeque<QueuedUpload> = VecDeque::new();
     let mut image_deadline: Option<tokio::time::Instant> = None;
 
     let subscribe_req = format!("aibot_subscribe_{}", now_millis());
@@ -308,15 +446,51 @@ async fn run_ws_once(
                             .await
                             .map_err(|e| format!("wecom ws: reply send failed: {e}"))?;
                     }
+                    WecomOutbound::Proactive { chat_id, chat_type, markdown, done } => {
+                        let req_id = format!("aibot_send_msg_{}", uuid::Uuid::new_v4().simple());
+                        let frame = wecom_proactive_frame(&req_id, &chat_id, chat_type, &markdown);
+                        register_pending(&inst.id, &req_id, done);
+                        tracing::info!(
+                            instance = %inst.id,
+                            req_id = %req_id,
+                            chat_type,
+                            text_len = markdown.len(),
+                            "wecom ws: proactive frame"
+                        );
+                        if let Err(error) = write
+                            .send(Message::Text(frame.to_string().into()))
+                            .await
+                        {
+                            finish_pending(
+                                &req_id,
+                                Err(format!("wecom ws: proactive send failed: {error}")),
+                            );
+                            return Err(format!("wecom ws: proactive send failed: {error}"));
+                        }
+                    }
                     WecomOutbound::Image { callback_req_id, plan, done } => {
+                        let upload = PendingUpload::Reply { callback_req_id, plan };
                         if image_job.is_some() {
-                            image_queue.push_back(QueuedImage { callback_req_id, plan, done });
-                        } else if let Err(error) = begin_image_job(
+                            image_queue.push_back(QueuedUpload { upload, done });
+                        } else if let Err(error) = begin_upload_job(
                             &mut write,
                             &mut image_job,
                             &mut image_deadline,
-                            callback_req_id,
-                            plan,
+                            upload,
+                            done,
+                        ).await {
+                            return Err(error);
+                        }
+                    }
+                    WecomOutbound::ProactiveMedia { chat_id, chat_type, kind, plan, done } => {
+                        let upload = PendingUpload::Proactive { chat_id, chat_type, kind, plan };
+                        if image_job.is_some() {
+                            image_queue.push_back(QueuedUpload { upload, done });
+                        } else if let Err(error) = begin_upload_job(
+                            &mut write,
+                            &mut image_job,
+                            &mut image_deadline,
+                            upload,
                             done,
                         ).await {
                             return Err(error);
@@ -330,12 +504,11 @@ async fn run_ws_once(
                 }
                 image_deadline = None;
                 if let Some(queued) = image_queue.pop_front() {
-                    if let Err(error) = begin_image_job(
+                    if let Err(error) = begin_upload_job(
                         &mut write,
                         &mut image_job,
                         &mut image_deadline,
-                        queued.callback_req_id,
-                        queued.plan,
+                        queued.upload,
                         queued.done,
                     ).await {
                         return Err(error);
@@ -386,6 +559,12 @@ async fn run_ws_once(
                             }
                             continue;
                         }
+                        if req_id.starts_with("aibot_send_msg") {
+                            let code = ws_errcode(&v);
+                            let errmsg = v.get("errmsg").and_then(|x| x.as_str()).unwrap_or("");
+                            finish_pending(req_id, classify_proactive_ack(code, errmsg));
+                            continue;
+                        }
                         if is_disconnected_event(&v) {
                             return Err(WECOM_SUPERSEDED.into());
                         }
@@ -399,10 +578,46 @@ async fn run_ws_once(
                             match step {
                                 Ok(super::super::wecom_image::UploadStep::Ignore) => {}
                                 Ok(super::super::wecom_image::UploadStep::Send(frame)) => {
-                                    let delivered = frame
-                                        .get("cmd")
-                                        .and_then(|v| v.as_str())
-                                        == Some("aibot_respond_msg");
+                                    let cmd = frame.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+                                    if cmd == "aibot_send_msg" {
+                                        let req_id = frame
+                                            .pointer("/headers/req_id")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let Some(job) = image_job.take() else {
+                                            continue;
+                                        };
+                                        register_pending(&inst.id, &req_id, job.done);
+                                        image_deadline = None;
+                                        if let Err(error) = write
+                                            .send(Message::Text(frame.to_string().into()))
+                                            .await
+                                        {
+                                            finish_pending(
+                                                &req_id,
+                                                Err(format!("wecom ws: proactive send failed: {error}")),
+                                            );
+                                            return Err(format!(
+                                                "wecom ws: proactive send failed: {error}"
+                                            ));
+                                        }
+                                        if let Some(queued) = image_queue.pop_front() {
+                                            if let Err(error) = begin_upload_job(
+                                                &mut write,
+                                                &mut image_job,
+                                                &mut image_deadline,
+                                                queued.upload,
+                                                queued.done,
+                                            )
+                                            .await
+                                            {
+                                                return Err(error);
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    let delivered = cmd == "aibot_respond_msg";
                                     write
                                         .send(Message::Text(frame.to_string().into()))
                                         .await
@@ -413,12 +628,11 @@ async fn run_ws_once(
                                         }
                                         image_deadline = None;
                                         if let Some(queued) = image_queue.pop_front() {
-                                            if let Err(error) = begin_image_job(
+                                            if let Err(error) = begin_upload_job(
                                                 &mut write,
                                                 &mut image_job,
                                                 &mut image_deadline,
-                                                queued.callback_req_id,
-                                                queued.plan,
+                                                queued.upload,
                                                 queued.done,
                                             )
                                             .await
@@ -439,12 +653,11 @@ async fn run_ws_once(
                                     }
                                     image_deadline = None;
                                     if let Some(queued) = image_queue.pop_front() {
-                                        if let Err(error) = begin_image_job(
+                                        if let Err(error) = begin_upload_job(
                                             &mut write,
                                             &mut image_job,
                                             &mut image_deadline,
-                                            queued.callback_req_id,
-                                            queued.plan,
+                                            queued.upload,
                                             queued.done,
                                         )
                                         .await
@@ -461,12 +674,11 @@ async fn run_ws_once(
                                     }
                                     image_deadline = None;
                                     if let Some(queued) = image_queue.pop_front() {
-                                        if let Err(error) = begin_image_job(
+                                        if let Err(error) = begin_upload_job(
                                             &mut write,
                                             &mut image_job,
                                             &mut image_deadline,
-                                            queued.callback_req_id,
-                                            queued.plan,
+                                            queued.upload,
                                             queued.done,
                                         )
                                         .await
@@ -493,6 +705,12 @@ async fn run_ws_once(
                             "wecom ws: frame"
                         );
                         if let Some(inc) = parsed {
+                            super::super::notify::record_seen(
+                                &inst.id,
+                                &inc.chat_id,
+                                &inc.chat_type,
+                                &inc.sender_id,
+                            );
                             tracing::info!(
                                 instance = %inst.id,
                                 chat = %inc.chat_id,
@@ -1210,7 +1428,72 @@ pub async fn send_text(
         .get("_instance_id")
         .map(String::as_str)
         .unwrap_or("");
+    super::super::notify::record_reply(instance_id, chat_id);
     enqueue_wecom_ws_reply(instance_id, req_id, text)
+}
+
+pub async fn send_proactive_file(
+    instance_id: &str,
+    chat_id: &str,
+    chat_type: &str,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let chat_id = chat_id.trim();
+    if chat_id.is_empty() {
+        return Err("wecom: missing chat id".into());
+    }
+    let (kind, plan) = super::super::wecom_image::plan_outbound_path(path)?;
+    let (done, rx) = oneshot::channel();
+    let tx = WECOM_WS_SINKS
+        .lock()
+        .map_err(|_| "wecom ws: reply queue locked".to_string())?
+        .get(instance_id)
+        .map(|slot| slot.tx.clone())
+        .ok_or_else(|| "wecom ws: long connection is not authenticated".to_string())?;
+    tx.try_send(WecomOutbound::ProactiveMedia {
+        chat_id: chat_id.to_string(),
+        chat_type: chat_type_code(chat_type),
+        kind,
+        plan,
+        done,
+    })
+    .map_err(|_| "wecom ws: reply queue unavailable".to_string())?;
+    match tokio::time::timeout(Duration::from_secs(90), rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("wecom ws: connection closed".into()),
+        Err(_) => Err("wecom: proactive timeout".into()),
+    }
+}
+
+pub async fn send_proactive(
+    instance_id: &str,
+    chat_id: &str,
+    chat_type: &str,
+    markdown: &str,
+) -> Result<(), String> {
+    let chat_id = chat_id.trim();
+    if chat_id.is_empty() {
+        return Err("wecom: missing chat id".into());
+    }
+    let (done, rx) = oneshot::channel();
+    let tx = WECOM_WS_SINKS
+        .lock()
+        .map_err(|_| "wecom ws: reply queue locked".to_string())?
+        .get(instance_id)
+        .map(|slot| slot.tx.clone())
+        .ok_or_else(|| "wecom ws: long connection is not authenticated".to_string())?;
+    tx.try_send(WecomOutbound::Proactive {
+        chat_id: chat_id.to_string(),
+        chat_type: chat_type_code(chat_type),
+        markdown: markdown.to_string(),
+        done,
+    })
+    .map_err(|_| "wecom ws: reply queue unavailable".to_string())?;
+    match tokio::time::timeout(Duration::from_secs(20), rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("wecom ws: connection closed".into()),
+        Err(_) => Err("wecom: proactive timeout".into()),
+    }
 }
 
 pub fn protocol_name() -> &'static str {
@@ -1436,6 +1719,28 @@ mod tests {
         let direct = parse_ws_msg(&sample_inst(), &frame("@Eric-test /p", "single")).unwrap();
         assert_eq!(direct.content, "@Eric-test /p");
         assert!(parse_ws_msg(&sample_inst(), &frame("@Eric-test", "group")).is_none());
+    }
+
+    #[test]
+    fn proactive_frame_targets_a_chat_without_an_inbound_req() {
+        let frame = wecom_proactive_frame("aibot_send_msg_abc", "chat-1", 1, "hello");
+        assert_eq!(frame["cmd"], "aibot_send_msg");
+        assert_eq!(frame["headers"]["req_id"], "aibot_send_msg_abc");
+        assert_eq!(frame["body"]["chatid"], "chat-1");
+        assert_eq!(frame["body"]["chat_type"], 1);
+        assert_eq!(frame["body"]["msgtype"], "markdown");
+        assert_eq!(frame["body"]["markdown"]["content"], "hello");
+        assert_eq!(chat_type_code("group"), 2);
+        assert_eq!(chat_type_code("p2p"), 1);
+    }
+
+    #[test]
+    fn proactive_ack_ok_and_reach_error() {
+        assert!(classify_proactive_ack(0, "").is_ok());
+        let err = classify_proactive_ack(846001, "no session").unwrap_err();
+        assert!(err.contains("wecom: reach:"));
+        assert!(err.contains("846001"));
+        assert!(err.contains("no session"));
     }
 
     #[test]

@@ -305,6 +305,74 @@ export async function remoteImDoctor(): Promise<Record<string, unknown> | null> 
   return invokeSafe<Record<string, unknown>>("remote_im_doctor");
 }
 
+export type NotifySessionRow = {
+  chatId: string;
+  chatType: string;
+  senderId: string;
+  alias: string;
+  selected: boolean;
+  lastActiveMs: number;
+};
+
+export type NotifySendOutcome = {
+  chatId: string;
+  ok: boolean;
+  error?: string | null;
+  reach: boolean;
+};
+
+export async function remoteImNotifySessions(
+  instanceId: string,
+): Promise<NotifySessionRow[] | null> {
+  return invokeSafe<NotifySessionRow[]>("remote_im_notify_sessions", { instanceId });
+}
+
+export async function remoteImNotifyForget(
+  instanceId: string,
+  chatId: string,
+): Promise<void> {
+  await invokeSafe<void>("remote_im_notify_forget", { instanceId, chatId });
+}
+
+export async function remoteImNotifyTest(
+  instanceId: string,
+  targets: Array<{
+    chatId: string;
+    chatType: string;
+    alias: string;
+    selected: boolean;
+  }>,
+): Promise<NotifySendOutcome[]> {
+  if (!isTauri()) {
+    throw new Error("wecom ws: long connection is not authenticated");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<NotifySendOutcome[]>("remote_im_notify_test", {
+    instanceId,
+    targets,
+  });
+}
+
+export async function remoteImNotifySend(
+  instanceId: string,
+  chatId: string,
+  chatType: string,
+  text: string,
+  files: string[],
+): Promise<NotifySendOutcome> {
+  if (!isTauri()) {
+    throw new Error("wecom ws: long connection is not authenticated");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<NotifySendOutcome>("remote_im_notify_send", {
+    instanceId,
+    chatId,
+    chatType,
+    text,
+    files,
+  });
+}
+
 export function __resetBridgeMock(): void {
   mockRunning = false;
   mockConfig = { enabled: false, lifecycle: "attached", allowRemoteYolo: false };

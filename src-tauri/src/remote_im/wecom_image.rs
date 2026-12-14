@@ -9,6 +9,7 @@ use std::path::Path;
 
 const CHUNK_BYTES: usize = 512 * 1024;
 const MAX_BYTES: usize = 10 * 1024 * 1024;
+const FILE_MAX_BYTES: usize = 20 * 1024 * 1024;
 const MIN_BYTES: usize = 5;
 const MAX_CHUNKS: usize = 100;
 
@@ -28,13 +29,24 @@ pub enum UploadStep {
     Finished,
 }
 
+enum UploadTail {
+    ReplyImage {
+        callback_req_id: String,
+    },
+    Proactive {
+        chat_id: String,
+        chat_type: i64,
+        kind: String,
+    },
+}
+
 pub struct UploadMachine {
-    callback_req_id: String,
     plan: ImageUploadPlan,
     upload_id: String,
     next_chunk: usize,
     phase: Phase,
     last_req: String,
+    tail: UploadTail,
 }
 
 enum Phase {
@@ -94,18 +106,7 @@ pub fn plan_image_bytes(filename: &str, bytes: &[u8]) -> Result<ImageUploadPlan,
     if bytes.len() > MAX_BYTES {
         return Err("wecom image: too large".into());
     }
-    let chunks_b64: Vec<String> = bytes
-        .chunks(CHUNK_BYTES)
-        .map(|chunk| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, chunk))
-        .collect();
-    if chunks_b64.is_empty() || chunks_b64.len() > MAX_CHUNKS {
-        return Err("wecom image: chunks".into());
-    }
-    Ok(ImageUploadPlan {
-        filename,
-        total_size: bytes.len() as u64,
-        chunks_b64,
-    })
+    chunk_plan(filename, bytes, "wecom image: chunks")
 }
 
 pub fn plan_image_file(path: &Path) -> Result<ImageUploadPlan, String> {
@@ -122,25 +123,113 @@ pub fn begin_upload(
     plan: ImageUploadPlan,
     req_id: &str,
 ) -> (UploadMachine, Value) {
+    begin_media(
+        "image",
+        plan,
+        req_id,
+        UploadTail::ReplyImage {
+            callback_req_id: callback_req_id.to_string(),
+        },
+    )
+}
+
+/// Upload a file or image, then address it with `aibot_send_msg` instead of a reply frame.
+pub fn begin_proactive_upload(
+    kind: &str,
+    plan: ImageUploadPlan,
+    req_id: &str,
+    chat_id: &str,
+    chat_type: i64,
+) -> (UploadMachine, Value) {
+    begin_media(
+        kind,
+        plan,
+        req_id,
+        UploadTail::Proactive {
+            chat_id: chat_id.to_string(),
+            chat_type,
+            kind: kind.to_string(),
+        },
+    )
+}
+
+/// Image stays on the image upload path. Anything else is a file, capped at 20 MB.
+pub fn plan_outbound_bytes(
+    filename: &str,
+    bytes: &[u8],
+) -> Result<(String, ImageUploadPlan), String> {
+    let filename = crate::remote_im::wecom_media::sanitize_filename(filename, "file");
+    if is_local_image(&filename) {
+        return Ok(("image".to_string(), plan_image_bytes(&filename, bytes)?));
+    }
+    if bytes.is_empty() {
+        return Err("wecom file: empty".into());
+    }
+    if bytes.len() > FILE_MAX_BYTES {
+        return Err("wecom file: too large".into());
+    }
+    Ok((
+        "file".to_string(),
+        chunk_plan(filename, bytes, "wecom file: chunks")?,
+    ))
+}
+
+pub fn plan_outbound_path(path: &Path) -> Result<(String, ImageUploadPlan), String> {
+    if !path.is_file() {
+        return Err("wecom file: read".into());
+    }
+    let raw_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let bytes = std::fs::read(path).map_err(|_| "wecom file: read".to_string())?;
+    plan_outbound_bytes(raw_name, &bytes)
+}
+
+fn begin_media(
+    kind: &str,
+    plan: ImageUploadPlan,
+    req_id: &str,
+    tail: UploadTail,
+) -> (UploadMachine, Value) {
     let frame = json!({
         "cmd": "aibot_upload_media_init",
         "headers": { "req_id": req_id },
         "body": {
-            "type": "image",
+            "type": kind,
             "filename": plan.filename,
             "total_size": plan.total_size,
             "total_chunks": plan.chunks_b64.len()
         }
     });
     let machine = UploadMachine {
-        callback_req_id: callback_req_id.to_string(),
         plan,
         upload_id: String::new(),
         next_chunk: 0,
         phase: Phase::Init,
         last_req: req_id.to_string(),
+        tail,
     };
     (machine, frame)
+}
+
+fn chunk_plan(
+    filename: String,
+    bytes: &[u8],
+    chunks_error: &str,
+) -> Result<ImageUploadPlan, String> {
+    let chunks_b64: Vec<String> = bytes
+        .chunks(CHUNK_BYTES)
+        .map(|chunk| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, chunk))
+        .collect();
+    if chunks_b64.is_empty() || chunks_b64.len() > MAX_CHUNKS {
+        return Err(chunks_error.to_string());
+    }
+    Ok(ImageUploadPlan {
+        filename,
+        total_size: bytes.len() as u64,
+        chunks_b64,
+    })
 }
 
 impl UploadMachine {
@@ -194,14 +283,34 @@ impl UploadMachine {
                     .filter(|s| !s.is_empty())
                     .ok_or("wecom image: media id")?;
                 self.phase = Phase::Reply;
-                json!({
-                    "cmd": "aibot_respond_msg",
-                    "headers": { "req_id": self.callback_req_id },
-                    "body": {
-                        "msgtype": "image",
-                        "image": { "media_id": media_id }
+                match &self.tail {
+                    UploadTail::ReplyImage { callback_req_id } => json!({
+                        "cmd": "aibot_respond_msg",
+                        "headers": { "req_id": callback_req_id },
+                        "body": {
+                            "msgtype": "image",
+                            "image": { "media_id": media_id }
+                        }
+                    }),
+                    UploadTail::Proactive {
+                        chat_id,
+                        chat_type,
+                        kind,
+                    } => {
+                        let req_id = format!("aibot_send_msg_{}", uuid::Uuid::new_v4().simple());
+                        let mut body = json!({
+                            "chatid": chat_id,
+                            "chat_type": chat_type,
+                            "msgtype": kind,
+                        });
+                        body[kind] = json!({ "media_id": media_id });
+                        json!({
+                            "cmd": "aibot_send_msg",
+                            "headers": { "req_id": req_id },
+                            "body": body
+                        })
                     }
-                })
+                }
             }
             Phase::Reply => return Ok(UploadStep::Finished),
         };
@@ -407,5 +516,56 @@ mod tests {
     fn rejects_a_tiny_or_non_image_payload() {
         assert!(plan_image_bytes("a.png", b"1234").is_err());
         assert!(plan_image_bytes("a.webp", b"12345").is_err());
+    }
+
+    #[test]
+    fn proactive_file_upload_addresses_the_chat() {
+        let (kind, plan) = plan_outbound_bytes("notes.txt", b"hello").expect("plan");
+        assert_eq!(kind, "file");
+        let (mut machine, init) = begin_proactive_upload(&kind, plan, "init-1", "chat-9", 1);
+        assert_eq!(init["body"]["type"], "file");
+        let chunk = machine
+            .on_frame(
+                &json!({"headers": {"req_id": "init-1"}, "errcode": 0, "body": {"upload_id": "up"}}),
+                "chunk-1",
+            )
+            .expect("chunk");
+        let UploadStep::Send(chunk) = chunk else {
+            panic!("expected chunk");
+        };
+        let finish = machine
+            .on_frame(
+                &json!({"headers": {"req_id": chunk["headers"]["req_id"]}, "errcode": 0}),
+                "finish-1",
+            )
+            .expect("finish");
+        let UploadStep::Send(finish) = finish else {
+            panic!("expected finish");
+        };
+        let send = machine
+            .on_frame(
+                &json!({"headers": {"req_id": finish["headers"]["req_id"]}, "errcode": 0, "body": {"media_id": "mid"}}),
+                "unused",
+            )
+            .expect("send");
+        let UploadStep::Send(send) = send else {
+            panic!("expected send");
+        };
+        assert_eq!(send["cmd"], "aibot_send_msg");
+        assert!(send["headers"]["req_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("aibot_send_msg_"));
+        assert_eq!(send["body"]["chatid"], "chat-9");
+        assert_eq!(send["body"]["chat_type"], 1);
+        assert_eq!(send["body"]["msgtype"], "file");
+        assert_eq!(send["body"]["file"]["media_id"], "mid");
+    }
+
+    #[test]
+    fn outbound_png_stays_an_image() {
+        let (kind, _) = plan_outbound_bytes("shot.png", b"12345").expect("image");
+        assert_eq!(kind, "image");
+        assert!(plan_outbound_bytes("empty.txt", b"").is_err());
     }
 }

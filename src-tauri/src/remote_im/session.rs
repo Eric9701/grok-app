@@ -114,6 +114,21 @@ impl SessionStore {
         self.inner.lock().get(key).cloned()
     }
 
+    /// Bindings whose App chat id matches, from the live engine or disk.
+    pub fn bindings_for_session(session_id: &str) -> Vec<(String, ScopeBinding)> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Vec::new();
+        }
+        let store = LIVE.lock().clone().unwrap_or_else(Self::open_default);
+        let guard = store.inner.lock();
+        guard
+            .iter()
+            .filter(|(_, binding)| binding.local_session_id == sid)
+            .map(|(key, binding)| (key.clone(), binding.clone()))
+            .collect()
+    }
+
     pub fn set(&self, key: &str, rec: ScopeBinding) {
         self.inner.lock().insert(key.to_string(), rec);
         self.save_disk();
