@@ -11,6 +11,52 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [0.2.54] - 2026-12-14
+
+> **Highlight:** Chat and tasks can search this project's knowledge base.
+>
+> **中文 · 亮点：** 对话和任务可以搜索本项目的知识库。
+
+### Added
+
+- Chat and tasks can search this project's knowledge base. Compiled pages stay read-only, and new notes are saved as sources.
+- A task can be saved into the knowledge base, and you can copy it as a prompt.
+- WeCom can send a note or a file to a chat that already knows the bot. A finish, failure, or approval can notify that chat, and agent sending stays off until you turn it on.
+- You can search tasks by title, key, or description. Status, priority, assignee, and project can narrow the list.
+
+**中文 · 新增**
+
+- 对话和任务可以搜索本项目的知识库。已编译的页面只读，新笔记会记成原始资料。
+- 任务可以存进知识库，也可以复制成一段提示。
+- 企业微信可以向已经跟机器人说过话的会话发送笔记或文件。任务完成、失败或等待批准时可以通知该会话，智能体代发默认关闭。
+- 可以按标题、编号或描述搜索任务。状态、优先级、负责人和项目可以缩小范围。
+
+### Changed
+
+- Stopping or steering a turn keeps the reply so far. A tool that stays quiet can keep waiting.
+- A session list shows when a chat has already been extracted into the knowledge base.
+- A task comment shows who wrote it, and each comment stays separate.
+
+**中文 · 变更**
+
+- 中途停止或改口时，已经写出的回复会留下来。工具长时间没动静时可以继续等。
+- 会话列表会标出已经导入知识库的对话。
+- 任务评论会显示是谁写的，每条评论单独成段。
+
+### Fixed
+
+- A permission prompt closes after it times out. A newer request stays on screen.
+- Switching models warns you when the live agent did not actually switch.
+- A WeCom image or file that failed to download now arrives.
+- An exported diagnostic package keeps line breaks and hides relay tokens.
+
+**中文 · 修复**
+
+- 权限询问超时后会关掉。后到的请求仍会留在屏幕上。
+- 切换模型时，如果正在运行的智能体没有换过去，会提醒你。
+- 以前下不来的企业微信图片或文件现在可以收到。
+- 导出的诊断包保留换行，并隐去中转密钥。
+
 ## [0.2.53] - 2026-12-07
 
 > **Highlight:** Tasks on this computer can be assigned to an agent.
