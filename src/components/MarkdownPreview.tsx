@@ -31,6 +31,7 @@ import {
   clearPreviewFindMarks,
   textRangesForQuery,
 } from "@/lib/previewFindHighlight";
+import { scrollHitIntoNestedScroller } from "@/lib/previewFindScroll";
 
 function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   let node: HTMLElement | null = el?.parentElement ?? null;
@@ -229,11 +230,18 @@ export function MarkdownPreview({
     if (!usedCss) applyPreviewFindMarks(ranges, current);
     const anchor = current ?? ranges[0];
     if (anchor && lastScrolledRef.current !== scrollKey) {
-      const node = anchor.startContainer;
-      const el = node instanceof Element ? node : node.parentElement;
-      if (el && typeof el.scrollIntoView === "function") {
+      // Nested preview scroller only — do not walk outer panes (#1041).
+      // Pin hit near the top and bring wide table cells into horizontal view.
+      const scrollParent =
+        scrollParentRef.current ?? findScrollParent(root);
+      if (scrollParent) {
+        scrollParentRef.current = scrollParent;
         try {
-          el.scrollIntoView({ block: "nearest" });
+          scrollHitIntoNestedScroller(
+            scrollParent,
+            anchor.getBoundingClientRect(),
+            { block: "start", inline: "nearest" },
+          );
         } catch {
           /* jsdom has no layout */
         }

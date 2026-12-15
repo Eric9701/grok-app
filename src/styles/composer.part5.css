@@ -785,6 +785,51 @@ html.is-file-tree-drag * {
   min-height: 0;
   overflow: auto;
   padding: 16px;
+  /* Wide sheets need a visible horizontal bar (global CSS hides natives). */
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) transparent
+    !important;
+  -ms-overflow-style: auto !important;
+}
+
+.office-preview__pdf-scroll::-webkit-scrollbar,
+.office-preview__docx-scroll::-webkit-scrollbar,
+.office-preview__sheet-scroll::-webkit-scrollbar {
+  display: block !important;
+  width: var(--scrollbar-size, 8px) !important;
+  height: var(--scrollbar-size, 8px) !important;
+  background: transparent !important;
+}
+
+.office-preview__pdf-scroll::-webkit-scrollbar-track,
+.office-preview__pdf-scroll::-webkit-scrollbar-track-piece,
+.office-preview__pdf-scroll::-webkit-scrollbar-corner,
+.office-preview__docx-scroll::-webkit-scrollbar-track,
+.office-preview__docx-scroll::-webkit-scrollbar-track-piece,
+.office-preview__docx-scroll::-webkit-scrollbar-corner,
+.office-preview__sheet-scroll::-webkit-scrollbar-track,
+.office-preview__sheet-scroll::-webkit-scrollbar-track-piece,
+.office-preview__sheet-scroll::-webkit-scrollbar-corner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.office-preview__pdf-scroll::-webkit-scrollbar-button,
+.office-preview__docx-scroll::-webkit-scrollbar-button,
+.office-preview__sheet-scroll::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.office-preview__pdf-scroll::-webkit-scrollbar-thumb,
+.office-preview__docx-scroll::-webkit-scrollbar-thumb,
+.office-preview__sheet-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) !important;
+  border: 2px solid transparent !important;
+  border-radius: 999px !important;
+  background-clip: padding-box !important;
 }
 
 .office-preview__pdf-scroll {

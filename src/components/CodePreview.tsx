@@ -4,7 +4,7 @@
  * Line-number gutter is always on for pane previews.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/core";
 import { normalizeFocusLine } from "@/lib/pathLineCitation";
 import { VirtualList } from "@/components/VirtualList";
@@ -15,6 +15,10 @@ import {
   shouldVirtualizeCodePreview,
   splitSourceLines,
 } from "@/lib/codePreviewWindow";
+import {
+  codePreviewStickyGutterWidth,
+  scrollHitIntoNestedScroller,
+} from "@/lib/previewFindScroll";
 
 // src/lib/codeLang.ts maps many more ids than are registered here — that's
 // fine: highlightSource falls back to plain text for unregistered grammars,
@@ -210,6 +214,7 @@ export function CodePreview({
 
   const sourceLines = useMemo(() => splitSourceLines(code), [code]);
   const virtualize = shouldVirtualizeCodePreview(sourceLines.length);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const smallHtml = useMemo(() => {
     if (virtualize) return null;
@@ -245,6 +250,54 @@ export function CodePreview({
   const finding = !!findQuery?.trim();
   const findScrollLine = normalizeFocusLine(finding ? findLine : null, lines);
 
+  // VirtualList only adjusts scrollTop. Wide TSV / table rows also need
+  // scrollLeft so the active mark is not clipped past the right edge.
+  useLayoutEffect(() => {
+    if (!finding || findScrollLine == null) return;
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+
+    const bringMarkInline = (): boolean => {
+      const mark = scroll.querySelector(
+        '[data-find-mark="current"]',
+      ) as HTMLElement | null;
+      if (!mark) return false;
+      try {
+        scrollHitIntoNestedScroller(scroll, mark.getBoundingClientRect(), {
+          block: "nearest",
+          inline: "nearest",
+          stickyLeft: showLineNumbers
+            ? codePreviewStickyGutterWidth(scroll)
+            : 0,
+        });
+      } catch {
+        /* jsdom has no layout */
+      }
+      return true;
+    };
+
+    if (bringMarkInline()) return;
+    // Virtual window may mount the row after scrollTop + recompute.
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      if (bringMarkInline()) return;
+      raf2 = requestAnimationFrame(() => {
+        bringMarkInline();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [
+    finding,
+    findScrollLine,
+    findOccurrenceOnLine,
+    findQuery,
+    showLineNumbers,
+    sourceLines,
+  ]);
+
   const htmlForLine = (index: number): string => {
     if (!finding) return htmlAt(index);
     const plain = sourceLines[index] ?? "";
@@ -267,7 +320,11 @@ export function CodePreview({
       data-focus-line={activeLine ?? undefined}
       data-virtualized={virtualize ? "1" : "0"}
     >
-      <div className="rp-code__scroll" style={{ overflow: "auto" }}>
+      <div
+        ref={scrollRef}
+        className="rp-code__scroll"
+        style={{ overflow: "auto" }}
+      >
         <VirtualList
           className="rp-code__list"
           items={sourceLines}
@@ -281,6 +338,9 @@ export function CodePreview({
               : activeLine != null
                 ? String(activeLine - 1)
                 : null
+          }
+          scrollAlign={
+            finding && findScrollLine != null ? "start" : "nearest"
           }
           style={{ paddingTop: 14, paddingBottom: 20 }}
           renderItem={(_line, index) => {

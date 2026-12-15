@@ -240,4 +240,33 @@ describe("scrollTopForIndex", () => {
     // Item absolute top = 200 + 5*(30+2) = 360; viewport 300 → need scroll
     expect(top).toBe(listOffsetTop + itemOffset(idx, H, G) + H - base.viewportHeight);
   });
+
+  it("align=start pins the row near the top even when already visible", () => {
+    const idx = 2;
+    const top = scrollTopForIndex(idx, {
+      ...base,
+      currentScrollTop: 0,
+      align: "start",
+    });
+    expect(top).toBe(itemOffset(idx, H, G));
+  });
+
+  it("align=start pins a far row to the top, not the bottom edge", () => {
+    const idx = 80;
+    const itemTop = itemOffset(idx, H, G);
+    const top = scrollTopForIndex(idx, {
+      ...base,
+      currentScrollTop: 0,
+      align: "start",
+    });
+    expect(top).toBe(itemTop);
+    // nearest only scrolls enough for the row to enter at the bottom edge
+    const nearest = scrollTopForIndex(idx, {
+      ...base,
+      currentScrollTop: 0,
+      align: "nearest",
+    });
+    expect(nearest).toBe(itemTop + H - base.viewportHeight);
+    expect(top).toBeGreaterThan(nearest);
+  });
 });

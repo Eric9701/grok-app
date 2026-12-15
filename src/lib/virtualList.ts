@@ -134,9 +134,14 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
   };
 }
 
+/** How `scrollTopForIndex` places the target row in the viewport. */
+export type ScrollAlign = "nearest" | "start";
+
 /**
- * Clamp scrollTop so item `index` is fully visible in a viewport of
+ * Clamp scrollTop so item `index` is visible in a viewport of
  * `viewportHeight`, with optional margin.
+ * - `nearest` (default): only scroll when out of view; below → bottom edge.
+ * - `start`: always pin the row near the top (file-preview find).
  */
 export function scrollTopForIndex(
   index: number,
@@ -149,6 +154,7 @@ export function scrollTopForIndex(
     /** List top offset within the scroll content. */
     listOffsetTop: number;
     margin?: number;
+    align?: ScrollAlign;
   },
 ): number {
   const {
@@ -159,12 +165,17 @@ export function scrollTopForIndex(
     currentScrollTop,
     listOffsetTop,
     margin = 4,
+    align = "nearest",
   } = opts;
   if (itemCount <= 0 || index < 0 || index >= itemCount) {
     return currentScrollTop;
   }
 
   const itemTop = listOffsetTop + itemOffset(index, rowHeight, gap);
+  if (align === "start") {
+    return Math.max(0, itemTop - margin);
+  }
+
   const itemBottom = itemTop + rowHeight;
   const viewTop = currentScrollTop;
   const viewBottom = currentScrollTop + viewportHeight;

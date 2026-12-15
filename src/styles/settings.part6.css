@@ -140,6 +140,46 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  /* Beat global `*:not(textarea) { scrollbar-width: none }` so wide tables
+   * show a horizontal thumb in file preview (same as chat-md tables). */
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) transparent
+    !important;
+  -ms-overflow-style: auto !important;
+}
+
+.md-body__table-wrap::-webkit-scrollbar,
+.md-body .chat-md__table-wrap::-webkit-scrollbar {
+  display: block !important;
+  width: var(--scrollbar-size, 8px) !important;
+  height: var(--scrollbar-size, 8px) !important;
+  background: transparent !important;
+}
+
+.md-body__table-wrap::-webkit-scrollbar-track,
+.md-body__table-wrap::-webkit-scrollbar-track-piece,
+.md-body__table-wrap::-webkit-scrollbar-corner,
+.md-body .chat-md__table-wrap::-webkit-scrollbar-track,
+.md-body .chat-md__table-wrap::-webkit-scrollbar-track-piece,
+.md-body .chat-md__table-wrap::-webkit-scrollbar-corner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.md-body__table-wrap::-webkit-scrollbar-button,
+.md-body .chat-md__table-wrap::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.md-body__table-wrap::-webkit-scrollbar-thumb,
+.md-body .chat-md__table-wrap::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) !important;
+  border: 2px solid transparent !important;
+  border-radius: 999px !important;
+  background-clip: padding-box !important;
 }
 
 .md-body table,

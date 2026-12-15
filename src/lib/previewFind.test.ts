@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   findPreviewMatches,
@@ -141,5 +143,29 @@ describe("routePreviewFindKey", () => {
         searchable: false,
       }),
     ).toBe("chat");
+  });
+});
+
+describe("preview find scroll wiring", () => {
+  it("code preview pins active hits to the top of the viewport", () => {
+    const src = readFileSync(
+      resolve(__dirname, "../components/CodePreview.tsx"),
+      "utf8",
+    );
+    expect(src).toContain(
+      'finding && findScrollLine != null ? "start" : "nearest"',
+    );
+    expect(src).toContain("scrollHitIntoNestedScroller");
+    expect(src).toContain('[data-find-mark="current"]');
+  });
+
+  it("markdown preview scrolls the nested pane, not scrollIntoView", () => {
+    const src = readFileSync(
+      resolve(__dirname, "../components/MarkdownPreview.tsx"),
+      "utf8",
+    );
+    expect(src).not.toMatch(/scrollIntoView\s*\(/);
+    expect(src).toContain("scrollHitIntoNestedScroller");
+    expect(src).toContain('inline: "nearest"');
   });
 });

@@ -21,11 +21,51 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Global `*:not(textarea)` hides native bars. Wide rows (TSV / tables as
+   * text) need a visible horizontal bar; vertical matches the same thumb. */
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) transparent
+    !important;
+  -ms-overflow-style: auto !important;
+}
+
+.rp-code__scroll::-webkit-scrollbar {
+  display: block !important;
+  width: var(--scrollbar-size, 8px) !important;
+  height: var(--scrollbar-size, 8px) !important;
+  background: transparent !important;
+}
+
+.rp-code__scroll::-webkit-scrollbar-track,
+.rp-code__scroll::-webkit-scrollbar-track-piece,
+.rp-code__scroll::-webkit-scrollbar-corner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.rp-code__scroll::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.rp-code__scroll::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.35)) !important;
+  border: 2px solid transparent !important;
+  border-radius: 999px !important;
+  background-clip: padding-box !important;
 }
 
 .rp-code__list {
+  width: max-content;
   min-width: 100%;
   box-sizing: border-box;
+}
+
+.rp-code__list .virtual-list__body {
+  width: max-content;
+  min-width: 100%;
 }
 
 .rp-code__row {
@@ -61,6 +101,8 @@
 
 .rp-code__line {
   display: block;
+  flex: 0 0 auto;
+  width: max-content;
   height: 20px;
   line-height: 20px;
   padding: 0 16px 0 14px;
