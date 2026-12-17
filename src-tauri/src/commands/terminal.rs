@@ -43,15 +43,93 @@ pub async fn terminal_pty_spawn(
     let cols = cols.unwrap_or(80);
     let rows = rows.unwrap_or(24);
     tauri::async_runtime::spawn_blocking(move || {
-        pty_host::spawn(app, session_id, project_path, ssh_alias, cols, rows)
+        pty_host::spawn(app, session_id, project_path, ssh_alias, cols, rows, None)
     })
     .await
     .map_err(|e| format!("terminal_pty_spawn join: {e}"))?
 }
 
+#[tauri::command]
+pub async fn remote_terminal_pick_key(webview: tauri::Webview) -> Result<Option<String>, String> {
+    browser_caller(&webview)?;
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new().set_directory(crate::process_util::user_home().join(".ssh"))
+            .pick_file().map(|path|path.to_string_lossy().into_owned())
+    }).await.map_err(|_| "INVALID_IDENTITY_FILE".into())
+}
+
+#[tauri::command]
+pub async fn remote_terminal_request(
+    app: AppHandle, webview: tauri::Webview, chat: String, id: String, consume: bool,
+) -> Result<String, String> {
+    browser_caller(&webview)?;
+    session_context(&chat)?;
+    crate::terminal_automation::connection_name(&app, &chat, &id, consume)
+}
+
+#[tauri::command]
+pub async fn jump_terminal_spawn(
+    app: AppHandle,
+    webview: tauri::Webview,
+    chat: String,
+    profile: crate::terminal_automation::JumpProfile,
+    stream: tauri::ipc::Channel<serde_json::Value>,
+    cols: u16,
+    rows: u16,
+) -> Result<pty_host::PtySpawnResult, String> {
+    let owner = browser_caller(&webview)?.to_owned();
+    if let Some(alias) = profile.ssh_alias.as_deref() {
+        let known_project = store::load_projects().iter()
+            .any(|p| p.trusted && p.ssh_alias.as_deref() == Some(alias));
+        if !known_project && !crate::ssh_remote::ssh_list_hosts().await?.hosts.iter().any(|h| h.alias == alias) {
+            return Err("UNKNOWN_SSH_ALIAS".into());
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        // Manual SSH is independent of the Atlas runtime. Trust and runtime
+        // eligibility are enforced separately when sharing or resuming.
+        let exists = || store::load_sessions_index().iter().any(|s| s.id == chat);
+        if !exists() {
+            return Err("NOT_BOUND".into());
+        }
+        let spawned = pty_host::spawn(
+            app, None, None, None, cols, rows, Some((profile, owner, chat.clone(), stream)),
+        )?;
+        if !exists() {
+            let _ = pty_host::kill(&spawned.session_id);
+            return Err("NOT_BOUND".into());
+        }
+        Ok(spawned)
+    })
+    .await
+    .map_err(|_| "SSH_UNAVAILABLE".to_string())?
+}
+
+#[tauri::command]
+pub async fn jump_terminal_control(
+    app: AppHandle,
+    webview: tauri::Webview,
+    request: crate::terminal_automation::Control,
+) -> Result<serde_json::Value, String> {
+    let owner = browser_caller(&webview)?.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        if request.needs_session_check() {
+            session_context(&request.chat)?;
+        }
+        crate::terminal_automation::control(&app, &owner, request)
+    })
+    .await
+    .map_err(|_| "NOT_BOUND".to_string())?
+}
+
 /// Write UTF-8 input to a PTY session (keystrokes from xterm).
 #[tauri::command]
-pub async fn terminal_pty_write(session_id: String, data: String) -> Result<(), String> {
+pub async fn terminal_pty_write(
+    webview: tauri::Webview,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    crate::terminal_automation::check_owner(&session_id, webview.label())?;
     tauri::async_runtime::spawn_blocking(move || pty_host::write_bytes(&session_id, &data))
         .await
         .map_err(|e| format!("terminal_pty_write join: {e}"))?
@@ -59,7 +137,13 @@ pub async fn terminal_pty_write(session_id: String, data: String) -> Result<(), 
 
 /// Resize PTY when the terminal view changes.
 #[tauri::command]
-pub async fn terminal_pty_resize(session_id: String, cols: u16, rows: u16) -> Result<(), String> {
+pub async fn terminal_pty_resize(
+    webview: tauri::Webview,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    crate::terminal_automation::check_owner(&session_id, webview.label())?;
     tauri::async_runtime::spawn_blocking(move || pty_host::resize(&session_id, cols, rows))
         .await
         .map_err(|e| format!("terminal_pty_resize join: {e}"))?
@@ -67,7 +151,11 @@ pub async fn terminal_pty_resize(session_id: String, cols: u16, rows: u16) -> Re
 
 /// Tear down a PTY session.
 #[tauri::command]
-pub async fn terminal_pty_kill(session_id: String) -> Result<(), String> {
+pub async fn terminal_pty_kill(
+    webview: tauri::Webview,
+    session_id: String,
+) -> Result<(), String> {
+    crate::terminal_automation::check_owner(&session_id, webview.label())?;
     tauri::async_runtime::spawn_blocking(move || pty_host::kill(&session_id))
         .await
         .map_err(|e| format!("terminal_pty_kill join: {e}"))?

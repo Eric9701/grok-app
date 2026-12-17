@@ -61,6 +61,7 @@ fn turn_output_events_are_never_droppable() {
         &AcpEvent::PromptComplete {
             stop_reason: "end_turn".into(),
             authoritative: true,
+            turn: None,
         }
     ));
     assert!(SessionManager::event_carries_turn_output(
@@ -76,6 +77,7 @@ fn turn_output_events_are_never_droppable() {
         SessionManager::event_kind_name(&AcpEvent::PromptComplete {
             stop_reason: "end_turn".into(),
             authoritative: false,
+            turn: None,
         }),
         "prompt_complete"
     );
@@ -276,6 +278,35 @@ fn policy_upgrade_auto_allows_a_pending_edit_and_keeps_a_shell_card() {
         "search_replace",
         Some(root),
     ));
+}
+
+#[test]
+fn permission_reply_preserves_a_newer_gate_and_targets_the_background_chat() {
+    let mgr = SessionManager::new();
+    *mgr.inner.lock() = Some(sample_live_for_empty_run("", "", 0, "agent"));
+    let mut bg = sample_live_for_empty_run("", "", 0, "agent");
+    bg.app_session_id = "bg".into();
+    bg.fsm.await_permission().unwrap();
+    bg.pending_permission_rpc_id = Some(8);
+    assert!(!SessionManager::settle_permission(&mut bg, 7));
+    assert_eq!(bg.pending_permission_rpc_id, Some(8));
+    mgr.background.lock().insert("bg".into(), bg);
+    let snap = mgr.snapshot_for_session("bg");
+    assert_eq!(snap.session_id.as_deref(), Some("bg"));
+    assert_eq!(snap.state, SessionState::AwaitingPermission);
+    assert_eq!(mgr.snapshot().state, SessionState::Streaming);
+    assert_eq!(
+        mgr.with_session_mut("bg", |s| SessionManager::settle_permission(s, 8)),
+        Some(true)
+    );
+    assert_eq!(
+        mgr.snapshot_for_session("bg").state,
+        SessionState::Streaming
+    );
+    assert_eq!(
+        mgr.snapshot_for_session("detached").state,
+        SessionState::Disconnected
+    );
 }
 
 #[test]

@@ -21,7 +21,7 @@ export type SideTab =
       line?: number | null;
       column?: number | null;
     }
-  | { id: string; kind: "browser"; url?: string; title?: string; name: string }
+  | { id: string; kind: "browser"; url?: string; title?: string; name: string; openerId?: string; inheritPopup?: boolean }
   | { id: string; kind: "terminal"; sessionKey: string; name: string }
   | { id: string; kind: "review"; name: string }
   | { id: string; kind: "skills"; name: string }
@@ -355,6 +355,34 @@ export function openSideTabFromPicker(
   return next;
 }
 
+export type BrowserPopupRequest = {
+  label: string;
+  tabId: string;
+  url: string;
+  confirm: boolean;
+  inherit: boolean;
+};
+
+/** A popup is a new browsing context, even when it has the same URL. */
+export function openBrowserPopup(state: SideWorkbenchState, popup: BrowserPopupRequest): SideWorkbenchState {
+  const parent = activeSideTab(state);
+  if (parent?.kind !== "browser" || popup.label !== "resource-browser-" + parent.id ||
+      !/^popup_[a-f0-9]{32}$/.test(popup.tabId) || state.tabs.some(t => t.id === popup.tabId) ||
+      state.tabs.length >= SIDE_TABS_MAX) return state;
+  let url: URL;
+  try {
+    url = new URL(popup.url);
+  } catch {
+    return state;
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return state;
+  const tab: SideTab = {
+    kind: "browser", id: popup.tabId, openerId: parent.id, url: url.href,
+    name: "↗ " + url.host, inheritPopup: popup.inherit && !popup.confirm,
+  };
+  return { ...state, activeId: tab.id, tabs: [tab, ...state.tabs] };
+}
+
 export function closeSideTab(
   state: SideWorkbenchState,
   tabId: string,
@@ -363,7 +391,9 @@ export function closeSideTab(
   if (tabs.length === state.tabs.length) return state;
   let activeId = state.activeId;
   if (activeId === tabId) {
-    activeId = tabs[0]?.id ?? null;
+    const closed = state.tabs.find(t => t.id === tabId);
+    const opener = closed?.kind === "browser" ? closed.openerId : undefined;
+    activeId = tabs.find(t => t.id === opener)?.id ?? tabs[0]?.id ?? null;
   }
   return { ...state, tabs, activeId };
 }

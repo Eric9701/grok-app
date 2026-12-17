@@ -1,0 +1,182 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Channel } from "@tauri-apps/api/core";
+import { address, rememberRemote } from "@/lib/remoteProfiles";
+export { RemoteConnect as JumpConnect } from "./RemoteConnect";
+import { GlassModal } from "@/components/GlassModal";
+import { createT, type Locale, type MessageKey } from "@/i18n";
+import { invoke } from "@/lib/api/host";
+import type { TerminalPtySpawnResult } from "@/lib/api/system";
+import type { JumpProfile } from "@/lib/bottomTerminal";
+import { terminalPtyWrite } from "@/lib/api/system";
+
+type Chunk = { data: string } | { code: number | null };
+export async function spawnJump(profile: JumpProfile, chat: string, cols: number, rows: number, receive: (chunk: Chunk) => void) {
+  const { host, user, port, legacyHostKey = false, keyPath, sshAlias } = profile;
+  const stream = new Channel<Chunk>();
+  stream.onmessage = receive;
+  const result = await invoke<TerminalPtySpawnResult>("jump_terminal_spawn", {
+    chat, profile: { host, user, port, legacyHostKey, keyPath, sshAlias }, cols, rows, stream,
+  });
+  rememberRemote(profile);
+  return result;
+}
+
+type Local = { locale: Locale | string };
+const labels = {
+  read: "side.browser.automation.readOnly",
+  confirm: "jump.strict",
+  relaxed: "jump.relaxed",
+  sent: "settings.remoteIm.notify.testOk",
+  failed: "activity.failed",
+  cancelled: "fleet.status.cancelled",
+  pending: "changes.status.pending",
+  approve: "plan.historyDecisionApproved",
+  reject: "changes.rejectDone",
+  expired: "jump.expired",
+  revoke: "side.browser.automation.takeover",
+} satisfies Record<string, MessageKey>;
+type View = {
+  grant: null | { mode: Mode; chat: string; asset: string; pending: null | {
+    id: string; command: string; automatic?: boolean;
+  } };
+};
+type Mode = "read" | "confirm" | "relaxed";
+type RecordRow = {
+  at: number;
+  kind: keyof typeof labels;
+  mode?: Mode;
+  asset?: string;
+  command?: string | null;
+  automatic?: boolean;
+};
+// Monotonic per webview. Ignore stale poll/cleanup IPC after rapid switches.
+let nextViewSeq = 0;
+function control(sid: string, chat: string, viewSeq: number, action: string, asset?: string, requestId?: string) {
+  return invoke<View | null>("jump_terminal_control", { request: { sid, chat, viewSeq, action, asset, requestId } });
+}
+
+export function JumpControl({ locale, sid, chat, profile }: Local & { sid: string; chat: string; profile: JumpProfile }) {
+  const tr = createT(locale as Locale);
+  const [view, setView] = useState<View | null>(null);
+  const [history, setHistory] = useState<RecordRow[]>([]);
+  const [clear, setClear] = useState(false);
+  const [dialog, setDialog] = useState<"grant" | "history" | "review" | null>(null);
+  const [asset, setAsset] = useState("");
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  const viewSeq = useRef(0);
+  const grant = view?.grant?.chat === chat ? view.grant : null;
+  const pending = grant?.pending?.automatic ? null : grant?.pending;
+  const gateway = address(profile);
+  useLayoutEffect(() => {
+    const activeSeq = ++nextViewSeq;
+    viewSeq.current = activeSeq;
+    let disposed = false;
+    let timer: number;
+    async function tick() {
+      const id = ++seq.current;
+      try {
+        const next = await control(sid, chat, activeSeq, "status");
+        if (disposed || id !== seq.current) return;
+        const current = next?.grant;
+        if (current?.chat === chat && current.mode === "relaxed" && current.pending?.automatic) {
+          // The host rechecks the exact proposal and policy under the PTY write lock.
+          // Neither command text nor an approval flag is accepted from MCP.
+          await control(sid, chat, activeSeq, "auto", undefined, current.pending.id);
+        }
+        if (!disposed && id === seq.current) setView(next);
+      } catch {
+        if (!disposed && id === seq.current) setView(null);
+      } finally {
+        if (!disposed) timer = window.setTimeout(tick, 750);
+      }
+    }
+    void tick();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      void control(sid, chat, ++nextViewSeq, "pause").catch(() => undefined);
+    };
+  }, [sid, chat]);
+  useEffect(() => {
+    if (pending) setDialog("review");
+    else setDialog(prev => prev === "review" ? null : prev);
+  }, [pending?.id]);
+  async function act(action: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    ++seq.current;
+    try {
+      const next = await control(sid, chat, viewSeq.current, action, asset.trim(), pending?.id);
+      ++seq.current;
+      if (next || action === "revoke") setView(next);
+      else setView(prev => prev?.grant ? { ...prev, grant: { ...prev.grant, pending: null } } : prev);
+      setDialog(null);
+    } catch { setError(true); setDialog(null); }
+    finally { setBusy(false); }
+  }
+  async function showHistory(reset = false) {
+    try {
+      const result = await invoke<{ history: RecordRow[] }>("jump_terminal_control", {
+        request: { sid, chat, viewSeq: viewSeq.current, action: reset ? "clearHistory" : "history" },
+      });
+      setHistory(result.history);
+      setClear(false);
+      setDialog("history");
+    } catch { setError(true); }
+  }
+  const validAsset = /^[a-z0-9._:@-]{1,128}$/i.test(asset.trim());
+  return <div className="jump-bar">
+    <span title={gateway}>{gateway}</span>
+    {grant ? <>
+      <button type="button" title={tr("message.edit")} disabled={busy || !!pending}
+        onClick={() => { setAsset(grant.asset); setDialog("grant"); }}>
+        <strong>{grant.asset} · {tr(labels[grant.mode])}</strong>
+      </button>
+      <button type="button" disabled={busy} onClick={() => void act("revoke")}>{tr(labels.revoke)}</button>
+      {pending && <button type="button" onClick={() => setDialog("review")}>{tr(labels.pending)}</button>}
+    </> : <button type="button" onClick={() => { setAsset(""); setDialog("grant"); }}>{tr("side.browser.automation.allow")}</button>}
+    <button type="button" onClick={() => void terminalPtyWrite(sid, "\x03").catch(() => setError(true))}>Ctrl+C</button>
+    <button type="button" onClick={() => void showHistory()}>{tr("jump.history")}</button>
+    {error && <span role="alert">{tr("jump.unavailable")}</span>}
+    <GlassModal wrapBody open={dialog === "grant"} title={tr("side.browser.automation.allow")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+      footer={<>{(["read","confirm","relaxed"] as const).map(mode => <button type="button" className="btn btn--ghost" key={mode} disabled={!chat || !validAsset || busy} onClick={() => void act(mode)}>{tr(labels[mode])}</button>)}</>}>
+      <div className="jump-form">
+        <strong>{gateway}</strong>
+        <p>{tr("jump.share")}</p>
+        <p className="rp-modal-copy">{tr("jump.policy")}</p>
+        <label>{tr("jump.asset")}<input value={asset} autoComplete="off" onChange={e => setAsset(e.target.value)}/></label>
+        {!chat && <p>{tr("jump.unavailable")}</p>}
+      </div>
+    </GlassModal>
+    <GlassModal wrapBody open={dialog === "review" && !!pending} title={tr("jump.confirm")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+      footer={<>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void act("reject")}>{tr("side.browser.automation.reject")}</button>
+        <button type="button" className="btn btn--primary" disabled={busy || !pending} onClick={() => void act("approve")}>{tr("perm.allowOnce")}</button>
+      </>}>
+      <p>{gateway} → <strong>{grant?.asset}</strong></p>
+      <pre dir="ltr" className="jump-command">{pending?.command}</pre>
+      <p>{tr("jump.review")}</p>
+    </GlassModal>
+    <GlassModal wrapBody open={dialog === "history"} title={tr("jump.history")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+      footer={history.length ? <>
+        {clear && <button type="button" className="btn btn--ghost" onClick={() => setClear(false)}>{tr("common.cancel")}</button>}
+        <button type="button" className="btn btn--ghost" onClick={() => clear ? void showHistory(true) : setClear(true)}>
+          {clear ? tr("common.confirm") : tr("automations.history.clear")}
+        </button>
+      </> : undefined}>
+      <strong>{gateway}</strong>
+      <p className="rp-modal-copy">{tr("jump.historyHint")}</p>
+      {history.length ? [...history].reverse().map((e, i) => <div key={i} className="jump-history">
+        <div className="jump-row">
+          <span>{e.asset} · {tr(labels[e.kind])}{e.automatic ? " · " + tr("jump.auto") : ""}</span>
+          <time>{new Date(e.at).toLocaleString(locale)}</time>
+        </div>
+        {e.mode && <small>{tr(labels[e.mode])}</small>}
+        {e.command !== undefined && <pre dir="ltr" className="jump-command">{e.command ?? "••••••"}</pre>}
+      </div>) : "—"}
+    </GlassModal>
+  </div>;
+}

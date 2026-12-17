@@ -28,6 +28,7 @@ import { frSettingsCode } from "./settings-code";
 import { frSettingsRemoteIm } from "./settings-remoteIm";
 import { frSettingsPet } from "./settings-pet";
 import { frAgentCli } from "./agentCli";
+import { frBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const fr: Record<MessageKey, string> = {
   ...frSettingsRemoteIm,
   ...frSettingsPet,
   ...frAgentCli,
+  ...frBrowserAutomation,
 };

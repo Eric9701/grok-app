@@ -28,6 +28,7 @@ import { deSettingsCode } from "./settings-code";
 import { deSettingsRemoteIm } from "./settings-remoteIm";
 import { deSettingsPet } from "./settings-pet";
 import { deAgentCli } from "./agentCli";
+import { deBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const de: Record<MessageKey, string> = {
   ...deSettingsRemoteIm,
   ...deSettingsPet,
   ...deAgentCli,
+  ...deBrowserAutomation,
 };

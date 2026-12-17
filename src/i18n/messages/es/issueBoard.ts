@@ -1,6 +1,8 @@
 /** Issue board */
 export const esIssueBoard = {
   "issueBoard.nav": "Tareas",
+  "issueBoard.boardView": "Tablero",
+  "issueBoard.listView": "Lista",
   "issueBoard.title": "Tareas",
   "settings.nav.issues": "Ajustes de tareas",
   "issueBoard.settingsAgentsDesc": "Quién puede tomar una tarea, y qué entorno y modelo usa.",

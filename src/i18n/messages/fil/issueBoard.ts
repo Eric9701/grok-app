@@ -1,6 +1,8 @@
 /** Issue board */
 export const filIssueBoard = {
   "issueBoard.nav": "Mga gawain",
+  "issueBoard.boardView": "Board",
+  "issueBoard.listView": "Listahan",
   "issueBoard.title": "Mga gawain",
   "settings.nav.issues": "Mga setting ng gawain",
   "issueBoard.settingsAgentsDesc": "Sino ang maaaring kumuha ng gawain, at aling runtime at modelo ang gagamitin.",

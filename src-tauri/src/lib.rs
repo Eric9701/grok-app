@@ -99,6 +99,7 @@ mod ssh_remote;
 mod side_browser_blob;
 mod side_browser_google_auth;
 mod side_browser_host;
+mod browser_automation;
 
 mod command_registry;
 
@@ -195,6 +196,7 @@ mod pr_monitor;
 mod pr_monitor_i18n;
 
 mod pty_host;
+mod terminal_automation;
 
 mod remote_im;
 

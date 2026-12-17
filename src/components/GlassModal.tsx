@@ -16,6 +16,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -113,7 +114,7 @@ export function GlassModal({
     });
   }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     return acquireNativeWebviewCover();
   }, [open]);

@@ -3,6 +3,36 @@ import type { SettingsEntry } from "../types";
 /** Settings catalog entries — runtime / tools section. */
 export const RUNTIME_TOOLS_ENTRIES: readonly SettingsEntry[] = [
   {
+    id: "runtime.browserAutomation",
+    section: "runtime",
+    tab: "tools",
+    anchorId: "settings-anchor-browser-automation",
+    labelKey: "settings.browserAutomation",
+    descKeys: [
+      "settings.browserAutomationDesc",
+      "settings.browserAutomationApplyHint",
+      "settings.browserAutomationOff",
+      "settings.browserAutomationReady",
+      "settings.browserScopeLocal",
+      "settings.browserScopeTrusted",
+      "settings.browserScopeAll",
+      "settings.browserSites",
+    ],
+    keywords: [
+      "browser automation",
+      "localhost",
+      "webview",
+      "可信站点",
+      "受信任站点",
+      "trusted sites",
+      "atlas-browser",
+      "side browser",
+      "浏览器自动化",
+      "本机页面",
+      "侧边浏览器",
+    ],
+  },
+  {
     id: "runtime.workflows",
     section: "runtime",
     tab: "tools",

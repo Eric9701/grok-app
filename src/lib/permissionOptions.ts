@@ -262,5 +262,9 @@ export function mapPermissionButtons(
   } else {
     out.push({ decision: "deny", optionId: "reject-once", label: L.deny });
   }
-  return out;
+  // An Auto shell escalation cannot create a session grant. Do not
+  // synthesize a session button from the single-use option in this case.
+  return (options as { onceOnly?: boolean } | null)?.onceOnly === true
+    ? out.filter((button) => button.decision !== "allow_session")
+    : out;
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
-use crate::acp_client::{AcpClient, AcpEvent};
+use crate::acp_client::{AcpClient, AcpEvent, InitializeClient};
 use crate::error::{AgentError, AgentErrorCode};
 use crate::journal_throttle::JournalWriteThrottle;
 use crate::mock_acp::MockConnectMode;
@@ -1550,9 +1550,11 @@ impl SessionManager {
             "connect session_open_begin"
         );
         let rewind_index = meta.fork_rewind_prompt_index;
-        let open_result = Self::with_handshake_budget(
-            client.initialize_and_open_session(resume_agent_sid.as_deref(), fork_agent),
-        )
+        let open_result = Self::with_handshake_budget(client.initialize_and_open_session(
+            InitializeClient::for_chat(&runtime_choice),
+            resume_agent_sid.as_deref(),
+            fork_agent,
+        ))
         .await;
 
         match open_result {
@@ -2078,7 +2080,10 @@ impl SessionManager {
                 }
             });
         }
-        if let Err(e) = client.initialize_and_auth().await {
+        if let Err(e) = client
+            .initialize_and_auth(InitializeClient::AtlasDesktop)
+            .await
+        {
             tracing::warn!(code = e.code.as_str(), error = %e.message, "prewarm init failed");
             Self::kill_acp_bounded(&client).await;
             self.clear_prewarm_if_current(epoch);

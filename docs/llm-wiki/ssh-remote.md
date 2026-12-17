@@ -1,5 +1,7 @@
 # SSH remote hosts
 
+For interactive SSH and JumpServer terminals, imported project aliases and Atlas approval, see [Terminal automation](terminal-automation.md).
+
 Remote workspaces are sliced. This page is the product contract for agents.
 
 Related: [settings-ia.md](./settings-ia.md), [session-continuity.md](./session-continuity.md), [media-delivery.md](./media-delivery.md).

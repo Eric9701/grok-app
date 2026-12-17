@@ -22,6 +22,7 @@ import { CostRollupPanel } from "@/components/CostRollupPanel";
 import { StreamingMessagesJsonPanel } from "@/components/StreamingMessagesJsonPanel";
 import { StreamingAcpNdjsonPanel } from "@/components/StreamingAcpNdjsonPanel";
 import { WorkflowsDiscoveryBlock } from "@/components/WorkflowsSettingsBlock";
+import { BrowserAutomationSettingsCard } from "./BrowserAutomationSettingsCard";
 import { resolvePartialStreamBanner } from "@/lib/partialStreamHonesty";
 import {
   isValidProxyUrl,
@@ -696,6 +697,7 @@ export function RuntimeSection() {
             )}
             {activeTab === "tools" && (
               <>
+                <BrowserAutomationSettingsCard />
                 {onWorkflowsEnabled ? (
                   <div
                     className={

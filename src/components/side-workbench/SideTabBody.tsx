@@ -19,6 +19,8 @@ export type SideTabBodyProps = {
   tab: SideTab;
   projectPath?: string | null;
   sshAlias?: string | null;
+  sessionId?: string | null;
+  ensureBrowserSession?: (expectedId: string | null) => Promise<string | null>;
   active?: boolean;
 };
 
@@ -27,6 +29,8 @@ export function SideTabBody({
   tab,
   projectPath = null,
   sshAlias = null,
+  sessionId = null,
+  ensureBrowserSession,
   active = true,
 }: SideTabBodyProps) {
   const tr = useMemo(() => createT(locale as Locale), [locale]);
@@ -36,10 +40,14 @@ export function SideTabBody({
       <BrowserTab
         locale={locale}
         tabId={tab.id}
+        inheritPopup={tab.inheritPopup}
         url={tab.url}
         title={tab.title || tab.name}
         active={active}
         sshAlias={sshAlias}
+        sessionId={sessionId}
+        ensureBrowserSession={ensureBrowserSession}
+        projectPath={projectPath}
       />
     );
   }

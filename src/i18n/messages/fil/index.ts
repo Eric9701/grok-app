@@ -28,6 +28,7 @@ import { filSettingsCode } from "./settings-code";
 import { filSettingsRemoteIm } from "./settings-remoteIm";
 import { filSettingsPet } from "./settings-pet";
 import { filAgentCli } from "./agentCli";
+import { filBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const fil: Record<MessageKey, string> = {
   ...filSettingsRemoteIm,
   ...filSettingsPet,
   ...filAgentCli,
+  ...filBrowserAutomation,
 };

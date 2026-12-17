@@ -18,6 +18,47 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::{AgentError, AgentErrorCode};
 
+// A successful RPC only means stdout has been read. The session pump may
+// still be persisting earlier chunks. Use the lifetime of the FIFO event as
+// a barrier before #522 recovery and history reconciliation. No locks held.
+async fn enqueue_prompt_complete(
+    events: &mpsc::UnboundedSender<(Option<String>, AcpEvent)>,
+    session_id: String,
+    stop_reason: String,
+    turn_id: Option<&str>,
+) {
+    let (processed, processing) = tokio::sync::watch::channel(());
+    let turn = turn_id.map(|id| PromptTurn {
+        id: id.to_owned(),
+        _processing: processing,
+    });
+    let _ = events.send((
+        Some(session_id),
+        AcpEvent::PromptComplete {
+            stop_reason,
+            authoritative: true,
+            turn,
+        },
+    ));
+    if turn_id.is_some() {
+        processed.closed().await;
+    }
+}
+
+/// Kept alive through the event handler's last journal write. Dropping the
+/// event (including an unroutable event) releases the RPC waiter.
+#[derive(Debug, Clone)]
+pub struct PromptTurn {
+    id: String,
+    _processing: tokio::sync::watch::Receiver<()>,
+}
+
+impl PromptTurn {
+    pub fn is_stale(&self, active_turn_id: Option<&str>) -> bool {
+        active_turn_id != Some(self.id.as_str())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AcpEvent {
     State {
@@ -80,6 +121,7 @@ pub enum AcpEvent {
         /// (tools still open, or more text still coming), so it must not be
         /// treated as terminal.
         authoritative: bool,
+        turn: Option<PromptTurn>,
     },
     /// Provider/API retry loop (sessionUpdate = retry_state). Host caps retries.
     RetryState {
@@ -1588,6 +1630,11 @@ impl AcpClient {
         self.runtime_profile_id.as_deref()
     }
 
+    /// True when this process was started on an SSH remote host.
+    pub fn is_ssh_session(&self) -> bool {
+        self.ssh_alias.is_some()
+    }
+
     pub fn hides_agent_session_meta(&self) -> bool {
         self.hides_agent_session_meta
     }
@@ -1713,11 +1760,7 @@ impl AcpClient {
         // Response to our request (result or error present)
         if let Some(id) = json_id_u64(msg.get("id")) {
             if msg.get("result").is_some() || msg.get("error").is_some() {
-                let mut pending_method: Option<String> = None;
-                let mut pending_session: Option<String> = None;
                 if let Some(p) = self.pending.lock().remove(&id) {
-                    pending_method = Some(p.method.clone());
-                    pending_session = p.session_id.clone();
                     if let Some(err) = msg.get("error") {
                         let full = format_jsonrpc_error(err);
                         warn!("acp ← {} id={id} error: {}", p.method, full);
@@ -1745,29 +1788,9 @@ impl AcpClient {
                             .map(|o| o.keys().cloned().collect::<Vec<_>>())
                     );
                 }
-                // Authoritative turn end for session/prompt (#522):
-                // Some CLI builds omit `result.stopReason` even after a successful
-                // RPC. Always emit PromptComplete so Host clears prompt_in_flight
-                // and leaves Streaming/busy. Prefer stopReason → stop_reason → end_turn.
-                let is_prompt = pending_method
-                    .as_deref()
-                    .is_some_and(|m| m == "session/prompt")
-                    || msg.pointer("/result/stopReason").is_some()
-                    || msg.pointer("/result/stop_reason").is_some();
-                if is_prompt && msg.get("result").is_some() {
-                    let sr = msg
-                        .pointer("/result/stopReason")
-                        .or_else(|| msg.pointer("/result/stop_reason"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("end_turn");
-                    let _ = self.event_tx.send((
-                        pending_session.clone(),
-                        AcpEvent::PromptComplete {
-                            stop_reason: sr.to_string(),
-                            authoritative: true,
-                        },
-                    ));
-                }
+                // Only the matching prompt waiter enqueues the authoritative
+                // completion. A late response after the quiet fallback must
+                // never terminate a subsequent turn.
                 // session/prompt result.usage is a **billing aggregate** for the
                 // turn (often summed across modelCalls). Frontend must NOT use it
                 // as context-window occupancy — that lives on stream
@@ -1941,6 +1964,7 @@ impl AcpClient {
                         AcpEvent::PromptComplete {
                             stop_reason: stop.clone(),
                             authoritative: false,
+                            turn: None,
                         },
                     ));
                     // Grace period: free waiters only if the RPC result never arrives.
@@ -2750,10 +2774,11 @@ impl AcpClient {
     /// Returns `(session_id, resumed)`.
     pub async fn initialize_and_open_session(
         &self,
+        client: InitializeClient,
         resume_session_id: Option<&str>,
         fork_session: bool,
     ) -> Result<(String, bool), AgentError> {
-        self.initialize_and_auth().await?;
+        self.initialize_and_auth(client).await?;
         self.open_session(resume_session_id, fork_session).await
     }
 
@@ -2763,13 +2788,13 @@ impl AcpClient {
     /// draft) so the later `session/new` on a real project is near-instant.
     /// `session/new`'s cwd is a per-session parameter, so the prewarm spawn
     /// cwd does not bind the chat to a project.
-    pub async fn initialize_and_auth(&self) -> Result<Value, AgentError> {
+    pub async fn initialize_and_auth(&self, client: InitializeClient) -> Result<Value, AgentError> {
         // Do not advertise client fs methods we do not implement — avoids agent
         // hanging on fs/readTextFile while we never reply.
         let init = self
             .request_timeout(
                 "initialize",
-                wire_initialize_params(),
+                wire_initialize_params(client),
                 HANDSHAKE_TIMEOUT_SECS,
             )
             .await
@@ -2781,7 +2806,7 @@ impl AcpClient {
             .and_then(|v| v.as_str());
         crate::cli_probe::record_acp_agent_version(acp_agent_version);
         info!(
-            "acp initialized agentVersion={:?} loadSession={:?} rewind={:?}",
+            "acp initialized client={client:?} agentVersion={:?} loadSession={:?} rewind={:?}",
             acp_agent_version,
             init.pointer("/agentCapabilities/loadSession")
                 .or_else(|| init.pointer("/capabilities/loadSession")),
@@ -2957,13 +2982,21 @@ impl AcpClient {
                 self.app_session_id.as_deref(),
             )
             .map(str::to_string);
+            let browser_purpose = if crate::browser_automation::runtime_allows_browser(
+                self.runtime_profile_id(),
+            ) {
+                crate::browser_automation::BrowserSessionPurpose::LocalInteractive
+            } else {
+                crate::browser_automation::BrowserSessionPurpose::Unspecified
+            };
             let budget = crate::extensions::MCP_CONNECT_BUDGET;
             let servers = match tokio::time::timeout(
                 budget,
                 tauri::async_runtime::spawn_blocking(move || {
-                    crate::extensions::build_session_mcp_servers_for_connect(
+                    crate::extensions::build_session_mcp_servers_for_connect_purposed(
                         Some(project_cwd.as_str()),
                         app_session_id.as_deref(),
+                        browser_purpose,
                     )
                 }),
             )
@@ -3185,7 +3218,7 @@ impl AcpClient {
     /// Back-compat: always create a new session.
     #[allow(dead_code)]
     pub async fn initialize_and_new_session(&self) -> Result<String, AgentError> {
-        self.initialize_and_open_session(None, false)
+        self.initialize_and_open_session(InitializeClient::Generic, None, false)
             .await
             .map(|(sid, _)| sid)
     }
@@ -3387,12 +3420,17 @@ impl AcpClient {
             .lock()
             .clone()
             .ok_or_else(|| AgentError::new(AgentErrorCode::AgentCrashed, "no session"))?;
-        self.prompt_for(&sid, text).await
+        self.prompt_for(&sid, text, None).await.map(|_| ())
     }
 
     /// Prompt an explicit agent session (`session/prompt`).
     /// Shared-process multi-session: callers MUST pass the session they mean.
-    pub async fn prompt_for(&self, session_id: &str, text: &str) -> Result<(), AgentError> {
+    pub async fn prompt_for(
+        &self,
+        session_id: &str,
+        text: &str,
+        turn_id: Option<&str>,
+    ) -> Result<String, AgentError> {
         let sid = session_id.to_string();
 
         self.stopped.store(false, Ordering::SeqCst);
@@ -3412,26 +3450,8 @@ impl AcpClient {
             .unwrap_or("end_turn")
             .to_string();
 
-        let _ = self.event_tx.send((
-            Some(sid.clone()),
-            AcpEvent::Stream {
-                kind: StreamKind::Assistant,
-                text: String::new(),
-                message_id: None,
-                done: true,
-            },
-        ));
-        // Belt-and-suspenders with handle_line's unconditional PromptComplete
-        // for session/prompt Ok (#522). Duplicate authoritative completes are
-        // safe: second pass finds prompt_in_flight already false.
-        let _ = self.event_tx.send((
-            Some(sid),
-            AcpEvent::PromptComplete {
-                stop_reason: stop,
-                authoritative: true,
-            },
-        ));
-        Ok(())
+        enqueue_prompt_complete(&self.event_tx, sid, stop.clone(), turn_id).await;
+        Ok(stop)
     }
 
     /// Inject guidance into the active prompt without cancelling the turn.
@@ -3783,8 +3803,25 @@ pub fn init_offers_auth_method(init: &Value, method_id: &str) -> bool {
         })
 }
 
-pub fn wire_initialize_params() -> Value {
-    json!({
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitializeClient {
+    Generic,
+    AtlasDesktop,
+}
+
+impl InitializeClient {
+    pub fn for_chat(runtime: &crate::agent_runtimes::RuntimeChoice) -> Self {
+        use crate::agent_runtimes::RuntimeChoice;
+        match runtime {
+            RuntimeChoice::Legacy => Self::AtlasDesktop,
+            RuntimeChoice::Ready(profile) if profile.kind == "atlas" => Self::AtlasDesktop,
+            _ => Self::Generic,
+        }
+    }
+}
+
+pub fn wire_initialize_params(client: InitializeClient) -> Value {
+    let mut params = json!({
         "protocolVersion": 1,
         "clientInfo": { "name": "grok-app", "version": "0.1.0" },
         "capabilities": {
@@ -3797,7 +3834,13 @@ pub fn wire_initialize_params() -> Value {
                 "x.ai/bashOutputNoColor": true
             }
         }
-    })
+    });
+    // Atlas reads initialize._meta to decide whether Auto can ask the user
+    // for permission. A generic client may receive a silent denial instead.
+    if client == InitializeClient::AtlasDesktop {
+        params["_meta"] = json!({ "clientType": "grok_desktop" });
+    }
+    params
 }
 
 /// Extract per-model context window sizes from the `initialize` result's
@@ -4065,12 +4108,13 @@ pub fn decode_permission_request(rpc_id: u64, params: &Value) -> AcpEvent {
         .unwrap_or_else(|| "tool".into());
     // Options are usually top-level; accept a few alternate shapes so empty
     // lists don't force UI/Host generic fallbacks that CLI rejects (#542).
-    let options = params
+    let mut options = params
         .get("options")
         .cloned()
         .or_else(|| params.get("permissionOptions").cloned())
         .or_else(|| tool_call.get("options").cloned())
         .unwrap_or_else(|| json!([]));
+    crate::permission::normalize_desktop_options(&mut options);
     AcpEvent::PermissionRequest {
         rpc_id,
         tool_call_id,
@@ -6464,6 +6508,61 @@ mod retry_tests {
 #[cfg(test)]
 mod prompt_fallback_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn queued_completion_waits_for_tail_and_handler_drop() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send((
+            Some("sid".into()),
+            AcpEvent::Stream {
+                kind: StreamKind::Assistant,
+                text: "tail".into(),
+                message_id: None,
+                done: false,
+            },
+        ))
+        .unwrap();
+        let waiter = tokio::spawn(async move {
+            enqueue_prompt_complete(&tx, "sid".into(), "end_turn".into(), Some("turn")).await;
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some((_, AcpEvent::Stream { .. }))
+        ));
+        let (sid, event) = rx.recv().await.unwrap();
+        assert_eq!(sid.as_deref(), Some("sid"));
+        let AcpEvent::PromptComplete {
+            authoritative: true,
+            turn: Some(turn),
+            ..
+        } = &event
+        else {
+            panic!("expected the authoritative completion");
+        };
+        assert!(!turn.is_stale(Some("turn")));
+        assert!(turn.is_stale(Some("next")));
+        assert!(turn.is_stale(None));
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        drop(event);
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn dropped_pump_releases_prompt_recovery() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        drop(rx);
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            enqueue_prompt_complete(&tx, "sid".into(), "end_turn".into(), Some("turn")),
+        )
+        .await
+        .unwrap();
+    }
 
     fn grace() -> Duration {
         Duration::from_millis(PROMPT_COMPLETE_FALLBACK_GRACE_MS)

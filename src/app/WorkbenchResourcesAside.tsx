@@ -55,6 +55,7 @@ export type WorkbenchResourcesAsideProps = {
   /** Paths that must appear in Review even if sessionChanges is empty. */
   reviewPinnedPaths?: readonly string[];
   sessionId: string | null;
+  ensureBrowserSession?: (expectedId: string | null) => Promise<string | null>;
   plan: SessionPlanState;
   planFocusKey: number | null;
   composerMode: string;
@@ -104,6 +105,7 @@ export function WorkbenchResourcesAside(props: WorkbenchResourcesAsideProps) {
     reviewFocusToken = 0,
     reviewPinnedPaths = [],
     sessionId,
+    ensureBrowserSession,
     plan,
     planFocusKey,
     composerMode,
@@ -231,6 +233,8 @@ export function WorkbenchResourcesAside(props: WorkbenchResourcesAsideProps) {
           <SideWorkbench
             locale={locale}
             projectPath={effectiveProjectPath}
+            sessionId={sessionId}
+            ensureBrowserSession={ensureBrowserSession}
             sshAlias={sshAlias}
             projectName={projectName}
             isGitProject={sideIsGitProject}

@@ -37,11 +37,14 @@ import { ReviewTab } from "./ReviewTab";
 import { SkillsTab } from "./SkillsTab";
 import { SidePicker } from "./SidePicker";
 import { SideTabBar } from "./SideTabBar";
+import { BrowserPopups } from "./BrowserPopups";
 import { SideTabBody } from "./SideTabBody";
 
 export type SideWorkbenchProps = {
   locale: Locale | string;
   projectPath?: string | null;
+  sessionId?: string | null;
+  ensureBrowserSession?: (expectedId: string | null) => Promise<string | null>;
   sshAlias?: string | null;
   projectName?: string | null;
   isGitProject?: boolean;
@@ -85,6 +88,8 @@ export type SideWorkbenchProps = {
 export function SideWorkbench({
   locale,
   projectPath = null,
+  sessionId = null,
+  ensureBrowserSession,
   sshAlias = null,
   projectName = null,
   isGitProject = false,
@@ -489,6 +494,8 @@ export function SideWorkbench({
                       tab={tab}
                       projectPath={projectPath}
                       sshAlias={sshAlias}
+                      sessionId={sessionId}
+                      ensureBrowserSession={ensureBrowserSession}
                       active={paneActive && isActive}
                     />
                   </div>
@@ -498,6 +505,9 @@ export function SideWorkbench({
         )}
       </div>
 
+      {paneActive && (
+        <BrowserPopups key={sessionId} locale={locale} state={state} onChange={setState} />
+      )}
       <GlassModal
         open={!!bulkCloseConfirm}
         onClose={() => setBulkCloseConfirm(null)}

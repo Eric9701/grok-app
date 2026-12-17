@@ -84,9 +84,7 @@ import {
 } from "@/lib/gateClock";
 import {
   classifyPermissionResolveFailure,
-  parkedPermissionAfterSettle,
   shouldDismissPermissionOnFailure,
-  visiblePermissionAfterSettle,
 } from "@/lib/permissionSettle";
 import { WallpaperMediaLayer } from "@/components/WallpaperMediaLayer";
 import { SidebarCliImportCta } from "@/components/SidebarCliImportCta";
@@ -126,6 +124,7 @@ import {
   type AskUserPayload,
   type ChatMessage,
   type PermissionPayload,
+  type SessionSnapshot,
 } from "@/lib/session";
 import {
   INITIAL_CONTEXT_USAGE,
@@ -608,10 +607,8 @@ const SetupWizard = lazy(async () => {
   const m = await import("@/components/SetupWizard");
   return { default: m.SetupWizard };
 });
-const BottomTerminal = lazy(async () => {
-  const m = await import("@/components/bottom-terminal/BottomTerminal");
-  return { default: m.BottomTerminal };
-});
+const BottomTerminal = lazy(() => import("@/components/bottom-terminal/BottomTerminal")
+  .then(m => ({ default: m.BottomTerminal })));
 // Settings tree (~12k lines) only loads when the settings overlay opens.
 const WorkbenchSettingsStage = lazy(async () => {
   const m = await import("@/app/WorkbenchSettingsStage");
@@ -674,6 +671,7 @@ import {
   createSideWorkbenchChromeHost,
   useSideWorkbenchChrome,
 } from "@/hooks/useSideWorkbenchChrome";
+import { RemoteTerminalPrompt } from "@/components/bottom-terminal/RemoteTerminalPrompt";
 import { useBottomTerminal } from "@/hooks/useBottomTerminal";
 import { useProjectSpaces } from "@/hooks/useProjectSpaces";
 import {
@@ -685,7 +683,7 @@ import {
 } from "@/lib/projectSpaces";
 import type { ContextMenuState } from "@/lib/app/appDialogTypes";
 import { useSessionRuntime } from "@/hooks/useSessionRuntime";
-import { usePermissionCardRestore } from "@/hooks/usePermissionCardRestore";
+import { useSessionPermissionCard } from "@/hooks/useSessionPermissionCard";
 import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 import { useSessionConnect, createSessionConnectHost } from "@/hooks/useSessionConnect";
 import { useSessionProviderChip } from "@/hooks/useSessionProviderChip";
@@ -1229,7 +1227,7 @@ export function AppWorkbench() {
     hostRef: mcpDoctorHostRef,
     projectPath: activeProject?.path ?? null,
   });
-  const bottomTerminal = useBottomTerminal(activeProject?.id);
+  const bottomTerminal = useBottomTerminal(activeProject?.id, session.sessionId);
   const [bottomTerminalMounted, setBottomTerminalMounted] = useState(false);
   useEffect(() => {
     if (bottomTerminal.state.open || bottomTerminal.state.tabs.length > 0) {
@@ -1661,33 +1659,14 @@ export function AppWorkbench() {
   }, [appGate]);
   /** In-conversation find (Cmd/Ctrl+F) — not the palette/session search. */
   const [showChatFind, setShowChatFind] = useState(false);
-  const [perm, setPerm] = useState<PermissionPayload | null>(null);
+  const {
+    perm, setPerm, pendingPermBySessionRef, restorePermission, settlePermission,
+    retry: retryPermission,
+  } = useSessionPermissionCard(session, viewingSessionIdRef);
   const permBarRef = useRef<HTMLDivElement | null>(null);
   const [askUser, setAskUser] = useState<AskUserPayload | null>(null);
   const askUserRef = useRef(askUser);
   askUserRef.current = askUser;
-  /**
-   * Unanswered gates per session (`sessionId` → payload).
-   *
-   * A background turn can ask for approval while the user reads another chat.
-   * Without this the request was toast-only and lost forever: returning to that
-   * chat showed no bar and the turn blocked until the agent timed out. Entries
-   * are restored on `openSession` and dropped once answered / turn resolved.
-   */
-  const pendingPermBySessionRef = useRef<Map<string, PermissionPayload>>(
-    new Map(),
-  );
-  const permCardRestore = usePermissionCardRestore({
-    sessionId: session.sessionId,
-    awaiting: session.state === "awaiting_permission",
-    perm,
-    enabled: api.isTauri(),
-    pull: api.sessionPendingPermission,
-    apply: (gate) => {
-      pendingPermBySessionRef.current.set(gate.sessionId, gate);
-      if (viewingSessionIdRef.current === gate.sessionId) setPerm(gate);
-    },
-  });
   /**
    * When each pending permission request first started its clock
    * (`sessionId:rpcId` → epoch ms).
@@ -2104,6 +2083,7 @@ export function AppWorkbench() {
     releaseSessionConnection,
     syncEnsureConnectingUi,
     ensureConnected,
+    ensureBrowserSession,
     retryAgentConnect,
   } = useSessionConnect({
     hostRef: sessionConnectHostRef,
@@ -3459,12 +3439,7 @@ export function AppWorkbench() {
       void tryApplyAutomationFromSession(sessionId);
     };
     host.gates.restoreForSession = (sessionId, { stillThisOpen, liveSessionId }) => {
-      restoreSessionGate(sessionId, stillThisOpen, {
-        parked: pendingPermBySessionRef,
-        apply: setPerm,
-        pull: api.sessionPendingPermission,
-        enabled: api.isTauri(),
-      });
+      restorePermission(sessionId, stillThisOpen);
       restoreSessionGate(sessionId, stillThisOpen, {
         parked: pendingAskUserBySessionRef,
         apply: setAskUser,
@@ -10960,33 +10935,12 @@ export function AppWorkbench() {
       decision: "allow_once" | "allow_session" | "deny" | "cancel",
       optionId: string,
     ) => {
-      const settleAnswered = () => {
-        // Only drop the request we just answered. A follow-up
-        // session://permission can land before this IPC returns; clearing
-        // the whole chat here wiped that card and left Needs permission
-        // with nothing to click.
-        const kept = parkedPermissionAfterSettle(
-          pendingPermBySessionRef.current,
-          p.sessionId,
-          p.rpcId,
-        );
+      const settleAnswered = (snap?: SessionSnapshot) => {
         dropGateClock(
           permRaisedAtRef.current,
           gateClockKey(p.sessionId, p.rpcId),
         );
-        if (viewingSessionIdRef.current !== p.sessionId) return;
-        setPerm((cur) => visiblePermissionAfterSettle(cur, p, kept));
-        if (pendingPermBySessionRef.current.has(p.sessionId)) return;
-        restoreSessionGate(
-          p.sessionId,
-          () => viewingSessionIdRef.current === p.sessionId,
-          {
-            parked: pendingPermBySessionRef,
-            apply: setPerm,
-            pull: api.sessionPendingPermission,
-            enabled: api.isTauri(),
-          },
-        );
+        settlePermission(p, snap);
       };
       return api
         .sessionResolvePermission({
@@ -11000,9 +10954,7 @@ export function AppWorkbench() {
           options: p.options,
           toolName: p.toolName,
         })
-        .then(() => {
-          settleAnswered();
-        })
+        .then(settleAnswered)
         .catch((e) => {
           const code =
             e && typeof e === "object" && "code" in e
@@ -11022,7 +10974,7 @@ export function AppWorkbench() {
           throw e instanceof Error ? e : new Error(msg);
         });
     },
-    [showToast, tr],
+    [showToast, tr, settlePermission],
   );
 
   const denyActivePermission = useCallback(
@@ -12799,7 +12751,7 @@ export function AppWorkbench() {
             permRestorePending={
               session.state === "awaiting_permission" && perm == null
             }
-            onRetryPermRestore={permCardRestore.retry}
+            onRetryPermRestore={retryPermission}
             permBarRef={permBarRef}
             setAskUser={setAskUser}
             permCountdownStartedAt={permCountdownStartedAt}
@@ -12903,13 +12855,14 @@ export function AppWorkbench() {
           </WorkbenchChatStage>
           </>
           </WorkbenchMainPane>
+          <RemoteTerminalPrompt locale={locale} chat={session.sessionId} addTab={bottomTerminal.addTab} />
           {bottomTerminalMounted ? (
             <Suspense fallback={null}>
               <BottomTerminal
-                locale={locale}
+                locale={locale} chatId={session.sessionId}
                 projectPath={effectiveProjectPath}
                 sshAlias={activeProject?.sshAlias ?? null}
-                state={bottomTerminal.state}
+                state={bottomTerminal.state} parkedTabs={bottomTerminal.parkedTabs} ensureChat={ensureBrowserSession}
                 onAddTab={bottomTerminal.addTab}
                 onCloseTab={bottomTerminal.closeTab}
                 onCloseAllTabs={bottomTerminal.closeAllTabs}
@@ -12934,11 +12887,8 @@ export function AppWorkbench() {
           beginAsideResize={beginAsideResize}
           effectiveProjectPath={effectiveProjectPath}
           sshAlias={activeProject?.sshAlias ?? null}
-          projectName={
-            activeProject
-              ? projectDisplayName(activeProject, tr)
-              : tr("composer.noProject")
-          }
+          projectName={projectDisplayName(activeProject, tr)}
+          ensureBrowserSession={ensureBrowserSession}
           sideIsGitProject={sideIsGitProject}
           sideWorkbench={sideWorkbench}
           setSideWorkbench={setSideWorkbench}

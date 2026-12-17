@@ -7,8 +7,8 @@
  * never arrived, pull again after a short gap and expose a manual retry.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PermissionPayload } from "@/lib/session";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
+import type { PermissionPayload, SessionSnapshot } from "@/lib/session";
 
 const RESTORE_GAP_MS = 300;
 
@@ -19,24 +19,39 @@ export function usePermissionCardRestore(opts: {
   enabled: boolean;
   pull: (sessionId: string) => Promise<PermissionPayload | null>;
   apply: (gate: PermissionPayload) => void;
-}): { restoring: boolean; retry: () => void } {
-  const { sessionId, awaiting, perm, enabled, pull, apply } = opts;
+  readState?: (sessionId: string) => Promise<SessionSnapshot>;
+  sync?: (sessionId: string, snapshot: SessionSnapshot) => void;
+}) {
+  const { sessionId, awaiting, perm, enabled } = opts;
   const [restoring, setRestoring] = useState(false);
   const attemptRef = useRef(0);
-  const applyRef = useRef(apply);
-  applyRef.current = apply;
-  const pullRef = useRef(pull);
-  pullRef.current = pull;
+  const latest = useRef(opts);
+  latest.current = opts;
+  // A clear can arrive while the visible card is already null. React then
+  // skips that state update, but a missing state event still needs a recheck.
+  const [revision, recheck] = useReducer((value: number) => value + 1, 0);
+  const invalidate = useCallback(() => {
+    attemptRef.current++;
+    recheck();
+  }, []);
 
   const run = useCallback(
     (id: string, attempt: number) => {
       if (!enabled) return;
       setRestoring(true);
-      void pullRef
-        .current(id)
-        .then((gate) => {
+      void latest.current
+        .pull(id)
+        .then(async (gate) => {
           if (attemptRef.current !== attempt) return;
-          if (gate && gate.sessionId === id) applyRef.current(gate);
+          if (gate) {
+            if (gate.sessionId === id) latest.current.apply(gate);
+            return;
+          }
+          // A null card can race a new request. Never infer Ready from it.
+          const snap = await latest.current.readState?.(id);
+          if (snap?.sessionId === id && attemptRef.current === attempt) {
+            latest.current.sync?.(id, snap);
+          }
         })
         .catch(() => {
           // Keep the placeholder; the user can retry.
@@ -48,7 +63,7 @@ export function usePermissionCardRestore(opts: {
     [enabled],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!sessionId || !awaiting || perm || !enabled) {
       setRestoring(false);
       return;
@@ -59,15 +74,19 @@ export function usePermissionCardRestore(opts: {
       if (attemptRef.current !== attempt) return;
       run(sessionId, attempt);
     }, RESTORE_GAP_MS);
-    return () => window.clearTimeout(timer);
-  }, [sessionId, awaiting, perm, enabled, run]);
+    return () => {
+      window.clearTimeout(timer);
+      // A request which already left the renderer can outlive its timer.
+      attemptRef.current++;
+    };
+  }, [sessionId, awaiting, perm, enabled, run, revision]);
 
   const retry = useCallback(() => {
-    if (!sessionId || !enabled) return;
+    if (!sessionId || !enabled || !awaiting || perm) return;
     const attempt = attemptRef.current + 1;
     attemptRef.current = attempt;
     run(sessionId, attempt);
-  }, [sessionId, enabled, run]);
+  }, [sessionId, enabled, awaiting, perm, run]);
 
-  return { restoring, retry };
+  return { restoring, retry, invalidate };
 }

@@ -243,3 +243,51 @@ fn reconcile_accepts_bootstrapped_suffix_and_skips_stale_branch_tools() {
     assert_eq!(journal.len(), 3);
     assert_eq!(journal[2].content, "fresh");
 }
+
+#[test]
+fn reconcile_repairs_merged_stream_tail_once_across_tools() {
+    let mut journal = vec![
+        reconcile_test_message("u", "user", "question"),
+        reconcile_test_message("a", "assistant", "核对\n\n进度\n\n目标：IF"),
+    ];
+    journal[1].thought = Some("keep".into());
+    let mut rows = reconcile_test_rows(&[("user", "question"), ("assistant", "核对")]);
+    rows.push(("tool".into(), "ok".into(), Some("call".into())));
+    rows.extend(reconcile_test_rows(&[
+        ("assistant", "进度"),
+        ("assistant", "目标：IFD）\n\n请确认。"),
+    ]));
+    let fence = rewind_fence::RewindFence::default();
+    for expected in [2, 0] {
+        assert_eq!(
+            reconcile_history_rows(&mut journal, &rows, &HashMap::new(), &fence),
+            expected
+        );
+        assert_eq!(journal.len(), 3);
+        assert_eq!(journal[1].id, "a");
+        assert_eq!(journal[1].thought.as_deref(), Some("keep"));
+        assert_eq!(
+            journal[1].content,
+            "核对\n\n进度\n\n目标：IFD）\n\n请确认。"
+        );
+    }
+}
+
+#[test]
+fn merged_stream_repair_requires_exact_history_and_unique_row() {
+    let mut turn = vec![reconcile_test_message("a", "assistant", "progress\n\npar")];
+    assert_eq!(
+        extend_merged_assistant(&mut turn, &["other"], "partial"),
+        None
+    );
+    assert_eq!(
+        extend_merged_assistant(&mut turn, &["progress"], "different"),
+        None
+    );
+    turn.push(reconcile_test_message("b", "assistant", "other"));
+    assert_eq!(
+        extend_merged_assistant(&mut turn, &["progress"], "partial"),
+        None
+    );
+    assert_eq!(turn[0].content, "progress\n\npar");
+}

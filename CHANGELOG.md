@@ -11,6 +11,26 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [Unreleased]
+
+### Added
+
+- Remote terminals now support SSH, private keys and SSH Config imports.
+- Group and star connections or ask Atlas to open one by name.
+- Reuse saved JumpServer connections and review terminal command history.
+- JumpServer can now run selected queries automatically in relaxed mode.
+- Connect to JumpServer and approve Atlas terminal commands one at a time.
+- Atlas can press Enter in a selected browser input. Terminal broadcasts require confirmation.
+- Atlas can now switch between approved browser windows. Native popups have their own pause and takeover controls.
+- The side browser opens web popups in tabs. Full trust can follow same-origin popups when you opt in.
+- The side browser now offers read-only access, per-click approval and full trust. Full trust skips click prompts across turns only in the current chat, tab and site.
+
+### Fixed
+
+- JumpServer terminals now stay connected when you switch chats or projects.
+- JumpServer connections can opt into legacy ssh-rsa host signatures per gateway.
+- JumpServer Luna connections now keep their original popup window.
+
 ## [0.2.54] - 2026-12-14
 
 > **Highlight:** Chat and tasks can search this project's knowledge base.

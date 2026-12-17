@@ -44,7 +44,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
-use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Url};
+use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, Url};
 
 const LABEL_PREFIX: &str = "resource-browser";
 
@@ -110,7 +110,13 @@ pub(crate) fn emit_page_load(app: &AppHandle, phase: &str, label: &str, url: &st
         SideBrowserPageLoadPayload {
             phase: phase.into(),
             label: label.into(),
-            url: url.into(),
+            // Progress listeners only need the label and phase. Popup URLs
+            // may contain one-time parameters intended only for the opener.
+            url: if label.starts_with("resource-browser-popup_") || label.starts_with("resource-browser-native_") {
+                String::new()
+            } else {
+                url.into()
+            },
         },
     ) {
         tracing::warn!(error = %e, "side-browser page-load emit failed");
@@ -137,6 +143,16 @@ fn validate_side_label(label: &str) -> Result<(), String> {
         return Err(format!("side browser label must start with {LABEL_PREFIX}"));
     }
     Ok(())
+}
+
+/// A Luna connection is opened by the asset page. Replaying just its URL
+/// in a new child WebView loses the original browsing context and opener.
+fn is_luna_connection(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.path().trim_end_matches('/').ends_with("/luna")
+        && url
+            .query_pairs()
+            .any(|(key, value)| key == "login_to" && !value.trim().is_empty())
 }
 
 fn validate_url(url: &str) -> Result<Url, String> {
@@ -186,17 +202,22 @@ pub fn set_bounds(
     if is_parked(x, y) {
         // Physical pixels, not logical. wry would multiply a logical park by
         // the monitor scale and push it past the 16-bit move limit.
-        wv.set_bounds(tauri::Rect {
-            position: tauri::Position::Physical(PhysicalPosition::new(
-                PARK_PHYSICAL,
-                PARK_PHYSICAL,
-            )),
-            size: tauri::Size::Physical(PhysicalSize::new(1, 1)),
-        })
-        .map_err(|e| format!("side browser bounds: {e}"))?;
+        //
+        // Drop resize tracking before the move. wry's window `Resized`
+        // handler replays the last width/height ratio and calls `set_bounds`
+        // again, which puts a hidden child back on top of the chat after the
+        // sidebar collapses. `hide()` alone does not stop that.
+        let _ = wv.set_auto_resize(false);
+        // Move the child out of hit-testing range without resizing its page.
+        // A 1x1 viewport triggers responsive menus and can reset scroll offsets
+        // even after a transient overlay has been dismissed.
+        wv.set_position(PhysicalPosition::new(PARK_PHYSICAL, PARK_PHYSICAL))
+            .map_err(|e| format!("side browser bounds: {e}"))?;
+        let _ = wv.hide();
         pass_caption_through(&wv, -1.0, -1.0, 1.0, 1.0);
         return Ok(());
     }
+    let _ = wv.set_auto_resize(true);
     let width = width.max(1.0);
     let height = height.max(1.0);
     wv.set_bounds(tauri::Rect {
@@ -393,7 +414,7 @@ pub fn create(
             target: "side_browser",
             webview_label = %label,
             window = %win_label,
-            url = %url,
+            url = %url.split(['?', '#']).next().unwrap_or_default(),
             "reusing existing side browser webview"
         );
         set_bounds(app, label.clone(), x, y, width, height)
@@ -437,6 +458,7 @@ pub fn create(
     let page_load_label = label.clone();
     let nav_label = label.clone();
     let nav_app = app.clone();
+    let popup_owner = win_label.to_owned();
     let new_win_label = label.clone();
     let new_win_app = app.clone();
     // Do not steal keyboard focus from the main chat/composer on create —
@@ -454,8 +476,47 @@ pub fn create(
         .initialization_script(polyfill)
         // Google Sign-In inside child WebView2 hard-freezes Windows (#1154).
         // Open a shared-cookie top-level window instead; cancel in-child load.
-        .on_navigation(move |url| !handoff_google_auth_externally(&nav_app, &nav_label, url))
-        .on_new_window(move |url, _features| {
+        .on_navigation(move |url| {
+            crate::browser_automation::automation().allow_navigation(&nav_label, Some(url.as_str()))
+                && !handoff_google_auth_externally(&nav_app, &nav_label, url)
+        })
+        .on_new_window(move |url, features| {
+            let automation = crate::browser_automation::automation();
+            // Only the side workbench has a tab strip. Keep special WebViews,
+            // blank windows and external authentication on their original paths.
+            if new_win_label.starts_with("resource-browser-")
+                && !new_win_label.contains("tabularis")
+                && matches!(url.scheme(), "http" | "https")
+                && !should_open_google_auth_externally(&url)
+            {
+                let Ok(origin) = crate::browser_automation::policy::page_origin(url.as_str()) else {
+                    return NewWindowResponse::Deny;
+                };
+                // Let the engine complete its original request for actual
+                // windows. Never replay Luna's URL or hand it to the tab UI.
+                if (is_luna_connection(&url) || features.size().is_some() || features.position().is_some())
+                    && automation.allow_native_popup(&new_win_label, &origin)
+                {
+                    return crate::browser_automation::popup::create(
+                        &new_win_app, &popup_owner, &new_win_label, &origin, features,
+                    );
+                }
+                let tab = format!("popup_{}", uuid::Uuid::new_v4().simple());
+                let (confirm, inherit) = automation.popup_request(&new_win_label, &origin, &tab);
+                // Never broadcast a potentially signed URL to other app windows.
+                let _ = new_win_app.emit_to(
+                    popup_owner.as_str(),
+                    "side-browser://popup",
+                    serde_json::json!({
+                        "label": new_win_label, "tabId": tab, "url": url.as_str(),
+                        "confirm": confirm, "inherit": inherit,
+                    }),
+                );
+                return NewWindowResponse::Deny;
+            }
+            if !automation.allow_navigation(&new_win_label, None) {
+                return NewWindowResponse::Deny;
+            }
             if handoff_google_auth_externally(&new_win_app, &new_win_label, &url) {
                 return NewWindowResponse::Deny;
             }
@@ -500,13 +561,18 @@ pub fn create(
                 } else {
                     label
                 };
-                crate::side_browser_blob::handle_title_signal(webview.app_handle(), &label, &title);
+                if crate::browser_automation::automation().allow_navigation(&label, None) {
+                    crate::side_browser_blob::handle_title_signal(webview.app_handle(), &label, &title);
+                }
             }
         })
         .on_download(move |webview, event| {
             let label = webview.label().to_string();
             match event {
                 DownloadEvent::Requested { url, destination } => {
+                    if !crate::browser_automation::automation().allow_navigation(&label, None) {
+                        return false;
+                    }
                     let url_s = url.to_string();
                     let suggested = suggested_download_name(destination, &url_s);
                     // Accept immediately into a unique staging path. Modal save
@@ -719,7 +785,7 @@ pub fn create(
         target: "side_browser",
         %webview_label,
         window = %win_label,
-        url = %url,
+        url = %url.split(['?', '#']).next().unwrap_or_default(),
         x,
         y,
         width,
@@ -755,7 +821,7 @@ pub fn create(
         target: "side_browser",
         %webview_label,
         window = %win_label,
-        url = %url,
+        url = %url.split(['?', '#']).next().unwrap_or_default(),
         "side browser webview created"
     );
     Ok(())
@@ -778,6 +844,7 @@ pub fn list(app: &AppHandle) -> Result<Vec<SideBrowserInfo>, String> {
         if !label.starts_with(LABEL_PREFIX) {
             continue;
         }
+        if label.starts_with("resource-browser-native_") { continue; }
         let url = w.url().ok().map(|u| u.to_string());
         out.push(SideBrowserInfo { label, url });
     }
@@ -820,6 +887,19 @@ pub fn current_url(app: &AppHandle, label: String) -> Result<String, String> {
 /// needs the platform runloop, and `recv_timeout` would otherwise freeze
 /// the app (up to 15s) whenever the child document is navigating.
 pub fn eval(app: &AppHandle, label: String, script: String) -> Result<String, String> {
+    eval_timeout(app, label, script, Duration::from_secs(15))
+}
+
+/// Same as [`eval`] with a caller-chosen callback budget.
+///
+/// A timeout does not cancel the native script. Callers that issued a write
+/// must treat it as an unknown outcome and must not send it again.
+pub fn eval_timeout(
+    app: &AppHandle,
+    label: String,
+    script: String,
+    timeout: Duration,
+) -> Result<String, String> {
     validate_label(&label)?;
     if script.trim().is_empty() {
         return Err("script empty".into());
@@ -833,7 +913,7 @@ pub fn eval(app: &AppHandle, label: String, script: String) -> Result<String, St
         let _ = tx.send(result);
     })
     .map_err(|e| format!("eval: {e}"))?;
-    rx.recv_timeout(Duration::from_secs(15))
+    rx.recv_timeout(timeout)
         .map_err(|_| "eval timeout".to_string())
 }
 
@@ -858,6 +938,27 @@ pub fn snapshot(app: &AppHandle, label: String) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn only_luna_connection_urls_need_the_original_window() {
+        for raw in [
+            "https://gateway.example/luna/?login_to=asset-id",
+            "http://gateway.example:8080/prefix/luna?lang=en&login_to=asset-id#view",
+        ] {
+            assert!(is_luna_connection(&Url::parse(raw).unwrap()));
+        }
+        for raw in [
+            "https://gateway.example/luna/",
+            "https://gateway.example/luna/?login_to=",
+            "https://gateway.example/luna/?other=login_to",
+            "https://gateway.example/luna/report?login_to=asset-id",
+            "https://gateway.example/otherluna/?login_to=asset-id",
+            "https://gateway.example/report?next=/luna/&login_to=asset-id",
+            "file:///luna/?login_to=asset-id",
+        ] {
+            assert!(!is_luna_connection(&Url::parse(raw).unwrap()));
+        }
+    }
 
     #[test]
     fn label_rules() {

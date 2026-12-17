@@ -266,6 +266,7 @@ impl SessionManager {
         s.prompt_in_flight = false;
         crate::turn_lease::clear_lease(&s.app_session_id);
         workflow_followup::disarm(&s.app_session_id);
+        crate::browser_automation::automation().end_turn(&s.app_session_id);
         s.active_turn_id = None;
         s.streaming_message_id = None;
         s.stream_message_id_locked = false;

@@ -1,6 +1,8 @@
 /** Issue board */
 export const trIssueBoard = {
   "issueBoard.nav": "Görevler",
+  "issueBoard.boardView": "Pano",
+  "issueBoard.listView": "Liste",
   "issueBoard.title": "Görevler",
   "settings.nav.issues": "Görev ayarları",
   "issueBoard.settingsAgentsDesc": "Bir görevi kim alabilir ve hangi çalışma zamanı ile model kullanılır.",

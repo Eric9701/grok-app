@@ -186,6 +186,12 @@ pub fn spawn(
     ssh_alias: Option<String>,
     cols: u16,
     rows: u16,
+    jump: Option<(
+        crate::terminal_automation::JumpProfile,
+        String,
+        String,
+        tauri::ipc::Channel<serde_json::Value>,
+    )>,
 ) -> Result<PtySpawnResult, String> {
     let sid = format!("pty_{}", Uuid::new_v4());
     let alias = ssh_alias
@@ -205,7 +211,15 @@ pub fn spawn(
         })
         .map_err(|e| format!("openpty: {e}"))?;
 
-    let (shell, cwd, mut cmd) = if let Some(alias) = alias {
+    let (shell, cwd, mut cmd) = if let Some((profile, _, _, _)) = &jump {
+        let binary = crate::ssh_remote::find_ssh_binary().ok_or("SSH_UNAVAILABLE")?;
+        let mut cmd = CommandBuilder::new(binary);
+        for arg in profile.argv()? {
+            cmd.arg(arg);
+        }
+        cmd.env("SSH_ASKPASS_REQUIRE", "never");
+        ("ssh".to_owned(), String::new(), cmd)
+    } else if let Some(alias) = alias {
         if !crate::ssh_remote::is_safe_ssh_alias(alias) {
             return Err("invalid SSH host alias".into());
         }
@@ -313,12 +327,17 @@ pub fn spawn(
         );
     }
 
+    let stream = jump.map(|(profile, owner, chat, channel)| {
+        crate::terminal_automation::register(&sid, owner, chat, &profile);
+        channel
+    });
+    let is_jump = stream.is_some();
     let app_r = app.clone();
     let sid_r = sid.clone();
     let app_emit = app_r.clone();
     let sid_emit = sid_r.clone();
     let (tx, rx) = mpsc::channel::<String>();
-    thread::Builder::new()
+    let emitter = thread::Builder::new()
         .name(format!("pty-emit-{sid}"))
         .spawn(move || {
             let mut batch = String::new();
@@ -330,6 +349,12 @@ pub fn spawn(
                     return;
                 }
                 let data = std::mem::take(batch);
+                // Dedicated ordered IPC keeps login prompts private to the initiating
+                // webview and cannot lose early data before spawn() resolves.
+                if let Some(channel) = &stream {
+                    let _ = channel.send(serde_json::json!({"data": data}));
+                    return;
+                }
                 let _ = app_emit.emit(
                     EVENT_DATA,
                     &PtyDataPayload {
@@ -351,6 +376,7 @@ pub fn spawn(
                     }
                 }
             }
+            stream
         })
         .map_err(|e| format!("spawn pty emit: {e}"))?;
     thread::Builder::new()
@@ -389,6 +415,9 @@ pub fn spawn(
                         if data.is_empty() {
                             continue;
                         }
+                        if is_jump {
+                            crate::terminal_automation::observe(&sid_r, &data);
+                        }
                         if tx.send(data).is_err() {
                             break;
                         }
@@ -400,6 +429,10 @@ pub fn spawn(
                 let data = String::from_utf8_lossy(&pending).into_owned();
                 let _ = tx.send(data);
             }
+            drop(tx);
+            if is_jump {
+                crate::terminal_automation::close(&sid_r);
+            }
             // Only remove *this* id — never a later remount (unique UUID).
             // Dropping the map entry releases one Arc; in-flight writers may still
             // hold another until their write finishes (no use-after-remove).
@@ -410,6 +443,12 @@ pub fn spawn(
                 .recv_timeout(std::time::Duration::from_millis(800))
                 .ok()
                 .flatten();
+            if is_jump {
+                if let Ok(Some(channel)) = emitter.join() {
+                    let _ = channel.send(serde_json::json!({"code": code}));
+                }
+                return;
+            }
             let _ = app_r.emit(
                 EVENT_EXIT,
                 &PtyExitPayload {
@@ -430,8 +469,17 @@ pub fn spawn(
 }
 
 pub fn write_bytes(session_id: &str, data: &str) -> Result<(), String> {
+    crate::terminal_automation::takeover(session_id);
+    write_checked(session_id, || Ok(data))
+}
+
+pub(crate) fn write_checked<T: AsRef<str>>(
+    session_id: &str,
+    consume: impl FnOnce() -> Result<T, String>,
+) -> Result<(), String> {
     let handle = lookup_session(session_id)?;
     let mut writer = lock_writer(&handle)?;
+    let data = consume()?;
     #[cfg(test)]
     {
         let hook = WRITE_ENTER_HOOK.lock().clone();
@@ -440,7 +488,7 @@ pub fn write_bytes(session_id: &str, data: &str) -> Result<(), String> {
         }
     }
     writer
-        .write_all(data.as_bytes())
+        .write_all(data.as_ref().as_bytes())
         .map_err(|e| format!("pty write failed (closed or backpressured): {e}"))?;
     // Flush is best-effort; some PTY backends treat it as a no-op.
     let _ = writer.flush();
@@ -462,6 +510,7 @@ pub fn resize(session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
 }
 
 pub fn kill(session_id: &str) -> Result<(), String> {
+    crate::terminal_automation::close(session_id);
     let handle = {
         let mut g = sessions()
             .lock()
@@ -493,7 +542,7 @@ pub fn kill(session_id: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -526,7 +575,7 @@ mod tests {
         }
     }
 
-    fn insert_test_session(id: &str, writer: Box<dyn Write + Send>) {
+    pub(crate) fn insert_test_session(id: &str, writer: Box<dyn Write + Send>) {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -551,7 +600,7 @@ mod tests {
         );
     }
 
-    fn remove_test_session(id: &str) {
+    pub(crate) fn remove_test_session(id: &str) {
         let _ = sessions().lock().unwrap().remove(id);
     }
 

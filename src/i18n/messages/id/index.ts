@@ -28,6 +28,7 @@ import { idSettingsCode } from "./settings-code";
 import { idSettingsRemoteIm } from "./settings-remoteIm";
 import { idSettingsPet } from "./settings-pet";
 import { idAgentCli } from "./agentCli";
+import { idBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const id: Record<MessageKey, string> = {
   ...idSettingsRemoteIm,
   ...idSettingsPet,
   ...idAgentCli,
+  ...idBrowserAutomation,
 };

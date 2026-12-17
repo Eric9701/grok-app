@@ -28,6 +28,7 @@ import { enSettingsCode } from "./settings-code";
 import { enSettingsRemoteIm } from "./settings-remoteIm";
 import { enSettingsPet } from "./settings-pet";
 import { enAgentCli } from "./agentCli";
+import { enBrowserAutomation } from "./browserAutomation";
 
 export const en = {
   ...enCore,
@@ -59,6 +60,7 @@ export const en = {
   ...enSettingsRemoteIm,
   ...enSettingsPet,
   ...enAgentCli,
+  ...enBrowserAutomation,
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -91,3 +93,4 @@ export { enSettingsCode } from "./settings-code";
 export { enSettingsRemoteIm } from "./settings-remoteIm";
 export { enSettingsPet } from "./settings-pet";
 export { enAgentCli } from "./agentCli";
+export { enBrowserAutomation } from "./browserAutomation";

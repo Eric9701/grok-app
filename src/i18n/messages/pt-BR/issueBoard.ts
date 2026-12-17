@@ -1,6 +1,8 @@
 /** Issue board */
 export const ptBRIssueBoard = {
   "issueBoard.nav": "Tarefas",
+  "issueBoard.boardView": "Quadro",
+  "issueBoard.listView": "Lista",
   "issueBoard.title": "Tarefas",
   "settings.nav.issues": "Configurações de tarefas",
   "issueBoard.settingsAgentsDesc": "Quem pode assumir uma tarefa e qual runtime e modelo usa.",

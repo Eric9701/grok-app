@@ -22,14 +22,18 @@ import { Tip } from "@/components/ui/tooltip";
 import { TerminalTab } from "@/components/side-workbench/TerminalTab";
 import { isSideTabMiddleClick } from "@/lib/sideWorkbench";
 import { paneSplitSizeStyle } from "@/lib/paneSplitMotion";
-import type { BottomTerminalState } from "@/lib/bottomTerminal";
+import { JumpConnect } from "./JumpTerminal";
+import type { BottomTerminalState, BottomTerminalTab, JumpProfile } from "@/lib/bottomTerminal";
 
 export type BottomTerminalProps = {
   locale: Locale | string;
   projectPath?: string | null;
   sshAlias?: string | null;
   state: BottomTerminalState;
-  onAddTab: () => void;
+  chatId?: string | null;
+  parkedTabs?: BottomTerminalTab[];
+  ensureChat?: (expected: string | null) => Promise<string | null>;
+  onAddTab: (jump?: JumpProfile, owner?: string) => void;
   onCloseTab: (id: string) => void;
   onCloseAllTabs: () => void;
   onActivateTab: (id: string) => void;
@@ -43,6 +47,9 @@ export function BottomTerminal({
   sshAlias = null,
   state,
   onAddTab,
+  parkedTabs = [],
+  ensureChat,
+  chatId,
   onCloseTab,
   onCloseAllTabs,
   onActivateTab,
@@ -117,7 +124,7 @@ export function BottomTerminal({
             <div className="rp-tabs__scroll bt__tabs" role="tablist">
               {state.tabs.map((tab, i) => {
                 const active = tab.id === state.activeId;
-                const label = many
+                const label = tab.jump ? tab.name : many
                   ? `${tr("side.tab.terminal")} ${i + 1}`
                   : tr("side.tab.terminal");
                 return (
@@ -168,13 +175,19 @@ export function BottomTerminal({
               })}
             </div>
             <div className="rp-chrome__actions">
+              {state.open && <JumpConnect locale={locale} connect={async profile => {
+                const owner = chatId || await ensureChat?.(null);
+                if (!owner) return false;
+                onAddTab(profile, owner);
+                return true;
+              }} />}
               <Tip label={tr("terminal.new")}>
                 <button
                   type="button"
                   className="chrome-btn"
                   aria-label={tr("terminal.new")}
                   data-testid="bottom-terminal-new"
-                  onClick={onAddTab}
+                  onClick={() => onAddTab()}
                 >
                   <IconPlus size={16} />
                 </button>
@@ -205,8 +218,8 @@ export function BottomTerminal({
           </div>
 
       <div className="bt__body">
-        {state.tabs.map((tab) => {
-          const isActive = state.open && tab.id === state.activeId;
+        {[...state.tabs, ...parkedTabs].map((tab) => {
+          const isActive = state.open && tab.id === state.activeId && (!tab.jump || tab.chatId === chatId);
           return (
             <div
               key={tab.id}
@@ -218,6 +231,8 @@ export function BottomTerminal({
               <TerminalTab
                 locale={locale}
                 tabId={tab.id}
+                chatId={tab.chatId}
+                jump={tab.jump}
                 projectPath={projectPath}
                 sshAlias={sshAlias}
                 active={isActive}

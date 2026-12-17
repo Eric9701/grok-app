@@ -117,7 +117,7 @@ export function CommentComposer({
         />
       </label>
       <p className="issue-board__mention-hint">{tr("issueBoard.mentionHint")}</p>
-      <button type="button" className="btn" disabled={busy || !body.trim()} onClick={submit}>
+      <button type="button" className="btn btn--primary" disabled={busy || !body.trim()} onClick={submit}>
         {tr("issueBoard.addComment")}
       </button>
       {open && anchor

@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::acp_client::{AcpClient, AcpEvent, SpawnOptions, StreamKind};
+use crate::acp_client::{AcpClient, AcpEvent, InitializeClient, SpawnOptions, StreamKind};
 use crate::agent_home_config::set_table_string;
 use crate::cli_probe;
 use crate::paths::{app_data_root, ensure_app_dirs};
@@ -539,7 +539,7 @@ No repo edits. Prefer built-in tools. Keep the final answer concise and complete
 
     let open = tokio::time::timeout(
         Duration::from_secs(45),
-        client.initialize_and_open_session(None, false),
+        client.initialize_and_open_session(InitializeClient::Generic, None, false),
     )
     .await;
     match open {

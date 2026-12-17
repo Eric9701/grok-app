@@ -295,7 +295,11 @@ document.addEventListener(
 );
 
 const root = createRoot(document.getElementById("root")!);
-if (petQuickShell) {
+if (location.hash.startsWith("#/browser-controls/")) {
+  void import("./components/side-workbench/PopupControls").then(({ PopupControls }) => {
+    root.render(<PopupControls />);
+  });
+} else if (petQuickShell) {
   void import("./components/pet/PetQuickApp").then(({ PetQuickApp }) => {
     root.render(
       <StrictMode>

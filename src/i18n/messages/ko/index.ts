@@ -28,6 +28,7 @@ import { koSettingsCode } from "./settings-code";
 import { koSettingsRemoteIm } from "./settings-remoteIm";
 import { koSettingsPet } from "./settings-pet";
 import { koAgentCli } from "./agentCli";
+import { koBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const ko: Record<MessageKey, string> = {
   ...koSettingsRemoteIm,
   ...koSettingsPet,
   ...koAgentCli,
+  ...koBrowserAutomation,
 };

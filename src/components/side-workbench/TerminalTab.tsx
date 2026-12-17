@@ -15,6 +15,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { createT, type Locale, type MessageKey } from "@/i18n";
 import * as api from "@/lib/api";
+import { JumpControl, spawnJump } from "@/components/bottom-terminal/JumpTerminal";
+import type { JumpProfile } from "@/lib/bottomTerminal";
 import { listen } from "@/lib/api/host";
 import type {
   TerminalPtyDataEvent,
@@ -46,6 +48,8 @@ import {
 } from "@/lib/terminalPtySession";
 
 export type TerminalTabProps = {
+  jump?: JumpProfile;
+  chatId?: string | null;
   locale: Locale | string;
   tabId: string;
   projectPath?: string | null;
@@ -83,6 +87,8 @@ function honestyDisplay(
 }
 
 export function TerminalTab({
+  jump,
+  chatId,
   locale,
   tabId,
   projectPath,
@@ -315,7 +321,22 @@ export function TerminalTab({
       try {
         // Always let host allocate a fresh UUID — never reuse tab-scoped ids
         // (old reader EOF would remove the new session from the map).
-        const spawned = await api.terminalPtySpawn({
+        let earlyExit: { code: number | null } | undefined;
+        const ended = (code: number | null) => {
+          if (cancelled || bootGenRef.current !== gen) return;
+          term.writeln("");
+          term.writeln(tr("side.terminal.sessionEnded", { code: code == null ? "?" : String(code) }));
+          sessionIdRef.current = null;
+          setReady(false);
+          setSessionEnded(true);
+          setExitCode(code);
+        };
+        const spawned = jump ? await spawnJump(jump, chatId || "", cols, rows, (p) => {
+          if (cancelled || bootGenRef.current !== gen) return;
+          if ("data" in p) term.write(p.data);
+          else if (!sessionIdRef.current) earlyExit = p;
+          else ended(p.code);
+        }) : await api.terminalPtySpawn({
           sessionId: null,
           projectPath: bootProjectRef.current,
           sshAlias: bootSshAliasRef.current,
@@ -324,6 +345,10 @@ export function TerminalTab({
         });
         if (cancelled || bootGenRef.current !== gen) {
           void api.terminalPtyKill(spawned.sessionId);
+          return;
+        }
+        if (earlyExit) {
+          ended(earlyExit.code);
           return;
         }
         sessionId = spawned.sessionId;
@@ -345,33 +370,24 @@ export function TerminalTab({
           void api.terminalPtyWrite(sid, data).catch(() => undefined);
         });
 
-        listenersRef.current.unlistenData = await listen<TerminalPtyDataEvent>(
-          "terminal://data",
-          (p) => {
-            if (bootGenRef.current !== gen) return;
-            if (p.sessionId !== sessionIdRef.current) return;
-            term.write(p.data);
-          },
-        );
-        listenersRef.current.unlistenExit = await listen<TerminalPtyExitEvent>(
-          "terminal://exit",
-          (p) => {
-            if (bootGenRef.current !== gen) return;
-            if (p.sessionId !== sessionIdRef.current) return;
-            // Intentional teardown (tab close / restart) — stay silent.
-            if (cancelled) return;
-            term.writeln("");
-            term.writeln(
-              tr("side.terminal.sessionEnded", {
-                code: p.code != null ? String(p.code) : "?",
-              }),
-            );
-            sessionIdRef.current = null;
-            setReady(false);
-            setSessionEnded(true);
-            setExitCode(p.code ?? null);
-          },
-        );
+        if (!jump) {
+          listenersRef.current.unlistenData = await listen<TerminalPtyDataEvent>(
+            "terminal://data",
+            (p) => {
+              if (bootGenRef.current !== gen) return;
+              if (p.sessionId !== sessionIdRef.current) return;
+              term.write(p.data);
+            },
+          );
+          listenersRef.current.unlistenExit = await listen<TerminalPtyExitEvent>(
+            "terminal://exit",
+            (p) => {
+              if (bootGenRef.current !== gen) return;
+              if (p.sessionId !== sessionIdRef.current) return;
+              ended(p.code);
+            },
+          );
+        }
 
         // Apply size once session is live (hidden hosts start at 0×0 sometimes).
         try {
@@ -514,6 +530,7 @@ export function TerminalTab({
   );
 
   const showHonestyBar =
+    (!jump || sessionEnded) &&
     honesty.kind !== "none" &&
     // spawn_failed / host_only already render via error strip; avoid double.
     honesty.kind !== "spawn_failed" &&
@@ -538,6 +555,10 @@ export function TerminalTab({
       data-ssh-alias={sshAlias || ""}
       data-interactive="1"
     >
+      {jump && ready && active && sessionIdRef.current && (
+        <JumpControl key={sessionIdRef.current + "/" + chatId} locale={locale}
+          sid={sessionIdRef.current} chat={chatId || ""} profile={jump} />
+      )}
       {error ? (
         <div className="sw-terminal__notice rp__error" role="alert">
           <span className="sw-terminal__notice-text">{error}</span>

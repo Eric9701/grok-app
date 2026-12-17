@@ -28,6 +28,7 @@ import { zhTWSettingsCode } from "./settings-code";
 import { zhTWSettingsRemoteIm } from "./settings-remoteIm";
 import { zhTWSettingsPet } from "./settings-pet";
 import { zhTWAgentCli } from "./agentCli";
+import { zhTWBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,6 +62,7 @@ export const zhTW: Record<MessageKey, string> = {
   ...zhTWSettingsRemoteIm,
   ...zhTWSettingsPet,
   ...zhTWAgentCli,
+  ...zhTWBrowserAutomation,
 };
 
 export { zhTWCore } from "./core";

@@ -480,7 +480,7 @@ pub async fn spawn_acp_pipe_with(
     if profile.kind == "claude" && profile.model.trim().is_empty() {
         apply_claude_settings_model(&mut profile, cwd);
     }
-    let binary = resolve_binary(&profile)?;
+    let binary = resolve_binary(&profile.kind, &profile.binary, probe_local_atlas).await?;
     let resume = app_session_id.and_then(cli_session_for);
     let mut args = match profile.kind.as_str() {
         "atlas" => atlas_stdio_args(&profile.model),
@@ -602,14 +602,30 @@ pub async fn spawn_acp_pipe_with(
     })
 }
 
-fn resolve_binary(profile: &RuntimeProfile) -> Result<String, String> {
-    if !profile.binary.trim().is_empty() {
-        return Ok(profile.binary.trim().to_string());
+fn probe_local_atlas() -> Option<String> {
+    let manual = crate::store::load_settings().manual_cli_path;
+    crate::cli_probe::probe_cli(manual.as_deref()).path
+}
+
+async fn resolve_binary(
+    kind: &str,
+    binary: &str,
+    probe_atlas: fn() -> Option<String>,
+) -> Result<String, String> {
+    let binary = binary.trim();
+    if !binary.is_empty() {
+        return Ok(binary.to_owned());
     }
-    probe_kind(&profile.kind)
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("{} CLI not found", profile.kind))
+    let path = if kind == "atlas" {
+        // Finder launches can omit ~/.atlas/bin from PATH. Use the same local
+        // probe as project sessions, keeping its --version checks off Tokio workers.
+        tokio::task::spawn_blocking(probe_atlas)
+            .await
+            .map_err(|err| format!("atlas CLI probe failed: {err}"))?
+    } else {
+        probe_kind(kind).into_iter().next()
+    };
+    path.ok_or_else(|| format!("{kind} CLI not found"))
 }
 
 async fn translate_loop(
@@ -831,6 +847,26 @@ mod tests {
     #[test]
     fn cursor_uses_native_acp_not_stream_json() {
         assert_eq!(cursor_acp_args(), vec!["acp".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn atlas_runtime_uses_desktop_probe_without_an_explicit_binary() {
+        let path = resolve_binary("atlas", "  ", || Some("/home/test/.atlas/bin/atlas".into()))
+            .await
+            .unwrap();
+        assert_eq!(path, "/home/test/.atlas/bin/atlas");
+        assert_eq!(
+            resolve_binary("atlas", "", || None).await.unwrap_err(),
+            "atlas CLI not found"
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_runtime_binary_skips_desktop_probe() {
+        let path = resolve_binary("atlas", " /custom/atlas ", || panic!("unexpected probe"))
+            .await
+            .unwrap();
+        assert_eq!(path, "/custom/atlas");
     }
 
     #[test]

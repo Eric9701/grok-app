@@ -25,8 +25,12 @@ fn windows_grok_go_config_candidates() -> Option<Vec<String>> {
 #[tauri::command]
 pub async fn session_get_state(
     mgr: State<'_, Arc<SessionManager>>,
+    session_id: Option<String>,
 ) -> Result<SessionSnapshot, String> {
-    Ok(mgr.snapshot())
+    Ok(match session_id {
+        Some(id) => mgr.snapshot_for_session(&id),
+        None => mgr.snapshot(),
+    })
 }
 
 /// Connect the live slot to an agent process (cold spawn or warm reuse).

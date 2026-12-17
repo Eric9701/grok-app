@@ -141,12 +141,19 @@ impl SessionManager {
             AcpEvent::PromptComplete {
                 stop_reason,
                 authoritative,
+                turn,
             } => {
                 let mut pending_emits = Vec::new();
                 let mut pending_persists = Vec::new();
                 let finished = {
                     let mut bg = self.background.lock();
                     if let Some(s) = bg.get_mut(app_session_id) {
+                        if turn
+                            .as_ref()
+                            .is_some_and(|turn| turn.is_stale(s.active_turn_id.as_deref()))
+                        {
+                            return;
+                        }
                         if let Some(p) = Self::take_pending_stream_emit(s) {
                             pending_emits.push(p);
                         }
@@ -233,11 +240,10 @@ impl SessionManager {
                     path_target.clone()
                 };
                 let sk = scope_key(&tool_name, &sk_source);
-                let (auto, auto_deny, session_id, project_path, acp) = {
+                let (auto, auto_deny, session_id, project_path, acp, policy) = {
                     let mut bg = self.background.lock();
                     if let Some(s) = bg.get_mut(app_session_id) {
                         Self::touch_activity_locked(s);
-                        let _ = s.fsm.await_permission();
                         let root = s.project_path.as_ref().map(std::path::PathBuf::from);
                         let auto = may_auto_allow(
                             s.policy,
@@ -255,6 +261,7 @@ impl SessionManager {
                             s.app_session_id.clone(),
                             s.project_path.clone(),
                             s.acp.clone(),
+                            s.policy,
                         )
                     } else {
                         return;
@@ -279,12 +286,6 @@ impl SessionManager {
                             "auto_allow",
                             Some(&title),
                         );
-                        let mut bg = self.background.lock();
-                        if let Some(s) = bg.get_mut(app_session_id) {
-                            if s.fsm.state() == SessionState::AwaitingPermission {
-                                let _ = s.fsm.permission_resolved_continue();
-                            }
-                        }
                     }
                 } else if auto_deny {
                     if let Some(acp) = acp {
@@ -299,12 +300,6 @@ impl SessionManager {
                             "auto_deny",
                             Some(&title),
                         );
-                        let mut bg = self.background.lock();
-                        if let Some(s) = bg.get_mut(app_session_id) {
-                            if s.fsm.state() == SessionState::AwaitingPermission {
-                                let _ = s.fsm.permission_resolved_continue();
-                            }
-                        }
                     }
                 } else {
                     crate::remote_im::notify::on_approval_pending(&session_id, &tool_name, &title);
@@ -322,13 +317,18 @@ impl SessionManager {
                         title,
                         preview: preview.chars().take(2000).collect(),
                         scope_key: sk,
-                        options: options.clone(),
+                        options: crate::permission::permission_card_options(
+                            policy, &tool_name, &options,
+                        ),
                     };
                     // Keep the full UI payload so a remounted WebView can
                     // recover the card (one-shot emit below can be missed).
                     {
                         let mut bg = self.background.lock();
                         if let Some(s) = bg.get_mut(app_session_id) {
+                            // Publish the wait and the recoverable card atomically.
+                            // Automatic decisions never need a user-facing wait.
+                            let _ = s.fsm.await_permission();
                             s.pending_permission_rpc_id = Some(rpc_id);
                             s.pending_permission_options = Some(options);
                             s.pending_permission_tool_name = Some(tool_name.clone());
@@ -700,6 +700,8 @@ impl SessionManager {
                         s.terminal_tool_ids.clear();
                         s.open_tool_seen_at.clear();
                         s.streaming_message_id = None;
+                        crate::browser_automation::revoke_session(&s.app_session_id);
+                        crate::terminal_automation::disconnect(&s.app_session_id);
                         s.active_turn_id = None;
                         s.stream_message_id_locked = false;
                         s.deferred_prompt_complete = None;

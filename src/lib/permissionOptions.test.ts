@@ -9,6 +9,24 @@ import {
 } from "./permissionOptions";
 
 describe("mapPermissionButtons (shipped)", () => {
+  it("offers only a single decision for an escalated Auto shell command", () => {
+    const options = [
+      { optionId: "allow-once", kind: "allow_once" },
+      { optionId: "reject-once", kind: "reject_once" },
+      { optionId: "reject-always-command", kind: "reject_always" },
+    ];
+    const buttons = mapPermissionButtons(
+      { options, onceOnly: true },
+      undefined,
+      "run_terminal_command",
+    );
+    expect(buttons.map((button) => button.optionId)).toEqual([
+      "allow-once",
+      "reject-once",
+    ]);
+    expect(mapPermissionButtons(options)[1]?.decision).toBe("allow_session");
+  });
+
   it("maps ACP optionIds from real options list", () => {
     const buttons = mapPermissionButtons([
       { optionId: "allow-once", name: "Allow once", kind: "allow_once" },

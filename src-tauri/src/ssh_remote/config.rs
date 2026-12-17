@@ -141,7 +141,7 @@ fn default_ssh_config_path() -> PathBuf {
     process_util::user_home().join(".ssh").join("config")
 }
 
-fn find_ssh_binary() -> Option<PathBuf> {
+pub(crate) fn find_ssh_binary() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &["ssh.exe", "ssh"]
     } else {

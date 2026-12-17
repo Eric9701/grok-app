@@ -143,6 +143,26 @@ pub fn should_widen_session_allow(policy: PermissionPolicy) -> bool {
     )
 }
 
+/// The classifier has escalated a shell action to the user. Host grants
+/// must neither answer it nor be created by it.
+pub fn requires_once_only(policy: PermissionPolicy, tool_name: &str) -> bool {
+    policy == PermissionPolicy::Auto && is_shell_tool(tool_name)
+}
+
+/// The UI accepts a list or an envelope. Keep the original list separately
+/// for validating responses against the agent's published option IDs.
+pub fn permission_card_options(
+    policy: PermissionPolicy,
+    tool_name: &str,
+    options: &serde_json::Value,
+) -> serde_json::Value {
+    if requires_once_only(policy, tool_name) {
+        serde_json::json!({ "onceOnly": true, "options": options })
+    } else {
+        options.clone()
+    }
+}
+
 /// Path used for outside-project checks.
 ///
 /// Shell / execute tools put Windows `\` paths in the Execute *title*.
@@ -567,6 +587,7 @@ pub fn may_auto_allow_download(
 /// Rules (H05 + §17.3 + Grok Build permission modes):
 /// - Outside project → never auto (even with session cache; AlwaysApprove is the only global YOLO)
 /// - Deny / DontAsk policy → never auto-allow
+/// - Auto shell prompts → require a decision even on a host cache hit
 /// - Session cache hit + in-project → auto (even when chip policy is Ask — "Allow for session")
 /// - AcceptEdits → auto for edit tools in-project
 /// - Download shell (curl -o / wget / …) into project → auto (default-allow asset download)
@@ -595,6 +616,13 @@ pub fn may_auto_allow(
     }
 
     if matches!(policy, PermissionPolicy::Deny | PermissionPolicy::DontAsk) {
+        return false;
+    }
+
+    // Atlas checks its grants before requesting user input. A shell prompt
+    // that still reaches us can be a classifier escalation (e.g. a remote
+    // terminal). Neither host cache hits nor download heuristics may answer it.
+    if requires_once_only(policy, tool_name) {
         return false;
     }
 
@@ -671,12 +699,35 @@ fn session_allow_alias_norm(norm: &str) -> Option<&'static str> {
     }
 }
 
-fn extract_option_id(o: &serde_json::Value) -> Option<String> {
+fn option_id(o: &serde_json::Value) -> Option<&str> {
     o.get("optionId")
         .or_else(|| o.get("option_id"))
         .or_else(|| o.get("id"))
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+}
+
+fn extract_option_id(o: &serde_json::Value) -> Option<String> {
+    option_id(o).map(str::to_owned)
+}
+
+pub fn normalize_desktop_options(options: &mut serde_json::Value) {
+    let Some(rows) = options.as_array_mut() else {
+        return;
+    };
+    // Desktop prepends a mode switch with kind allow_once. Its command
+    // prefix grant persists across sessions, unlike the host's session
+    // button. Use the published allow-once and keep session grants local.
+    if rows
+        .iter()
+        .any(|o| option_id(o) == Some("enable-always-approve"))
+    {
+        rows.retain(|o| {
+            !matches!(
+                option_id(o),
+                Some("enable-always-approve" | "allow-always-command")
+            )
+        });
+    }
 }
 
 /// Pick optionId from ACP permission options by preferred kind (or id).
@@ -1586,6 +1637,32 @@ mod tests {
         assert!(c.is_allowed("run_terminal_command:Write-Host"));
         assert!(c.is_allowed("run_terminal_command:Get-Process"));
         assert!(!c.is_allowed("web_fetch:https://example.com"));
+    }
+
+    #[test]
+    fn auto_shell_escalation_requires_confirmation_even_with_session_grants() {
+        let tool = "run_terminal_command";
+        let mut cache = SessionAllowCache::default();
+        let scope = scope_key(tool, "ssh example.invalid");
+        cache.allow(scope.clone());
+        cache.allow_tool_family(tool);
+        let options = serde_json::json!([{"optionId": "allow-once"}]);
+        let card = permission_card_options(PermissionPolicy::Auto, tool, &options);
+        assert_eq!(card["onceOnly"], true);
+        assert_eq!(card["options"], options);
+        assert_eq!(
+            permission_card_options(PermissionPolicy::Ask, tool, &options),
+            options
+        );
+        assert!(!may_auto_allow(
+            PermissionPolicy::Auto,
+            &cache,
+            &scope,
+            None,
+            "",
+            tool,
+            "ssh example.invalid",
+        ));
     }
 
     #[test]

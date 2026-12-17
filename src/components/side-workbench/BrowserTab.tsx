@@ -23,6 +23,9 @@ import {
 import { IconClick, IconExternalLink, IconRefresh } from "@/components/icons";
 import { Tip } from "@/components/ui/tooltip";
 import { useBrowserDesignMode } from "@/hooks/useBrowserDesignMode";
+import { useBrowserAutomation } from "@/hooks/useBrowserAutomation";
+import { BrowserControlBar } from "./BrowserControlBar";
+import { BrowserWindowStrip, useWindowList } from "./BrowserWindowStrip";
 import * as api from "@/lib/api";
 import {
   appendDesignModeDraft,
@@ -41,10 +44,14 @@ import { BrowserDesignModePanel } from "./BrowserDesignModePanel";
 export type BrowserTabProps = {
   locale: Locale | string;
   tabId: string;
+  inheritPopup?: boolean;
   url?: string;
   title?: string;
   active?: boolean;
   sshAlias?: string | null;
+  sessionId?: string | null;
+  ensureBrowserSession?: (expectedId: string | null) => Promise<string | null>;
+  projectPath?: string | null;
   onUrlChange?: (url: string) => void;
 };
 
@@ -61,10 +68,14 @@ function isImeKeyEvent(e: {
 export function BrowserTab({
   locale,
   tabId,
+  inheritPopup,
   url: initialUrl,
   title,
   active = true,
   sshAlias = null,
+  sessionId = null,
+  ensureBrowserSession,
+  projectPath = null,
   onUrlChange,
 }: BrowserTabProps) {
   const tr = useMemo(() => createT(locale as Locale), [locale]);
@@ -95,6 +106,27 @@ export function BrowserTab({
   const composingRef = useRef(false);
   const webviewLabel = sideBrowserWebviewLabel(tabId);
   const localPreview = isLikelyInjectablePreviewUrl(url);
+  const rootAutomation = useBrowserAutomation({
+    tabId,
+    sessionId,
+    active,
+    designMode,
+    inheritPopup: !!inheritPopup && !sshAlias,
+    pageLoading,
+  });
+  const windows = useWindowList(tabId, active && !designMode && !sshAlias);
+  const nativeTab = windows.selected !== tabId ? windows.selected : null;
+  const childAutomation = useBrowserAutomation({
+    tabId: nativeTab ?? "",
+    sessionId,
+    active,
+    designMode,
+    native: true,
+    inheritPopup: false,
+    pageLoading: false,
+  });
+  const automation = nativeTab ? childAutomation : rootAutomation;
+  const automationOriginValue = sshAlias ? null : automation.state?.eligibleOrigin ?? null;
   const { status, selection, shot, clearSelection } = useBrowserDesignMode({
     label: webviewLabel,
     enabled: designMode,
@@ -342,6 +374,50 @@ export function BrowserTab({
           </span>
         </div>
       ) : null}
+      <BrowserWindowStrip locale={locale} windows={windows} />
+      <BrowserControlBar
+        key={JSON.stringify([windows.selected, projectPath, active, designMode, pageLoading, viewUrl, reloadKey])}
+        generation={automation.state?.generation}
+        locale={locale}
+        enabled={!!automation.readiness?.enabled}
+        platformOk={!!automation.readiness?.platformOk}
+        nodeOk={!!automation.readiness?.nodeOk}
+        reasonKey={automation.readiness?.reasonKey || "settings.browserAutomationOff"}
+        mode={automation.state?.mode || "manual"}
+        sessionTitle={automation.state?.sessionTitle}
+        origin={automationOriginValue}
+        windowId={nativeTab ? automation.state?.viewId ?? undefined : undefined}
+        checkingPage={!automation.state || !active || designMode || pageLoading}
+        canInteract={!!automation.state?.canGrantInteract}
+        canRemember={!!automation.state?.canRememberSite}
+        sessionId={sessionId}
+        ensureBrowserSession={ensureBrowserSession}
+        projectPath={projectPath}
+        approval={automation.state?.approval}
+        activity={automation.activity}
+        error={automation.error}
+        busy={automation.busy}
+        canPause={!!automation.state?.canPause}
+        canResume={!!automation.state?.canResume}
+        canTakeover={!!automation.state?.canTakeover}
+        canGrant={
+          active && !designMode && !pageLoading && !!automation.state?.canGrantRead && !!automationOriginValue
+        }
+        onGrant={(mode, remember) => {
+          if (!sessionId || !automationOriginValue) return;
+          void automation.grant(sessionId, mode, automationOriginValue, remember);
+        }}
+        onPause={() => void automation.control("pause")}
+        onResume={() => void automation.control("resumeReadOnly")}
+        onTakeover={() => void automation.control("takeover")}
+        onStop={() => {
+          if (sessionId) void automation.stop(sessionId);
+        }}
+        onDecide={(allow) => {
+          const id = automation.state?.approval?.approvalId;
+          if (id) void automation.decide(id, allow);
+        }}
+      />
       {designMode ? (
         <BrowserDesignModePanel
           locale={locale}

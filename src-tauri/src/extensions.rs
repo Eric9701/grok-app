@@ -34,6 +34,9 @@ pub struct McpInjectOptions {
     /// Prefer parsing `config.toml` only — skip `grok mcp list` / inspect CLI
     /// probes (connect path). Settings / hot-swap keep the full discovery path.
     pub config_only: bool,
+    /// Browser tools are injected only when the caller names a local
+    /// interactive Atlas session. `Unspecified` never injects them.
+    pub browser_purpose: crate::browser_automation::BrowserSessionPurpose,
 }
 
 impl Default for McpInjectOptions {
@@ -41,6 +44,7 @@ impl Default for McpInjectOptions {
         Self {
             refresh_oauth: true,
             config_only: false,
+            browser_purpose: crate::browser_automation::BrowserSessionPurpose::Unspecified,
         }
     }
 }
@@ -51,6 +55,7 @@ impl McpInjectOptions {
         Self {
             refresh_oauth: false,
             config_only: true,
+            browser_purpose: crate::browser_automation::BrowserSessionPurpose::Unspecified,
         }
     }
 }
@@ -1311,6 +1316,20 @@ pub fn build_session_mcp_servers(project_cwd: Option<&str>, app_session_id: Opti
     build_session_mcp_servers_with_opts(project_cwd, McpInjectOptions::default(), app_session_id)
 }
 
+/// Hot-swap builder that can name a local interactive Atlas session.
+pub fn build_session_mcp_servers_purposed(
+    project_cwd: Option<&str>,
+    app_session_id: Option<&str>,
+    browser_purpose: crate::browser_automation::BrowserSessionPurpose,
+) -> Value {
+    if browser_purpose == crate::browser_automation::BrowserSessionPurpose::Unspecified {
+        return build_session_mcp_servers(project_cwd, app_session_id);
+    }
+    let mut opts = McpInjectOptions::default();
+    opts.browser_purpose = browser_purpose;
+    build_session_mcp_servers_with_opts(project_cwd, opts, app_session_id)
+}
+
 /// Connect / open_session inject: config-only, no OAuth network, panic-safe.
 ///
 /// Returns `[]` on any failure so `session/new|load` always proceeds. Callers
@@ -1320,13 +1339,23 @@ pub fn build_session_mcp_servers_for_connect(
     project_cwd: Option<&str>,
     app_session_id: Option<&str>,
 ) -> Value {
+    build_session_mcp_servers_for_connect_purposed(
+        project_cwd,
+        app_session_id,
+        crate::browser_automation::BrowserSessionPurpose::Unspecified,
+    )
+}
+
+pub fn build_session_mcp_servers_for_connect_purposed(
+    project_cwd: Option<&str>,
+    app_session_id: Option<&str>,
+    browser_purpose: crate::browser_automation::BrowserSessionPurpose,
+) -> Value {
     let start = Instant::now();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_session_mcp_servers_with_opts(
-            project_cwd,
-            McpInjectOptions::for_connect(),
-            app_session_id,
-        )
+        let mut opts = McpInjectOptions::for_connect();
+        opts.browser_purpose = browser_purpose;
+        build_session_mcp_servers_with_opts(project_cwd, opts, app_session_id)
     }));
     match result {
         Ok(v) => {
@@ -1460,7 +1489,60 @@ pub fn build_session_mcp_servers_with_opts(
     if let Some(entry) = crate::remote_im::mcp::mcp_server_acp_entry() {
         arr.push(entry);
     }
+    inject_interactive_tools(&mut arr, opts, project_cwd, app_session_id);
     Value::Array(arr)
+}
+
+/// Host browser tools ride only on a caller-identified local Atlas session.
+/// A same-named user server is left in place and ours is not added.
+fn inject_interactive_tools(
+    arr: &mut Vec<Value>,
+    opts: McpInjectOptions,
+    project_cwd: Option<&str>,
+    app_session_id: Option<&str>,
+) {
+    let Some(sid) = app_session_id.map(str::trim).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    let wanted = opts.browser_purpose
+        == crate::browser_automation::BrowserSessionPurpose::LocalInteractive;
+    if !wanted {
+        return;
+    }
+    // Independent of the browser switch. No PTY is shared at injection time.
+    if !arr.iter().any(|entry| entry["name"] == "atlas-terminal") {
+        if let Some(entry) = crate::terminal_automation::entry(sid, project_cwd) {
+            arr.push(entry);
+        } else {
+            crate::terminal_automation::disconnect(sid);
+        }
+    } else {
+        crate::terminal_automation::disconnect(sid);
+    }
+    let conflict = arr.iter().any(|entry| {
+        entry
+            .get("name")
+            .and_then(|name| name.as_str())
+            .is_some_and(|name| name == crate::browser_automation::SERVER_NAME)
+    });
+    if conflict {
+        tracing::warn!(
+            target: "mcp_inject",
+            "atlas-browser name is already configured — host browser tools were not injected"
+        );
+        crate::browser_automation::revoke_session(sid);
+        return;
+    }
+    match crate::browser_automation::mcp_server_acp_entry(sid, project_cwd) {
+        Some(entry) => arr.push(entry),
+        None => {
+            tracing::warn!(
+                target: "mcp_inject",
+                "atlas-browser MCP entry unavailable — browser tools were not injected"
+            );
+            crate::browser_automation::revoke_session(sid);
+        }
+    }
 }
 
 // ── Config.toml MCP upsert / remove ──────────────────────────────────────────

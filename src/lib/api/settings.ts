@@ -5,6 +5,11 @@ import {
   isTauri,
 } from "./host";
 
+export type BrowserSitePolicy = {
+  scope: "local" | "trusted" | "all";
+  sites: { pattern: string; access: "read" | "interact" }[];
+};
+
 export type ComposerPrefsScope = "global" | "project" | "session";
 
 /** One Atlas Relay agent. Address and token belong to this row only. */
@@ -199,6 +204,12 @@ export interface AppSettings {
   officialAuxInject?: boolean;
   /** With inject on: also load user extension MCPs (default false — keeps official-aux fast). */
   officialAuxWithUserMcp?: boolean;
+  /**
+   * Let a local Atlas chat read and operate one approved page.
+   * Default false. Grants are not stored in settings.
+   */
+  browserAutomationEnabled?: boolean;
+  browserAutomationPolicy?: BrowserSitePolicy;
   /**
    * When true, spawn with top-level `--no-ask-user` (CLI ≥ 0.2.117) so the
    * agent does not emit ask-user questionnaires. Default false. Soft-respawns.

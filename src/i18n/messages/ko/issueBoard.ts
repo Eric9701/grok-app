@@ -1,6 +1,8 @@
 /** Issue board */
 export const koIssueBoard = {
   "issueBoard.nav": "작업",
+  "issueBoard.boardView": "보드",
+  "issueBoard.listView": "목록",
   "issueBoard.title": "작업",
   "settings.nav.issues": "작업 설정",
   "issueBoard.settingsAgentsDesc": "작업을 맡을 대상과 사용할 런타임, 모델입니다.",

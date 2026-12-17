@@ -1,6 +1,8 @@
 /** Issue board */
 export const taIssueBoard = {
   "issueBoard.nav": "பணிகள்",
+  "issueBoard.boardView": "பலகை",
+  "issueBoard.listView": "பட்டியல்",
   "issueBoard.title": "பணிகள்",
   "settings.nav.issues": "பணி அமைப்பு",
   "issueBoard.settingsAgentsDesc": "பணியை யார் ஏற்கலாம், எந்த இயக்க நேரமும் மாதிரியும் பயன்படும்.",

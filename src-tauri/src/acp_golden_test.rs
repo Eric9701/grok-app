@@ -15,7 +15,7 @@ use crate::acp_client::{
     wire_ask_user_result, wire_exit_plan_mode_result, wire_initialize_params, wire_jsonrpc_result,
     wire_permission_result, wire_session_cancel_params, wire_session_interject_params,
     wire_session_new_params, wire_session_prompt_params, AcpEvent, AskUserOutcome,
-    PermissionOutcome, StreamKind,
+    InitializeClient, PermissionOutcome, StreamKind,
 };
 use crate::mock_acp::{chunk_text, mock_reply_for, spawn_fake_stream_channel};
 use crate::permission::pick_option_id;
@@ -34,10 +34,28 @@ fn load_fixture(name: &str) -> Value {
 // ── Handshake ───────────────────────────────────────────────────────────────
 
 #[test]
+fn only_interactive_atlas_chats_advertise_desktop_permissions() {
+    use crate::agent_runtimes::RuntimeChoice;
+    let chat = |kind: &str| {
+        let profile = serde_json::from_value(json!({"id": "test", "kind": kind})).unwrap();
+        InitializeClient::for_chat(&RuntimeChoice::Ready(profile))
+    };
+    let mut desktop = wire_initialize_params(chat("atlas"));
+    let meta = desktop.as_object_mut().unwrap().remove("_meta").unwrap();
+    assert_eq!(meta["clientType"], "grok_desktop");
+    assert_eq!(desktop, wire_initialize_params(InitializeClient::Generic));
+    for kind in ["cursor", "claude", "unknown"] {
+        assert_eq!(wire_initialize_params(chat(kind)), desktop);
+    }
+}
+
+#[test]
 fn handshake_initialize_params_match_fixture() {
     let fx = load_fixture("handshake_initialize.json");
     let expected = &fx["hostRequest"]["params"];
-    let actual = wire_initialize_params();
+    let actual = wire_initialize_params(InitializeClient::for_chat(
+        &crate::agent_runtimes::RuntimeChoice::Legacy,
+    ));
     assert_eq!(
         actual, *expected,
         "wire_initialize_params drifted from handshake_initialize.json"
@@ -235,6 +253,39 @@ async fn stop_mid_stream_emits_done_matching_fixture() {
 }
 
 // ── Permission request options ──────────────────────────────────────────────
+
+#[test]
+fn desktop_shell_prompt_keeps_once_and_reject_separate_from_mode_switches() {
+    use crate::permission::coerce_wire_option_id_for_tool;
+    let params = json!({
+        "toolCall": {"toolCallId": "test", "name": "run_terminal_command"},
+        "options": [
+            {"optionId": "enable-always-approve", "kind": "allow_once"},
+            {"optionId": "allow-always-command", "kind": "allow_always"},
+            {"optionId": "allow-once", "kind": "allow_once"},
+            {"optionId": "reject-once", "kind": "reject_once"},
+            {"optionId": "reject-always-command", "kind": "reject_always"}
+        ]
+    });
+    let AcpEvent::PermissionRequest {
+        tool_name, options, ..
+    } = decode_permission_request(31, &params)
+    else {
+        panic!("expected permission request");
+    };
+    assert_eq!(options.as_array().unwrap().len(), 3);
+    let resolve = |decision, id| coerce_wire_option_id_for_tool(decision, id, &options, &tool_name);
+    assert_eq!(resolve("allow_once", None), "allow-once");
+    assert_eq!(
+        resolve("allow_once", Some("enable-always-approve")),
+        "allow-once"
+    );
+    assert_eq!(
+        resolve("allow_session", Some("allow-always-command")),
+        "allow-once"
+    );
+    assert_eq!(resolve("deny", None), "reject-once");
+}
 
 #[test]
 fn permission_request_decode_and_option_mapping() {

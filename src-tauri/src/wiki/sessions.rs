@@ -16,8 +16,7 @@ use super::session_config::{
     source_home, WikiPrompts,
 };
 
-const MAX_FILE_BYTES: u64 = 2_000_000;
-const MAX_HITS: usize = 400;
+const MAX_FILE_BYTES: u64 = 30 * 1024 * 1024;
 const MESSAGE_CAP: usize = 1_200;
 const TRANSCRIPT_CAP: usize = 12_000;
 
@@ -131,7 +130,6 @@ fn scan_with(
         );
     }
     hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    hits.truncate(MAX_HITS);
     let _ = backfill_extracted(project);
     let stamps = load_extract(project).unwrap_or_default();
     for hit in &mut hits {
@@ -208,9 +206,6 @@ fn collect_atlas(
         return;
     };
     for cwd_ent in cwd_dirs.flatten() {
-        if out.len() >= MAX_HITS {
-            return;
-        }
         let cwd_path = cwd_ent.path();
         if !cwd_path.is_dir() || is_link(&cwd_path) {
             continue;
@@ -225,9 +220,6 @@ fn collect_atlas(
             continue;
         };
         for sid_ent in sid_dirs.flatten() {
-            if out.len() >= MAX_HITS {
-                return;
-            }
             let dir = sid_ent.path();
             if !dir.is_dir() || is_link(&dir) {
                 continue;
@@ -319,9 +311,6 @@ fn collect_jsonl_tree(
     }
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
-        if out.len() >= MAX_HITS {
-            return;
-        }
         if is_link(&current) {
             continue;
         }
@@ -329,9 +318,6 @@ fn collect_jsonl_tree(
             continue;
         };
         for entry in entries.flatten() {
-            if out.len() >= MAX_HITS {
-                return;
-            }
             let path = entry.path();
             if is_link(&path) {
                 continue;
@@ -1112,6 +1098,21 @@ mod tests {
         assert_eq!(err, "wiki_path");
         let _ = fs::remove_dir_all(&home);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn read_inside_allows_files_past_two_megabytes_until_thirty() {
+        let home = scratch();
+        let medium = home.join("medium.jsonl");
+        fs::write(&medium, "a".repeat(2_000_001)).unwrap();
+        assert_eq!(read_inside(&home, &medium).unwrap().len(), 2_000_001);
+        let big = home.join("big.jsonl");
+        fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
+        assert_eq!(read_inside(&home, &big).unwrap_err(), "wiki_missing");
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

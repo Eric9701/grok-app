@@ -196,6 +196,23 @@ function loadDpi(): Promise<DpiMod> {
   return dpiModPromise;
 }
 
+/**
+ * HTML opacity / visibility does not apply to a child HWND. A sidebar that
+ * has faded out or been set to `display: none` still shows the last webview
+ * rect on top of the chat unless we park it.
+ */
+function ancestorPaintHidden(el: HTMLElement): boolean {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return true;
+    const opacity = Number(style.opacity);
+    if (Number.isFinite(opacity) && opacity < 0.05) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 /** Bottom edge of one chrome strip, or 0 when it is not on screen. */
 function elementBottom(el: Element | null): number {
   if (!(el instanceof HTMLElement)) return 0;
@@ -442,39 +459,50 @@ export function EmbeddedBrowser({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     wv: any,
     wantShow: boolean,
+    force = false,
   ) => {
-    if (lastVisibleRef.current === wantShow) return;
+    // A skipped hide leaves the HWND up after wry replays bounds on resize.
+    if (!force && lastVisibleRef.current === wantShow) return;
     try {
       if (wantShow) await wv.show();
       else await wv.hide();
       lastVisibleRef.current = wantShow;
     } catch {
       /* ignore — leave lastVisible so next tick can retry */
+      if (force) lastVisibleRef.current = null;
     }
   };
 
   // Park outside the parent, then hide. hide() alone leaves the last rect
   // hit-testable on Windows, which is how Octo / Atlas Cloud kill the caption
-  // buttons after the pane stays mounted.
+  // buttons after the pane stays mounted. Always re-send both: a window
+  // resize can undo the last park while these refs still say "already hidden".
   const concealWebview = async (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     wv: any,
   ) => {
     try {
-      if (
-        !boundsNearlyEqual(
-          lastBoundsRef.current,
-          PARKED_CHILD_WEBVIEW_BOUNDS,
-          0.5,
-        )
-      ) {
-        await moveChildWebview(webviewLabel, PARKED_CHILD_WEBVIEW_BOUNDS);
-        lastBoundsRef.current = PARKED_CHILD_WEBVIEW_BOUNDS;
-      }
-      await setWebviewVisible(wv, false);
+      await moveChildWebview(webviewLabel, PARKED_CHILD_WEBVIEW_BOUNDS);
+      lastBoundsRef.current = PARKED_CHILD_WEBVIEW_BOUNDS;
+      await setWebviewVisible(wv, false, true);
     } catch {
       /* next apply retries */
+      lastBoundsRef.current = null;
+      lastVisibleRef.current = null;
     }
+  };
+
+  const childMustHide = () => {
+    if (!activeRef.current || coveredRef.current) return true;
+    const el = hostRef.current;
+    if (!el) return true;
+    const aside = el.closest(".aside");
+    if (isAsideWebviewSuppressed(aside)) return true;
+    if (aside instanceof HTMLElement) {
+      const box = aside.getBoundingClientRect();
+      if (box.width < 2 || box.height < 2) return true;
+    }
+    return ancestorPaintHidden(el);
   };
 
   /**
@@ -487,11 +515,7 @@ export function EmbeddedBrowser({
     if (!el || !wv || !isTauri()) return;
 
     const aside = el.closest(".aside");
-    const mustHide =
-      !activeRef.current ||
-      coveredRef.current ||
-      isAsideWebviewSuppressed(aside);
-    if (mustHide) {
+    if (childMustHide()) {
       await concealWebview(wv);
       return;
     }
@@ -507,10 +531,22 @@ export function EmbeddedBrowser({
     }
 
     if (isPaneSplitMotionActive()) {
-      runAfterPaneSplitMotion(() => {
-        scheduleRef.current?.schedule();
-      });
-      return;
+      const asideBox =
+        aside instanceof HTMLElement ? aside.getBoundingClientRect() : null;
+      const last = lastBoundsRef.current;
+      const shrinking =
+        !!asideBox &&
+        !!last &&
+        last.x > -1 &&
+        (asideBox.width + 1 < last.width || asideBox.height + 1 < last.height);
+      // Opening can wait until the CSS transition ends. Closing must clip
+      // now: the child paints outside the shrinking pane and covers chat.
+      if (!shrinking) {
+        runAfterPaneSplitMotion(() => {
+          scheduleRef.current?.schedule();
+        });
+        return;
+      }
     }
 
     const clipped = applyFloatExcludeToBounds(
@@ -544,12 +580,12 @@ export function EmbeddedBrowser({
     const boundsSame = boundsNearlyEqual(lastBoundsRef.current, next, 0.5);
 
     if (boundsSame) {
-      if (!activeRef.current || coveredRef.current) {
+      if (childMustHide()) {
         await concealWebview(wv);
         return;
       }
       await setWebviewVisible(wv, true);
-      if (!activeRef.current || coveredRef.current) {
+      if (childMustHide()) {
         await concealWebview(wv);
       }
       return;
@@ -561,13 +597,13 @@ export function EmbeddedBrowser({
       await moveChildWebview(webviewLabel, next);
       // Settings (and other covers) can open while this move is in flight.
       // Showing the rect we measured before that covers the page underneath.
-      if (!activeRef.current || coveredRef.current) {
+      if (childMustHide()) {
         await concealWebview(wv);
         return;
       }
       lastBoundsRef.current = next;
       await setWebviewVisible(wv, true);
-      if (!activeRef.current || coveredRef.current) {
+      if (childMustHide()) {
         await concealWebview(wv);
       }
     } catch (e) {
@@ -817,10 +853,16 @@ export function EmbeddedBrowser({
         await moveChildWebview(webviewLabel, placed);
         // Show as soon as the child exists — do not wait on pageLoading
         // (that path caused navigate-time hide/show flicker).
-        const wantShow = activeRef.current && !coveredRef.current;
-        if (wantShow) await webview.show();
-        else await webview.hide();
-        lastVisibleRef.current = wantShow;
+        // A collapsed / faded sidebar must not flash the page over chat.
+        if (childMustHide()) {
+          await moveChildWebview(webviewLabel, PARKED_CHILD_WEBVIEW_BOUNDS);
+          lastBoundsRef.current = PARKED_CHILD_WEBVIEW_BOUNDS;
+          await webview.hide();
+          lastVisibleRef.current = false;
+        } else {
+          await webview.show();
+          lastVisibleRef.current = true;
+        }
         setReady(true);
 
         scheduleDownloadHookInject();
@@ -1007,9 +1049,9 @@ export function EmbeddedBrowser({
     let cancelled = false;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       const stop = await listen("app://main-shown", () => {
-        const wv = webviewRef.current;
-        if (!wv || !activeRef.current || coveredRef.current) return;
-        void wv.show();
+        // Re-measure. A raw show() paints the last rect over chat when the
+        // sidebar is collapsed, and it desyncs the visibility cache.
+        scheduleSync();
       });
       if (cancelled) stop();
       else unlisten = stop;
@@ -1027,6 +1069,23 @@ export function EmbeddedBrowser({
     scheduleSync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, covered]);
+
+  // Class / aria-hidden flips do not always resize the host (expanded pane
+  // keeps its width and only fades the HTML). The child HWND ignores that.
+  useEffect(() => {
+    if (!isTauri()) return;
+    const aside = hostRef.current?.closest(".aside");
+    if (!aside || typeof MutationObserver === "undefined") return;
+    const obs = new MutationObserver(() => {
+      scheduleSync();
+    });
+    obs.observe(aside, {
+      attributes: true,
+      attributeFilter: ["class", "aria-hidden", "hidden"],
+    });
+    return () => obs.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webviewLabel]);
 
   // Dispose flight only on unmount (not on url change — shared scheduleRef).
   useEffect(() => {

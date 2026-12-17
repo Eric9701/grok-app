@@ -1,6 +1,6 @@
 /**
  * Bottom terminal panel — pure model.
- * `open` / `height` are layout; `tabs` / `activeId` are per-project.
+ * Local tabs belong to projects. Live JumpServer hosts belong to chats.
  */
 
 export const BOTTOM_TERMINAL_TABS_MAX = 12;
@@ -9,7 +9,12 @@ export const BOTTOM_TERMINAL_HEIGHT_MIN = 120;
 export const BOTTOM_TERMINAL_HEIGHT_STORAGE_KEY = "grok.bottomTerminal.height";
 export const BOTTOM_TERMINAL_ORPHAN_KEY = "__orphan__";
 
+export type { RemoteProfile as JumpProfile } from "./remoteProfiles";
+import type { RemoteProfile as JumpProfile } from "./remoteProfiles";
+
 export type BottomTerminalTab = {
+  jump?: JumpProfile;
+  chatId?: string;
   id: string;
   sessionKey: string;
   name: string;
@@ -98,10 +103,13 @@ export function createBottomTerminalTab(meta?: {
   id?: string;
   sessionKey?: string;
   name?: string;
+  jump?: JumpProfile;
+  chatId?: string;
 }): BottomTerminalTab {
   const id = meta?.id || newTabId();
   return {
     id,
+    ...(meta?.jump ? { jump: meta.jump, chatId: meta.chatId } : {}),
     sessionKey: meta?.sessionKey || id,
     name: (meta?.name || "").trim() || "side.tab.terminal",
   };
@@ -115,14 +123,16 @@ function clampMax(max: number | undefined): number {
 /** Always mint a new shell tab and open the panel. */
 export function addBottomTerminalTab(
   state: BottomTerminalState,
-  meta?: { id?: string; sessionKey?: string; name?: string },
+  meta?: { id?: string; sessionKey?: string; name?: string; jump?: JumpProfile; chatId?: string },
   max: number = BOTTOM_TERMINAL_TABS_MAX,
 ): BottomTerminalState {
   const tab = createBottomTerminalTab(meta);
   const cap = clampMax(max);
   // Append: chips use index+1 ("终端 1"), so the first created tab must stay at 0.
   let tabs = [...state.tabs, tab];
-  if (tabs.length > cap) tabs = tabs.slice(-cap);
+  // Enforce the local shell cap without silently disconnecting SSH.
+  let excess = tabs.filter(t => !t.jump).length - cap;
+  if (excess > 0) tabs = tabs.filter(t => t.jump || excess-- <= 0);
   return {
     ...state,
     open: true,
@@ -218,7 +228,12 @@ export function bottomTerminalProjectKey(
 export function takeBottomTerminalProjectSlice(
   state: BottomTerminalState,
 ): BottomTerminalProjectSlice {
-  return { tabs: state.tabs, activeId: state.activeId };
+  // Jump hosts live in the chat layer. Never recreate them from a project slice.
+  const tabs = state.tabs.filter((tab) => !tab.jump);
+  return {
+    tabs,
+    activeId: tabs.some((tab) => tab.id === state.activeId) ? state.activeId : tabs[0]?.id ?? null,
+  };
 }
 
 export function applyBottomTerminalProjectSlice(
@@ -255,4 +270,47 @@ export function switchBottomTerminalProject(
     state: applyBottomTerminalProjectSlice(state, nextStore.get(toKey)),
     store: nextStore,
   };
+}
+
+/** Only visible tabs participate in the chrome and close-all actions. Parked
+ * jump tabs remain mounted in the same keyed host list to retain xterm + SSH. */
+export type TerminalWorkspace = {
+  project: string;
+  chat: string | null;
+  visible: BottomTerminalState;
+  projects: Map<string, BottomTerminalProjectSlice>;
+  parked: Map<string, BottomTerminalProjectSlice & { open: boolean }>;
+};
+
+export function switchTerminalContext(
+  prev: TerminalWorkspace, project: string, chat: string | null,
+): TerminalWorkspace {
+  if (project === prev.project && chat === prev.chat) return prev;
+  const parked = new Map(prev.parked);
+  const jump = prev.visible.tabs.filter(tab => tab.jump);
+  if (prev.chat && jump.length) {
+    parked.set(prev.chat, { tabs: jump, activeId: prev.visible.activeId, open: prev.visible.open });
+  }
+  const local = { ...prev.visible, ...takeBottomTerminalProjectSlice(prev.visible) };
+  const { state, store } = switchBottomTerminalProject(local, prev.projects, prev.project, project);
+  const resume = chat ? parked.get(chat) : undefined;
+  if (chat) parked.delete(chat);
+  const tabs = [...state.tabs, ...(resume?.tabs ?? [])];
+  const activeId = resume && tabs.some(tab => tab.id === resume.activeId)
+    ? resume.activeId : resume?.tabs[0]?.id ?? state.activeId;
+  return {
+    project, chat, parked, projects: store,
+    visible: { ...state, tabs, activeId, open: resume?.open ?? (state.open && tabs.length > 0) },
+  };
+}
+
+export function forgetTerminalChat(prev: TerminalWorkspace, chat: string): TerminalWorkspace {
+  if (!prev.parked.has(chat) && chat !== prev.chat) return prev;
+  const parked = new Map(prev.parked);
+  parked.delete(chat);
+  if (prev.chat !== chat) return { ...prev, parked };
+  const local = takeBottomTerminalProjectSlice(prev.visible);
+  return { ...prev, parked, visible: {
+    ...prev.visible, ...local, open: prev.visible.open && local.tabs.length > 0,
+  } };
 }

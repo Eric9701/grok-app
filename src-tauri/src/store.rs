@@ -582,6 +582,12 @@ pub struct AppSettings {
     /// open-websearch handshakes do not block official-aux tools for ~30s.
     #[serde(default)]
     pub official_aux_with_user_mcp: bool,
+    /// Let a local interactive Atlas chat drive one approved page.
+    /// Default off. Live grants are memory-only and are not stored here.
+    #[serde(default)]
+    pub browser_automation_enabled: bool,
+    #[serde(default)]
+    pub browser_automation_policy: crate::browser_automation::policy::SitePolicy,
     /// When true, spawn agents with top-level `--no-ask-user` so the agent
     /// does not emit `ask_user_question` questionnaires (CLI ≥ 0.2.117).
     /// Default false (CLI default — agent may still ask). Soft-respawn on change.
@@ -1085,6 +1091,8 @@ impl Default for AppSettings {
             disable_web_search: false,
             official_aux_inject: true,
             official_aux_with_user_mcp: false,
+            browser_automation_enabled: false,
+            browser_automation_policy: Default::default(),
             no_ask_user: false,
             disallowed_tools: Vec::new(),
             allowed_tools: Vec::new(),

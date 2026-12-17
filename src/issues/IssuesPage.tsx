@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GlassModal } from "@/components/GlassModal";
-import { IconRename } from "@/components/icons";
+import { IconLayoutKanban } from "@tabler/icons-react";
+import { IconFolder, IconFolderPlus, IconList, IconListCheck, IconPlus, IconRename, IconUser } from "@/components/icons";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { Select } from "@/components/Select";
 import { createT, type Locale, type MessageKey } from "@/i18n";
@@ -19,7 +20,6 @@ import {
 } from "@/lib/api/issueBoard";
 import {
   CATEGORY_SWATCHES,
-  categoryKind,
   categoryLabel,
   categorySwatch,
   filterIssuesByCategory,
@@ -41,16 +41,6 @@ import { RunLog } from "@/issues/RunLog";
 
 type SidebarProject = { id: string; name: string; path: string };
 
-const COLUMNS: IssueStatus[] = [
-  "backlog",
-  "todo",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "done",
-  "cancelled",
-];
-
 export function IssuesPage({
   locale,
   sidebarProjects,
@@ -65,6 +55,7 @@ export function IssuesPage({
   const [categories, setCategories] = useState<IssueCategory[]>([]);
   const [filter, setFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [listView, setListView] = useState(false);
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -215,22 +206,22 @@ export function IssuesPage({
     setFilter("all");
   };
 
-  const labelFor = (categoryId: string | null | undefined) => {
-    const category = categories.find((item) => item.id === categoryId);
-    if (!category) return "";
-    return categoryLabel((key) => tr(key as MessageKey), category);
-  };
+  const groups = ISSUE_STATUSES.map((status) => ({
+    status,
+    cards: visibleIssues.filter((issue) => issue.status === status),
+  })).filter(({ cards }) => cards.length > 0);
+  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
 
   const viewTitle =
     filter === "all"
       ? tr("issueBoard.allIssues")
       : filter === "none"
         ? tr("issueBoard.unscoped")
-        : projects.find((project) => project.id === filter)?.name || tr("issueBoard.projects");
+        : projectNames.get(filter) || tr("issueBoard.projects");
 
   return (
     <div className="issue-board">
-      {error ? <p className="issue-board__error">{error}</p> : null}
+      {error ? <p className="issue-board__error" role="alert">{error}</p> : null}
       <div className="issue-board__split">
         <aside className="issue-board__side">
           <div className="issue-board__side-head">
@@ -243,13 +234,14 @@ export function IssuesPage({
                 setProjectOpen(true);
               }}
             >
-              {tr("issueBoard.newProject")}
+              <IconFolderPlus size={16} /> {tr("issueBoard.newProject")}
             </button>
           </div>
           <nav className="issue-board__projects" aria-label={tr("issueBoard.projects")}>
             <button
               type="button"
               className={"issue-board__project" + (filter === "all" ? " is-active" : "")}
+              aria-pressed={filter === "all"}
               onClick={() => setFilter("all")}
             >
               <span>{tr("issueBoard.allIssues")}</span>
@@ -257,6 +249,7 @@ export function IssuesPage({
             <button
               type="button"
               className={"issue-board__project" + (filter === "none" ? " is-active" : "")}
+              aria-pressed={filter === "none"}
               onClick={() => setFilter("none")}
             >
               <span>{tr("issueBoard.unscoped")}</span>
@@ -269,7 +262,7 @@ export function IssuesPage({
                   key={project.id}
                   className={"issue-board__project issue-board__project--row" + (filter === project.id ? " is-active" : "")}
                 >
-                  <button type="button" className="issue-board__project-pick" onClick={() => setFilter(project.id)}>
+                  <button type="button" className="issue-board__project-pick" title={project.cwd || project.name} aria-pressed={filter === project.id} onClick={() => setFilter(project.id)}>
                     <span>{project.name}</span>
                     {project.cwd ? <small>{project.cwd}</small> : null}
                   </button>
@@ -277,6 +270,7 @@ export function IssuesPage({
                     type="button"
                     className="issue-board__project-edit"
                     aria-label={tr("issueBoard.editProject")}
+                    title={tr("issueBoard.editProject")}
                     onClick={() => {
                       setFilter(project.id);
                       setEditingProject(project);
@@ -293,15 +287,28 @@ export function IssuesPage({
         <section className="issue-board__work" aria-busy={!loaded}>
           <div className="issue-board__work-head">
             <div>
-              <h2>{viewTitle}</h2>
+              <h2>
+                <span title={viewTitle}>{viewTitle}</span>
+                {loaded && <span className="issue-board__count" aria-live="polite">{visibleIssues.length}</span>}
+              </h2>
               <p className="issue-board__note">{tr("issueBoard.hostNote")}</p>
             </div>
             <div className="issue-board__work-actions">
+              <div className="issue-board__views">
+                <button type="button" aria-pressed={!listView} title={tr("issueBoard.boardView")}
+                  aria-label={tr("issueBoard.boardView")} onClick={() => setListView(false)}>
+                  <IconLayoutKanban size={17} stroke={1.7} />
+                </button>
+                <button type="button" aria-pressed={listView} title={tr("issueBoard.listView")}
+                  aria-label={tr("issueBoard.listView")} onClick={() => setListView(true)}>
+                  <IconList size={17} />
+                </button>
+              </div>
               <button type="button" className="btn" onClick={() => setCategoriesOpen(true)}>
                 {tr("issueBoard.manageCategories")}
               </button>
               <button type="button" className="btn btn--primary" onClick={() => setIssueOpen(true)}>
-                {tr("issueBoard.newIssue")}
+                <IconPlus size={16} /> {tr("issueBoard.newIssue")}
               </button>
             </div>
           </div>
@@ -326,6 +333,7 @@ export function IssuesPage({
             <button
               type="button"
               className={"issue-board__filter" + (categoryFilter === "all" ? " is-active" : "")}
+              aria-pressed={categoryFilter === "all"}
               onClick={() => setCategoryFilter("all")}
             >
               {tr("issueBoard.category.all")}
@@ -337,23 +345,22 @@ export function IssuesPage({
                 className={
                   "issue-board__filter issue-board__filter--" +
                   categorySwatch(categories, category.id) +
-                  " issue-board__filter--kind-" +
-                  categoryKind(category.id) +
                   (categoryFilter === category.id ? " is-active" : "")
                 }
+                aria-pressed={categoryFilter === category.id}
                 onClick={() => setCategoryFilter(category.id)}
               >
                 <span
                   className={"issue-board__filter-dot issue-board__swatch--" + categorySwatch(categories, category.id)}
                   aria-hidden
                 />
-                {categoryLabel((key) => tr(key as MessageKey), category)}
+                <span>{categoryLabel((key) => tr(key as MessageKey), category)}</span>
               </button>
             ))}
           </div>
           {!loaded ? (
             <div className="issue-board__columns" aria-hidden>
-              {COLUMNS.slice(0, 4).map((status) => (
+              {ISSUE_STATUSES.slice(0, 4).map((status) => (
                 <div key={status} className="issue-board__column">
                   <div className="issue-board__bone issue-board__bone--title" />
                   <div className="issue-board__bone" />
@@ -362,79 +369,69 @@ export function IssuesPage({
               ))}
             </div>
           ) : visibleIssues.length === 0 ? (
-            <div className="issue-board__empty-panel">
+            <div className="issue-board__empty-panel" role="status">
+              <IconListCheck size={32} />
               <p>{searchNarrowed ? tr("issueBoard.search.empty") : tr("issueBoard.issuesEmpty")}</p>
             </div>
           ) : (
-            <div className="issue-board__columns">
-              {COLUMNS.map((status) => {
-                const cards = visibleIssues.filter((issue) => issue.status === status);
-                return (
-                  <section key={status} className={"issue-board__column issue-board__column--" + status}>
-                    <h3>
-                      <span>{tr(`issueBoard.status.${status}` as MessageKey)}</span>
-                      <span className="issue-board__count">{cards.length}</span>
-                    </h3>
-                    {cards.length === 0 ? (
-                      <p className="issue-board__empty">{tr("issueBoard.columnEmpty")}</p>
-                    ) : (
-                      <div className="issue-board__cards">
-                        {cards.map((issue) => {
-                          const swatch = categorySwatch(categories, issue.categoryId);
-                          const kind = categoryKind(issue.categoryId);
-                          return (
-                            <div
-                              key={issue.id}
-                              className={
-                                "issue-board__card issue-board__card--" +
-                                issue.priority +
-                                " issue-board__card--swatch-" +
-                                swatch +
-                                " issue-board__card--kind-" +
-                                kind
-                              }
-                            >
-                              <button
-                                type="button"
-                                className="issue-board__card-open"
-                                onClick={() => {
-                                  setDetailId(issue.id);
-                                  setDetail(null);
-                                }}
-                              >
-                                <span className="issue-board__meta">
-                                  <span className="issue-board__key">{issue.key}</span>
-                                  {labelFor(issue.categoryId) ? (
-                                    <span className={"issue-board__tag issue-board__tag--" + swatch}>
-                                      {labelFor(issue.categoryId)}
-                                    </span>
-                                  ) : null}
-                                </span>
-                                <span className="issue-board__title">{issue.title}</span>
-                                <small>
-                                  {agentName(issue.assigneeId)}
-                                  {issue.latestRun
-                                    ? ` · ${tr(`issueBoard.run.${issue.latestRun.status}` as MessageKey)}`
-                                    : ""}
-                                </small>
-                              </button>
-                              <CopyIssuePromptButton
-                                issue={issue}
-                                template={tr("issueBoard.copyPrompt.template")}
-                                label={tr("issueBoard.copyPrompt")}
-                                copiedLabel={tr("issueBoard.copied")}
-                                failedLabel={tr("issueBoard.copyPrompt.failed")}
-                                variant="icon"
-                                className="issue-board__card-copy"
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
+            <div
+              className={"issue-board__columns" + (listView ? " is-list" : "")}
+              role="region"
+              aria-label={tr(listView ? "issueBoard.listView" : "issueBoard.boardView")}
+              tabIndex={0}
+            >
+              {groups.map(({ status, cards }) => (
+                <section key={status} className={"issue-board__column issue-board__column--" + status}>
+                  <h3>
+                    <span>{tr(`issueBoard.status.${status}` as MessageKey)}</span>
+                    <span className="issue-board__count">{cards.length}</span>
+                  </h3>
+                  <div className="issue-board__cards">
+                    {cards.map((issue) => {
+                      const project = issue.projectId ? projectNames.get(issue.projectId) : tr("issueBoard.unscoped");
+                      const assignee = agentName(issue.assigneeId);
+                      return (
+                        <div key={issue.id} className="issue-board__card">
+                          <button
+                            type="button"
+                            className="issue-board__card-open"
+                            onClick={() => {
+                              setDetailId(issue.id);
+                              setDetail(null);
+                            }}
+                          >
+                            <span className="issue-board__meta">
+                              <span className="issue-board__key">{issue.key}</span>
+                              <IssueLabels issue={issue} categories={categories} tr={tr} />
+                            </span>
+                            <span className="issue-board__title" title={issue.title}>{issue.title}</span>
+                            <span className="issue-board__ownership">
+                              {filter === "all" && project && (
+                                <span title={project}><IconFolder size={14} /><span>{project}</span></span>
+                              )}
+                              <span title={assignee}><IconUser size={14} /><span>{assignee}</span></span>
+                            </span>
+                            {issue.latestRun && (
+                              <span className="issue-board__run-state" data-state={issue.latestRun.status}>
+                                {tr(`issueBoard.run.${issue.latestRun.status}` as MessageKey)}
+                              </span>
+                            )}
+                          </button>
+                          <CopyIssuePromptButton
+                            issue={issue}
+                            template={tr("issueBoard.copyPrompt.template")}
+                            label={tr("issueBoard.copyPrompt")}
+                            copiedLabel={tr("issueBoard.copied")}
+                            failedLabel={tr("issueBoard.copyPrompt.failed")}
+                            variant="icon"
+                            className="issue-board__card-copy"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </section>
@@ -671,6 +668,30 @@ export function IssuesPage({
   );
 }
 
+function IssueLabels({
+  issue,
+  categories,
+  tr,
+}: {
+  issue: IssueSummary;
+  categories: IssueCategory[];
+  tr: (key: MessageKey) => string;
+}) {
+  const category = labelForCategory(tr, categories, issue.categoryId) || tr("issueBoard.category.other");
+  return (
+    <>
+      <span className={"issue-board__tag issue-board__tag--" + categorySwatch(categories, issue.categoryId)} title={category}>
+        {category}
+      </span>
+      {issue.priority !== "none" && (
+        <span className="issue-board__priority" data-priority={issue.priority} title={tr("issueBoard.priority")}>
+          {tr(`issueBoard.priority.${issue.priority}` as MessageKey)}
+        </span>
+      )}
+    </>
+  );
+}
+
 function ProjectDialog({
   open,
   project,
@@ -688,6 +709,7 @@ function ProjectDialog({
   onClose: () => void;
   onSubmit: (input: { name: string; description: string; cwd: string }) => Promise<void>;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [cwd, setCwd] = useState("");
@@ -701,6 +723,8 @@ function ProjectDialog({
   }, [open, project]);
   return (
     <GlassModal
+      className="issue-form-modal"
+      initialFocus={() => inputRef.current}
       open={open}
       onClose={onClose}
       title={project ? tr("issueBoard.editProject") : tr("issueBoard.newProject")}
@@ -724,7 +748,7 @@ function ProjectDialog({
     >
       <label className="field">
         <span>{tr("issueBoard.projectName")}</span>
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+        <input ref={inputRef} value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="field">
         <span>{tr("issueBoard.projectDescription")}</span>
@@ -787,6 +811,7 @@ function IssueDialog({
     start: boolean;
   }) => Promise<void>;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -808,8 +833,11 @@ function IssueDialog({
   }, [open, defaultProjectId]);
   return (
     <GlassModal
+      className="issue-form-modal"
+      initialFocus={() => inputRef.current}
       open={open}
       onClose={onClose}
+      size="lg"
       title={tr("issueBoard.newIssue")}
       closeLabel={tr("issueBoard.close")}
       wrapBody
@@ -842,7 +870,7 @@ function IssueDialog({
     >
       <label className="field">
         <span>{tr("issueBoard.issueTitle")}</span>
-        <input value={title} onChange={(event) => setTitle(event.target.value)} />
+        <input ref={inputRef} value={title} onChange={(event) => setTitle(event.target.value)} />
       </label>
       <label className="field">
         <span>{tr("issueBoard.issueDescription")}</span>
@@ -860,7 +888,7 @@ function IssueDialog({
           onChange={setProjectId}
         />
       </label>
-      <div className="issue-board__row">
+      <div className="issue-board__fields">
         <label className="field">
           <span>{tr("issueBoard.status")}</span>
           <Select
@@ -885,25 +913,25 @@ function IssueDialog({
             onChange={(value) => setPriority(value as IssuePriority)}
           />
         </label>
+        <label className="field">
+          <span>{tr("issueBoard.category")}</span>
+          <Select
+            value={categoryId}
+            aria-label={tr("issueBoard.category")}
+            options={categoryOptions(tr, categories)}
+            onChange={setCategoryId}
+          />
+        </label>
+        <label className="field">
+          <span>{tr("issueBoard.assignee")}</span>
+          <Select
+            value={assigneeId}
+            aria-label={tr("issueBoard.assignee")}
+            options={assigneeOptions(tr, agents)}
+            onChange={setAssigneeId}
+          />
+        </label>
       </div>
-      <label className="field">
-        <span>{tr("issueBoard.category")}</span>
-        <Select
-          value={categoryId}
-          aria-label={tr("issueBoard.category")}
-          options={categoryOptions(tr, categories)}
-          onChange={setCategoryId}
-        />
-      </label>
-      <label className="field">
-        <span>{tr("issueBoard.assignee")}</span>
-        <Select
-          value={assigneeId}
-          aria-label={tr("issueBoard.assignee")}
-          options={assigneeOptions(tr, agents)}
-          onChange={setAssigneeId}
-        />
-      </label>
       <label className="issue-board__check">
         <input type="checkbox" checked={start} onChange={(event) => setStart(event.target.checked)} />
         {tr("issueBoard.startNow")}
@@ -944,6 +972,7 @@ function DetailDialog({
   onCancelRun: (id: string) => Promise<void>;
 }) {
   const [start, setStart] = useState(true);
+  const [showRuns, setShowRuns] = useState(false);
   const [logRunId, setLogRunId] = useState<string | null>(null);
   const [logSteps, setLogSteps] = useState<IssueRunLogStep[]>([]);
   const logLive =
@@ -954,11 +983,12 @@ function DetailDialog({
     ) ?? false;
   useEffect(() => {
     setStart(true);
+    setShowRuns(false);
     setLogRunId(null);
     setLogSteps([]);
   }, [detail?.id]);
   useEffect(() => {
-    if (!logRunId || !api.isTauri()) return;
+    if (!showRuns || !logRunId || !api.isTauri()) return;
     let stop = false;
     const load = () => {
       void api
@@ -979,7 +1009,7 @@ function DetailDialog({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [logRunId, logLive]);
+  }, [logRunId, logLive, showRuns]);
   return (
     <GlassModal
       open={detail != null}
@@ -994,18 +1024,9 @@ function DetailDialog({
       restoreLabel={tr("window.restore")}
     >
       {detail ? (
-        <div
-          className={
-            "issue-board__detail issue-board__detail--swatch-" +
-            categorySwatch(categories, detail.categoryId) +
-            " issue-board__detail--kind-" +
-            categoryKind(detail.categoryId)
-          }
-        >
-          <p className="issue-board__detail-kind">
-            <span className={"issue-board__tag issue-board__tag--" + categorySwatch(categories, detail.categoryId)}>
-              {labelForCategory(tr, categories, detail.categoryId)}
-            </span>
+        <div className="issue-board__detail">
+          <div className="issue-board__detail-kind">
+            <IssueLabels issue={detail} categories={categories} tr={tr} />
             <CopyIssuePromptButton
               issue={detail}
               template={tr("issueBoard.copyPrompt.template")}
@@ -1016,26 +1037,21 @@ function DetailDialog({
               className="btn btn--ghost"
             />
             <ExportIssueWikiButton issueId={detail.id} tr={tr} />
-          </p>
-          {detail.description ? (
-            <div className="issue-board__md">
-              <MarkdownBody locale={locale}>{detail.description}</MarkdownBody>
-            </div>
-          ) : null}
-          <label className="field">
-            <span>{tr("issueBoard.project")}</span>
-            <Select
-              value={detail.projectId || ""}
-              aria-label={tr("issueBoard.project")}
-              options={[
-                { value: "", label: tr("issueBoard.unscoped") },
-                ...projects.map((project) => ({ value: project.id, label: project.name })),
-              ]}
-              onChange={(value) => void onProject(value || null)}
-              disabled={busy}
-            />
-          </label>
-          <div className="issue-board__row">
+          </div>
+          <div className="issue-board__fields">
+            <label className="field">
+              <span>{tr("issueBoard.project")}</span>
+              <Select
+                value={detail.projectId || ""}
+                aria-label={tr("issueBoard.project")}
+                options={[
+                  { value: "", label: tr("issueBoard.unscoped") },
+                  ...projects.map((project) => ({ value: project.id, label: project.name })),
+                ]}
+                onChange={(value) => void onProject(value || null)}
+                disabled={busy}
+              />
+            </label>
             <label className="field">
               <span>{tr("issueBoard.status")}</span>
               <Select
@@ -1055,110 +1071,129 @@ function DetailDialog({
                 value={detail.assigneeId || ""}
                 aria-label={tr("issueBoard.assignee")}
                 options={assigneeOptions(tr, agents)}
-              onChange={(value) => void onAssign(value || null, start)}
-              disabled={busy}
-            />
-          </label>
-        </div>
-        <label className="field">
-          <span>{tr("issueBoard.category")}</span>
-          <Select
-            value={detail.categoryId || "other"}
-            aria-label={tr("issueBoard.category")}
-            options={categoryOptions(tr, categories)}
-            onChange={(value) => void onCategory(value)}
-            disabled={busy}
-          />
-        </label>
+                onChange={(value) => void onAssign(value || null, start)}
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>{tr("issueBoard.category")}</span>
+              <Select
+                value={detail.categoryId || "other"}
+                aria-label={tr("issueBoard.category")}
+                options={categoryOptions(tr, categories)}
+                onChange={(value) => void onCategory(value)}
+                disabled={busy}
+              />
+            </label>
+          </div>
           <label className="issue-board__check">
             <input type="checkbox" checked={start} onChange={(event) => setStart(event.target.checked)} />
             {tr("issueBoard.startNow")}
           </label>
-          <h3 className="issue-board__section">{tr("issueBoard.comments")}</h3>
-          {detail.comments.length === 0 ? (
-            <p className="issue-board__empty">{tr("issueBoard.columnEmpty")}</p>
-          ) : (
-            <ul className="issue-board__comments">
-              {detail.comments.map((comment) => {
-                const display = resolveCommentActor(comment.actor, agents, {
-                  assigneeId: detail.assigneeId,
-                  runs: detail.runs,
-                  commentAtMs: comment.createdAtMs,
-                });
-                const who =
-                  display.kind === "agent" && display.name
-                    ? display.name
-                    : display.kind === "human"
-                      ? tr("issueBoard.human")
-                      : tr(`issueBoard.actor.${display.kind}` as MessageKey);
-                const stamp = new Date(comment.createdAtMs).toISOString();
+          {detail.description ? (
+            <div className="issue-board__md">
+              <MarkdownBody locale={locale}>{detail.description}</MarkdownBody>
+            </div>
+          ) : null}
+          <div className="issue-board__activity">
+            <button type="button" aria-pressed={!showRuns} onClick={() => setShowRuns(false)}>
+              {tr("issueBoard.comments")} <span className="issue-board__count">{detail.comments.length}</span>
+            </button>
+            <button type="button" aria-pressed={showRuns} onClick={() => setShowRuns(true)}>
+              {tr("issueBoard.runs")} <span className="issue-board__count">{detail.runs.length}</span>
+            </button>
+          </div>
+          <div hidden={showRuns}>
+            {detail.comments.length > 0 ? (
+              <ul className="issue-board__comments">
+                {detail.comments.map((comment) => {
+                  const display = resolveCommentActor(comment.actor, agents, {
+                    assigneeId: detail.assigneeId,
+                    runs: detail.runs,
+                    commentAtMs: comment.createdAtMs,
+                  });
+                  const who =
+                    display.kind === "agent" && display.name
+                      ? display.name
+                      : display.kind === "human"
+                        ? tr("issueBoard.human")
+                        : tr(`issueBoard.actor.${display.kind}` as MessageKey);
+                  const stamp = new Date(comment.createdAtMs).toISOString();
+                  return (
+                    <li key={comment.id} className={`issue-board__comment-card issue-board__comment-card--${display.kind}`}>
+                      <header className="issue-board__comment-head">
+                        <span className="issue-board__comment-who">{who}</span>
+                        <time className="issue-board__comment-when" dateTime={stamp}>
+                          {formatListTimestamp(stamp, locale)}
+                        </time>
+                      </header>
+                      <div className="issue-board__md">
+                        <MarkdownBody locale={locale}>{comment.body}</MarkdownBody>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            <CommentComposer
+              key={detail.id}
+              tr={tr}
+              agents={agents}
+              busy={busy}
+              start={start}
+              onSubmit={onComment}
+            />
+          </div>
+          <div hidden={!showRuns}>
+            {detail.runs.length === 0 ? (
+              <p className="issue-board__empty">{tr("issueBoard.noRuns")}</p>
+            ) : (
+              detail.runs.map((run) => {
+                const open = logRunId === run.id;
+                const live =
+                  run.status === "queued" || run.status === "claimed" || run.status === "running";
                 return (
-                  <li key={comment.id} className={`issue-board__comment-card issue-board__comment-card--${display.kind}`}>
-                    <header className="issue-board__comment-head">
-                      <span className="issue-board__comment-who">{who}</span>
-                      <time className="issue-board__comment-when" dateTime={stamp}>
-                        {formatListTimestamp(stamp, locale)}
+                  <div key={run.id} className="issue-board__run-block">
+                    <div className="issue-board__run">
+                      <span className="issue-board__run-state" data-state={run.status}>
+                        {tr(`issueBoard.run.${run.status}` as MessageKey)}
+                      </span>
+                      <time dateTime={new Date(run.createdAtMs).toISOString()}>
+                        {formatListTimestamp(new Date(run.createdAtMs).toISOString(), locale)}
                       </time>
-                    </header>
-                    <div className="issue-board__md">
-                      <MarkdownBody locale={locale}>{comment.body}</MarkdownBody>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <CommentComposer
-            key={detail.id}
-            tr={tr}
-            agents={agents}
-            busy={busy}
-            start={start}
-            onSubmit={onComment}
-          />
-          <h3 className="issue-board__section">{tr("issueBoard.runs")}</h3>
-          {detail.runs.length === 0 ? (
-            <p className="issue-board__empty">{tr("issueBoard.noRuns")}</p>
-          ) : (
-            detail.runs.map((run) => {
-              const open = logRunId === run.id;
-              const live =
-                run.status === "queued" || run.status === "claimed" || run.status === "running";
-              return (
-                <div key={run.id} className="issue-board__run-block">
-                  <div className="issue-board__run">
-                    <span>{tr(`issueBoard.run.${run.status}` as MessageKey)}</span>
-                    {run.failureReason ? (
-                      <small>{reasonText(tr, run.failureReason)}</small>
-                    ) : null}
-                    <span className="issue-board__run-actions">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => {
-                          setLogSteps([]);
-                          setLogRunId(open ? null : run.id);
-                        }}
-                      >
-                        {open ? tr("issueBoard.hideLog") : tr("issueBoard.viewLog")}
-                      </button>
-                      {live ? (
+                      {run.failureReason ? (
+                        <small>{reasonText(tr, run.failureReason)}</small>
+                      ) : null}
+                      <span className="issue-board__run-actions">
                         <button
                           type="button"
                           className="btn"
-                          disabled={busy}
-                          onClick={() => void onCancelRun(run.id)}
+                          aria-expanded={open}
+                          onClick={() => {
+                            setLogSteps([]);
+                            setLogRunId(open ? null : run.id);
+                          }}
                         >
-                          {tr("issueBoard.cancelRun")}
+                          {open ? tr("issueBoard.hideLog") : tr("issueBoard.viewLog")}
                         </button>
-                      ) : null}
-                    </span>
+                        {live ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => void onCancelRun(run.id)}
+                          >
+                            {tr("issueBoard.cancelRun")}
+                          </button>
+                        ) : null}
+                      </span>
+                    </div>
+                    {open ? <RunLog steps={logSteps} tr={tr} /> : null}
                   </div>
-                  {open ? <RunLog steps={logSteps} tr={tr} /> : null}
-                </div>
-              );
-            })
-          )}
+                );
+              })
+            )}
+          </div>
         </div>
       ) : null}
     </GlassModal>
@@ -1225,8 +1260,10 @@ function CategoryManager({
   }, [open]);
   return (
     <GlassModal
+      className="issue-form-modal"
       open={open}
       onClose={onClose}
+      size={pendingDelete ? "md" : "lg"}
       title={pendingDelete ? tr("issueBoard.deleteCategoryTitle") : tr("issueBoard.manageCategories")}
       closeLabel={tr("issueBoard.close")}
       wrapBody
@@ -1267,7 +1304,7 @@ function CategoryManager({
               return (
                 <li key={category.id} className="issue-board__category">
                   <label className="field">
-                    <span>{tr("issueBoard.categoryName")}</span>
+                    <span className="sr-only">{tr("issueBoard.categoryName")}</span>
                     <input
                       value={draft}
                       placeholder={
@@ -1289,7 +1326,7 @@ function CategoryManager({
                   </label>
                   <div
                     className="issue-board__swatches"
-                    role="radiogroup"
+                    role="group"
                     aria-label={tr("issueBoard.categorySwatch")}
                   >
                     {CATEGORY_SWATCHES.map((swatch) => (
@@ -1302,6 +1339,7 @@ function CategoryManager({
                           (category.swatch === swatch ? " is-active" : "")
                         }
                         aria-label={tr(`issueBoard.swatch.${swatch}` as MessageKey)}
+                        title={tr(`issueBoard.swatch.${swatch}` as MessageKey)}
                         aria-pressed={category.swatch === swatch}
                         disabled={busy}
                         onClick={() => {

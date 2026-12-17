@@ -1,10 +1,13 @@
 {
-  "_comment": "Host → agent initialize request params + sample agent result. Locked by wire_initialize_params().",
+  "_comment": "Interactive Atlas chat initialize request params + sample agent result.",
   "hostRequest": {
     "jsonrpc": "2.0",
     "method": "initialize",
     "params": {
       "protocolVersion": 1,
+      "_meta": {
+        "clientType": "grok_desktop"
+      },
       "clientInfo": {
         "name": "grok-app",
         "version": "0.1.0"

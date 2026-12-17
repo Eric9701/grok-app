@@ -1,6 +1,8 @@
 /** Issue board */
 export const idIssueBoard = {
   "issueBoard.nav": "Tugas",
+  "issueBoard.boardView": "Papan",
+  "issueBoard.listView": "Daftar",
   "issueBoard.title": "Tugas",
   "settings.nav.issues": "Pengaturan tugas",
   "issueBoard.settingsAgentsDesc": "Siapa yang dapat mengambil tugas, serta runtime dan model yang dipakai.",

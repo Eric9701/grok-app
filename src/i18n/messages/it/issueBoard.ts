@@ -1,6 +1,8 @@
 /** Issue board */
 export const itIssueBoard = {
   "issueBoard.nav": "Attività",
+  "issueBoard.boardView": "Bacheca",
+  "issueBoard.listView": "Elenco",
   "issueBoard.title": "Attività",
   "settings.nav.issues": "Impostazioni attività",
   "issueBoard.settingsAgentsDesc": "Chi può prendere un'attività e quale runtime e modello usa.",

@@ -1,6 +1,8 @@
 /** Issue board */
 export const enIssueBoard = {
   "issueBoard.nav": "Tasks",
+  "issueBoard.boardView": "Board",
+  "issueBoard.listView": "List",
   "issueBoard.title": "Tasks",
   "settings.nav.issues": "Task settings",
   "issueBoard.settingsAgentsDesc": "Who can take a task, and which runtime and model they use.",

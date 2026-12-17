@@ -1749,6 +1749,36 @@ pub fn reconcile_journal_from_chat_history(
     Ok(changed)
 }
 
+/// The live host joins progress paragraphs and the final answer into one
+/// row. Only extend a partial paragraph when every earlier paragraph agrees
+/// and there is a single, unambiguous assistant row for this prompt.
+fn extend_merged_assistant(
+    turn: &mut [ChatMessageStored],
+    prior: &[&str],
+    body: &str,
+) -> Option<usize> {
+    if prior.is_empty() || turn.iter().any(|m| m.role == "user" || m.is_error) {
+        return None;
+    }
+    let mut assistants = turn
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, m)| m.role == "assistant");
+    let (idx, row) = assistants.next()?;
+    if assistants.next().is_some() || row.marker.is_some() {
+        return None;
+    }
+    let mut tail = row.content.as_str();
+    for part in prior {
+        tail = tail.strip_prefix(*part)?.strip_prefix("\n\n")?;
+    }
+    if tail.is_empty() || tail.len() >= body.len() {
+        return None;
+    }
+    row.content.push_str(body.strip_prefix(tail)?);
+    Some(idx)
+}
+
 /// Match history to actual surviving prompts, never merely their count. After
 /// rewind a new prompt can occupy a removed turn's ordinal while a delayed CLI
 /// disk flush still contains that turn's old answer (#1405).
@@ -1766,6 +1796,7 @@ fn reconcile_history_rows(
     let mut next_prompt = 0;
     let mut active_prompt: Option<String> = None;
     let mut matched_pairs = Vec::new();
+    let mut prior_assistant = Vec::new();
     let mut changed = 0u32;
     let now = Utc::now();
     // Insert anchor: journal index after which the next rebuilt tool row goes,
@@ -1776,6 +1807,7 @@ fn reconcile_history_rows(
     for (role, content, tool_call_id) in rows {
         if role == "user" {
             active_prompt = None;
+            prior_assistant.clear();
             anchor = None;
             // Identical re-issued prompts have no stable branch identity in
             // legacy CLI logs. Prefer live text over importing an old answer.
@@ -1794,6 +1826,7 @@ fn reconcile_history_rows(
             continue;
         }
         if fence.blocks(role, content, tool_call_id.as_deref()) {
+            prior_assistant.clear();
             continue;
         }
         let Some(prompt_id) = active_prompt.as_deref() else {
@@ -1824,23 +1857,32 @@ fn reconcile_history_rows(
                     anchor = Some(idx);
                 }
                 CoverKind::Missing => {
-                    journal.insert(
-                        end,
-                        ChatMessageStored {
-                            id: Uuid::new_v4().to_string(),
-                            role: "assistant".into(),
-                            content: content.clone(),
-                            thought: None,
-                            created_at: now + chrono::Duration::milliseconds(changed as i64),
-                            is_error: false,
-                            attachments: None,
-                            marker: None,
-                        },
-                    );
+                    if let Some(idx) = extend_merged_assistant(
+                        &mut journal[start + 1..end],
+                        &prior_assistant,
+                        content,
+                    ) {
+                        anchor = Some(start + 1 + idx);
+                    } else {
+                        journal.insert(
+                            end,
+                            ChatMessageStored {
+                                id: Uuid::new_v4().to_string(),
+                                role: "assistant".into(),
+                                content: content.clone(),
+                                thought: None,
+                                created_at: now + chrono::Duration::milliseconds(changed as i64),
+                                is_error: false,
+                                attachments: None,
+                                marker: None,
+                            },
+                        );
+                        anchor = Some(end);
+                    }
                     changed += 1;
-                    anchor = Some(end);
                 }
             }
+            prior_assistant.push(content.as_str());
             continue;
         }
         if role != "tool" {

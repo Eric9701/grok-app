@@ -28,6 +28,7 @@ import { itSettingsCode } from "./settings-code";
 import { itSettingsRemoteIm } from "./settings-remoteIm";
 import { itSettingsPet } from "./settings-pet";
 import { itAgentCli } from "./agentCli";
+import { itBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const it: Record<MessageKey, string> = {
   ...itSettingsRemoteIm,
   ...itSettingsPet,
   ...itAgentCli,
+  ...itBrowserAutomation,
 };

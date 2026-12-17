@@ -607,6 +607,10 @@ pub fn app_invoke_handler(
         commands::x_quote_pack,
         commands::path_exists_many,
         // ── Terminal PTY ──
+        commands::remote_terminal_request,
+        commands::remote_terminal_pick_key,
+        commands::jump_terminal_spawn,
+        commands::jump_terminal_control,
         commands::terminal_pty_spawn,
         commands::terminal_pty_write,
         commands::terminal_pty_resize,
@@ -622,6 +626,16 @@ pub fn app_invoke_handler(
         commands::side_browser_eval,
         commands::side_browser_snapshot,
         commands::side_browser_install_download_hook,
+        commands::browser_automation_readiness,
+        commands::browser_automation_attach,
+        commands::browser_automation_detach,
+        commands::browser_automation_visibility,
+        commands::browser_automation_state,
+        commands::browser_automation_windows,
+        commands::browser_popup_control,
+        commands::browser_automation_grant,
+        commands::browser_automation_control,
+        commands::browser_automation_decide,
         // ── Main window chrome ──
         window_min::main_hidden_menu_px,
         // ── Desktop pet ──

@@ -1,6 +1,8 @@
 /** Issue board */
 export const frIssueBoard = {
   "issueBoard.nav": "Tâches",
+  "issueBoard.boardView": "Tableau",
+  "issueBoard.listView": "Liste",
   "issueBoard.title": "Tâches",
   "settings.nav.issues": "Réglages des tâches",
   "issueBoard.settingsAgentsDesc": "Qui peut prendre une tâche, et quel moteur et modèle il utilise.",

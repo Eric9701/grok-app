@@ -28,6 +28,7 @@ import { taSettingsCode } from "./settings-code";
 import { taSettingsRemoteIm } from "./settings-remoteIm";
 import { taSettingsPet } from "./settings-pet";
 import { taAgentCli } from "./agentCli";
+import { taBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const ta: Record<MessageKey, string> = {
   ...taSettingsRemoteIm,
   ...taSettingsPet,
   ...taAgentCli,
+  ...taBrowserAutomation,
 };

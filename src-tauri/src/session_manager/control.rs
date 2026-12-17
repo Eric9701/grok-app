@@ -535,6 +535,7 @@ impl SessionManager {
                 s.stream_attachments.clear();
                 s.journal_throttle.reset();
                 s.streaming_message_id = None;
+                crate::browser_automation::automation().end_turn(&s.app_session_id);
                 s.active_turn_id = None;
                 s.stream_message_id_locked = false;
                 s.open_tool_ids.clear();
@@ -823,15 +824,8 @@ impl SessionManager {
         let mut pending_emits = Vec::new();
         let mut pending_persists = Vec::new();
         self.with_session_mut(session_id, |s| {
-            if s.pending_permission_rpc_id != Some(rpc_id) {
+            if !Self::settle_permission(s, rpc_id) {
                 return;
-            }
-            s.pending_permission_rpc_id = None;
-            s.pending_permission_options = None;
-            s.pending_permission_tool_name = None;
-            s.pending_permission_ui = None;
-            if s.fsm.state() == SessionState::AwaitingPermission {
-                let _ = s.fsm.permission_resolved_continue();
             }
             let _ = Self::try_finish_deferred_prompt_complete(
                 s,
@@ -1067,12 +1061,27 @@ impl SessionManager {
             }
         };
         if let (Some(sid), false, Some(cwd)) = (hot_sid, hot_busy, cwd) {
-            let app_sid = self.inner.lock().as_ref().map(|s| s.app_session_id.clone());
+            let (app_sid, browser_purpose) = {
+                let guard = self.inner.lock();
+                let purpose = match guard.as_ref().and_then(|session| session.acp.as_ref()) {
+                    Some(acp)
+                        if !acp.is_ssh_session()
+                            && crate::browser_automation::runtime_allows_browser(
+                                acp.runtime_profile_id(),
+                            ) =>
+                    {
+                        crate::browser_automation::BrowserSessionPurpose::LocalInteractive
+                    }
+                    _ => crate::browser_automation::BrowserSessionPurpose::Unspecified,
+                };
+                (guard.as_ref().map(|session| session.app_session_id.clone()), purpose)
+            };
             let build_sid = app_sid.clone();
             let servers = tauri::async_runtime::spawn_blocking(move || {
-                crate::extensions::build_session_mcp_servers(
+                crate::extensions::build_session_mcp_servers_purposed(
                     Some(cwd.as_str()),
                     build_sid.as_deref(),
+                    browser_purpose,
                 )
             })
             .await
@@ -1262,6 +1271,22 @@ impl SessionManager {
         .unwrap_or(false)
     }
 
+    /// A second request may have arrived while the first reply was in
+    /// flight. Keep the new card and its FSM wait together.
+    pub(super) fn settle_permission(s: &mut LiveSession, rpc_id: u64) -> bool {
+        if s.pending_permission_rpc_id != Some(rpc_id) {
+            return false;
+        }
+        s.pending_permission_rpc_id = None;
+        s.pending_permission_options = None;
+        s.pending_permission_tool_name = None;
+        s.pending_permission_ui = None;
+        if s.fsm.state() == SessionState::AwaitingPermission {
+            let _ = s.fsm.permission_resolved_continue();
+        }
+        true
+    }
+
     /// The tool this permission was raised for already finished (CLI timeout
     /// deny, failure, or completion). The bar is stale.
     pub(super) fn take_finished_tool_permission(
@@ -1283,15 +1308,9 @@ impl SessionManager {
             return None;
         }
         let rpc = s.pending_permission_rpc_id?;
-        s.pending_permission_rpc_id = None;
-        s.pending_permission_options = None;
-        s.pending_permission_tool_name = None;
-        s.pending_permission_ui = None;
+        Self::settle_permission(s, rpc);
         if let Some(acp) = s.acp.clone() {
             acp.release_user_gate(acp.agent_session_id().as_deref());
-        }
-        if s.fsm.state() == SessionState::AwaitingPermission {
-            let _ = s.fsm.permission_resolved_continue();
         }
         Some(rpc)
     }
@@ -1442,20 +1461,17 @@ impl SessionManager {
         let mut pending_persists = Vec::new();
         let empty_run = self
             .with_session_mut(&target, |s| {
-                if s.pending_permission_rpc_id == Some(rpc_id) {
-                    s.pending_permission_rpc_id = None;
-                    s.pending_permission_options = None;
-                    s.pending_permission_tool_name = None;
-                    s.pending_permission_ui = None;
-                }
-                if let Some(sk) = scope_to_cache {
+                let settled = Self::settle_permission(s, rpc_id);
+                if let Some(sk) = scope_to_cache
+                    .filter(|_| !crate::permission::requires_once_only(s.policy, &tool_name))
+                {
                     s.allow_cache.allow(sk);
                     if crate::permission::should_widen_session_allow(s.policy) {
                         s.allow_cache.allow_tool_family(&tool_name);
                     }
                 }
-                if s.fsm.state() == SessionState::AwaitingPermission {
-                    let _ = s.fsm.permission_resolved_continue();
+                if !settled {
+                    return None;
                 }
                 // Permission cleared — may finish a deferred prompt_complete (#52).
                 Self::try_finish_deferred_prompt_complete(
@@ -1478,7 +1494,7 @@ impl SessionManager {
         );
         self.emit_for_session(&app, &target);
         Self::emit_empty_run_if_any(&app, empty_run);
-        Ok(self.snapshot())
+        Ok(self.snapshot_for_session(&target))
     }
 
     /// Session a gate answer applies to: explicit id, else the live focus slot.
@@ -1640,6 +1656,10 @@ impl SessionManager {
     /// - Idle Ready → warm `parked`.
     /// - Only kills when there is a leftover dead/orphan acp that could not be parked.
     pub(super) async fn disconnect_inner(&self, app: &AppHandle) {
+        if let (_, Some(sid)) = self.current_context_ids() {
+            crate::browser_automation::automation().release_page(&sid);
+            crate::terminal_automation::pause(&sid);
+        }
         // Prefer demote/park over kill so "new chat" / UI clear never aborts turns.
         if let Err(e) = self.try_park_live_emit(app) {
             tracing::warn!(
@@ -1727,6 +1747,8 @@ impl SessionManager {
     /// Kill live + background + parked ACP for this App session so the next
     /// connect is `session/new` under the new cwd.
     pub async fn drop_session_agent(&self, app: &AppHandle, session_id: &str) {
+        crate::browser_automation::revoke_session(session_id);
+        crate::terminal_automation::close_chat(app, session_id);
         let (live_acp, live_process_id) = {
             let mut guard = self.inner.lock();
             if let Some(s) = guard.as_mut() {

@@ -28,6 +28,7 @@ import { ukSettingsCode } from "./settings-code";
 import { ukSettingsRemoteIm } from "./settings-remoteIm";
 import { ukSettingsPet } from "./settings-pet";
 import { ukAgentCli } from "./agentCli";
+import { ukBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const uk: Record<MessageKey, string> = {
   ...ukSettingsRemoteIm,
   ...ukSettingsPet,
   ...ukAgentCli,
+  ...ukBrowserAutomation,
 };

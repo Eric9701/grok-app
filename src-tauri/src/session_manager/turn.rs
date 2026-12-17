@@ -216,6 +216,7 @@ impl SessionManager {
                 s.prompt_in_flight = false;
                 crate::turn_lease::clear_lease(&s.app_session_id);
                 s.sent_prompt_this_visit = false;
+                crate::browser_automation::automation().end_turn(&s.app_session_id);
                 s.active_turn_id = None;
                 s.streaming_message_id = None;
                 s.stream_buf.clear();
@@ -482,6 +483,7 @@ impl SessionManager {
                             if s.fsm.state() == SessionState::Streaming {
                                 let _ = s.fsm.end_stream();
                                 s.streaming_message_id = None;
+                                crate::browser_automation::automation().end_turn(&s.app_session_id);
                                 s.active_turn_id = None;
                                 s.stream_message_id_locked = false;
                             }
@@ -520,6 +522,7 @@ impl SessionManager {
             self.with_session_mut(&app_sid, |s| {
                 s.prompt_in_flight = false;
                 s.streaming_message_id = None;
+                crate::browser_automation::automation().end_turn(&s.app_session_id);
                 s.active_turn_id = None;
                 s.stream_message_id_locked = false;
                 if s.fsm.state() == SessionState::Streaming {
@@ -537,7 +540,7 @@ impl SessionManager {
             // bound” id may belong to another App session — prompts must
             // target this chat's own agent session.
             let outcome = match agent_sid {
-                Some(sid) => acp.prompt_for(&sid, &agent_prompt).await,
+                Some(sid) => acp.prompt_for(&sid, &agent_prompt, Some(&turn_id)).await,
                 None => Err(AgentError::new(
                     AgentErrorCode::AgentCrashed,
                     "chat has no agent session id (reconnect)",
@@ -553,6 +556,9 @@ impl SessionManager {
                     let mut pending_emits = Vec::new();
                     let mut pending_persists = Vec::new();
                     mgr.with_session_mut(&turn_sid, |s| {
+                        if s.active_turn_id.as_deref() != Some(turn_id.as_str()) {
+                            return;
+                        }
                         // The RPC failed, so no authoritative PromptComplete will
                         // arrive. Release the turn or the chat stays un-parkable
                         // and refuses further sends.
@@ -585,83 +591,38 @@ impl SessionManager {
                     // next ready fast-path promotes the stale ACP forever.
                     mgr.flush_pending_soft_respawn(&app2, &turn_sid).await;
                 }
-                Ok(()) => {
-                    // #522: even if PromptComplete events were dropped/raced,
-                    // a successful session/prompt must release the busy gate.
-                    // Also heal sticky Streaming when `prompt_in_flight` was
-                    // already cleared (dropped PromptComplete / partial finish)
-                    // but FSM never left Streaming — UI shows "thinking" forever
-                    // while the agent turn already ended (journal may hold body).
-                    let mut need_emit = false;
+                Ok(stop_reason) => {
+                    // #522: prompt_for waited for the queued completion to be
+                    // consumed or dropped. Recover a lost route only for this
+                    // turn. A consumed completion may still be waiting on tools.
                     let mut pending_emits = Vec::new();
                     let mut pending_persists = Vec::new();
+                    let mut finished = None;
                     mgr.with_session_mut(&turn_sid, |s| {
-                        // Only heal sticky *Streaming* here — leave
-                        // AwaitingPermission alone (user gate still live).
-                        let sticky_streaming = s.fsm.state() == SessionState::Streaming;
-                        if s.prompt_in_flight {
-                            tracing::warn!(
-                                target: "session",
-                                session = %turn_sid,
-                                "prompt RPC Ok but prompt_in_flight still true — force-clear (#522)"
-                            );
-                            s.prompt_in_flight = false;
-                            if s.deferred_prompt_complete.is_none() {
-                                s.deferred_prompt_complete = Some("end_turn".into());
-                            }
-                            need_emit = SessionManager::try_finish_deferred_prompt_complete(
-                            s,
-                            Some(&mut pending_emits),
-                            Some(&mut pending_persists),
-                        )
-                            .is_some();
-                        } else if sticky_streaming {
-                            tracing::warn!(
-                                target: "session",
-                                session = %turn_sid,
-                                "prompt RPC Ok but FSM still Streaming with prompt_in_flight=false — force-finish sticky stream"
-                            );
-                            if s.deferred_prompt_complete.is_none() {
-                                s.deferred_prompt_complete = Some("end_turn".into());
-                            }
-                            need_emit = SessionManager::try_finish_deferred_prompt_complete(
-                            s,
-                            Some(&mut pending_emits),
-                            Some(&mut pending_persists),
-                        )
-                            .is_some();
-                            // If gates still block finish, at least drop busy so
-                            // reconnect/send are not wedged forever.
-                            if !need_emit
-                                && s.open_tool_ids.is_empty()
-                                && s.pending_plan_rpc_id.is_none()
-                                && s.pending_ask_user_rpc_id.is_none()
-                            {
-                                // Best-effort take so partial stream_buf is not lost
-                                // when we force-end without try_finish.
-                                if let Some(p) =
-                                    SessionManager::take_pending_stream_emit_done(s)
-                                {
-                                    pending_emits.push(p);
-                                }
-                                SessionManager::maybe_flush_stream_journal(s, true, false);
-                                s.stream_buf.clear();
-                            s.stream_needs_paragraph_sep = false;
-                                s.stream_thought.clear();
-                                s.stream_last_was_assistant = false;
-                                let _ = s.fsm.end_stream();
-                                s.streaming_message_id = None;
-                                s.active_turn_id = None;
-                                s.stream_message_id_locked = false;
-                                s.deferred_prompt_complete = None;
-                                need_emit = true;
-                            }
+                        if s.active_turn_id.as_deref() != Some(turn_id.as_str())
+                            || !s.prompt_in_flight
+                        {
+                            return;
                         }
+                        tracing::warn!(
+                            target: "session",
+                            session = %turn_sid,
+                            turn = %turn_id,
+                            "recovering unrouted prompt completion after queue drain (#522)"
+                        );
+                        s.prompt_in_flight = false;
+                        s.deferred_prompt_complete = Some(stop_reason);
+                        finished = SessionManager::try_finish_deferred_prompt_complete(
+                            s,
+                            Some(&mut pending_emits),
+                            Some(&mut pending_persists),
+                        );
                     });
                     SessionManager::emit_stream_payloads(&app2, pending_emits);
                     SessionManager::commit_session_persists(Some(&app2), pending_persists);
-                    if need_emit {
+                    if let Some(empty) = finished {
                         mgr.emit_for_session(&app2, &turn_sid);
+                        SessionManager::emit_empty_run_if_any(&app2, empty);
                     }
                     // Always best-effort pull missing assistant/tool rows from
                     // agent chat_history after the prompt RPC completes. The
@@ -974,6 +935,7 @@ impl SessionManager {
                     }
                 }
                 s.streaming_message_id = None;
+                crate::browser_automation::automation().end_turn(&s.app_session_id);
                 s.active_turn_id = None;
                 s.stream_message_id_locked = false;
                 s.stream_buf.clear();

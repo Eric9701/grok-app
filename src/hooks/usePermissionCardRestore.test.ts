@@ -64,6 +64,39 @@ describe("usePermissionCardRestore", () => {
     expect(pull).not.toHaveBeenCalled();
   });
 
+  it.each(["settled", "replaced", "switched", "unmounted"])(
+    "ignores an in-flight restore when %s",
+    async (change) => {
+      vi.useFakeTimers();
+      let finish!: (gate: PermissionPayload) => void;
+      const pull = () => new Promise<PermissionPayload>((resolve) => {
+        finish = resolve;
+      });
+      const apply = vi.fn();
+      const props = {
+        sessionId: "s1",
+        awaiting: true,
+        perm: null as PermissionPayload | null,
+        enabled: true,
+        pull,
+        apply,
+      };
+      const { rerender, unmount } = renderHook(usePermissionCardRestore, {
+        initialProps: props,
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      if (change === "unmounted") unmount();
+      else rerender({
+        ...props,
+        sessionId: change === "switched" ? "s2" : "s1",
+        awaiting: change === "replaced",
+        perm: change === "replaced" ? { ...card, rpcId: 8 } : null,
+      });
+      await act(async () => { finish(card); });
+      expect(apply).not.toHaveBeenCalled();
+    },
+  );
+
   it("retry pulls again after the automatic attempt", async () => {
     vi.useFakeTimers();
     const pull = vi.fn(async () => null);

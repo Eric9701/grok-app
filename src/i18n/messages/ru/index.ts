@@ -28,6 +28,7 @@ import { ruSettingsCode } from "./settings-code";
 import { ruSettingsRemoteIm } from "./settings-remoteIm";
 import { ruSettingsPet } from "./settings-pet";
 import { ruAgentCli } from "./agentCli";
+import { ruBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const ru: Record<MessageKey, string> = {
   ...ruSettingsRemoteIm,
   ...ruSettingsPet,
   ...ruAgentCli,
+  ...ruBrowserAutomation,
 };

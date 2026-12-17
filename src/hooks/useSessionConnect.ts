@@ -42,6 +42,7 @@ import { isSameView, shouldAdoptView, type ViewFocus } from "@/lib/viewFocus";
 import {
   clearDraftRuntimeOverride,
   draftRuntimeOverride,
+  resolveDraftProfileId,
 } from "@/lib/draftRuntime";
 import { useLiveMapWhen } from "@/hooks/useSessionLiveMap";
 import { SESSION_CONNECT_CLAIM_WAIT_MS } from "@/lib/sessionConnectTimeout";
@@ -493,6 +494,41 @@ export function useSessionConnect(opts: {
     ],
   );
 
+  // Browser permission can be the first action in a chat. Reuse the normal
+  // draft materialization path, without sending a prompt or starting a turn.
+  const ensureBrowserSession = useCallback(async (expectedId: string | null) => {
+    const h = opts.hostRef.current;
+    const focus = h.currentViewFocus();
+    const projectId = h.activeProject?.id;
+    const stillHere = () => {
+      const current = opts.hostRef.current;
+      return isSameView(focus, current.currentViewFocus()) &&
+        current.activeProject?.id === projectId;
+    };
+    if (focus.sessionId !== expectedId || h.session.sessionId !== expectedId ||
+        h.activeProject?.sshAlias || !api.isTauri()) return null;
+
+    // Never reconnect over a live turn.
+    if (expectedId && !h.session.lastError &&
+        (h.session.state === "ready" || h.session.state === "streaming")) return expectedId;
+
+    const runtimes = await api.agentRuntimesGet();
+    const profileId = expectedId
+      ? runtimes.sessionBindings.find((item) => item.sessionId === expectedId)?.profileId
+      : resolveDraftProfileId(draftRuntimeOverride(), runtimes.desktopDefaultProfileId);
+    if (profileId && !runtimes.profiles.some((p) =>
+      p.id === profileId && p.enabled && p.kind === "atlas")) {
+      h.setLocalError(h.tr("side.browser.automation.noSession"));
+      return null;
+    }
+    if (!stillHere() || h.currentViewFocus().sessionId !== expectedId ||
+        connectingBySessionRef.current.has(queueSessionKey(expectedId)) ||
+        h.sendInFlightBySessionRef.current.has(queueSessionKey(expectedId))) return null;
+
+    const id = await ensureConnected({ sessionId: expectedId });
+    return id && stillHere() && h.currentViewFocus().sessionId === id ? id : null;
+  }, [ensureConnected, opts.hostRef]);
+
   const retryAgentConnect = useCallback(() => {
     const h = opts.hostRef.current;
     const sid = h.viewingSessionIdRef.current ?? h.session.sessionId;
@@ -520,6 +556,7 @@ export function useSessionConnect(opts: {
     releaseSessionConnection,
     syncEnsureConnectingUi,
     ensureConnected,
+    ensureBrowserSession,
     retryAgentConnect,
   };
 }

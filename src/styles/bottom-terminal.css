@@ -143,3 +143,116 @@ html[data-wallpaper="1"] .bt__body {
   display: flex;
   flex-direction: column;
 }
+
+.jump-bar, .jump-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jump-bar {
+  flex: none;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.jump-bar > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 6em;
+}
+.jump-open, .jump-bar button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.jump-open:hover, .jump-bar button:hover, .jump-command {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.jump-form {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.jump-row { justify-content: space-between; flex-wrap: wrap; }
+.jump-form label { display: grid; gap: 5px; }
+.jump-form input {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 8px;
+  padding: 8px;
+}
+.jump-command {
+  white-space: pre-wrap;
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 8px;
+  user-select: text;
+}
+
+.jump-row .jump-address {
+  flex: 1 1 180px;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.jump-history {
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.jump-history time, .jump-history small {
+  font-size: 12px;
+  opacity: .74;
+}
+.jump-history .jump-command { margin: 6px 0 0; }
+
+.remote-options {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.remote-options button {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.remote-options button:hover, .remote-card:hover {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.remote-options button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  font-weight: 600;
+}
+.remote-card {
+  border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+}
+.remote-card span, .remote-card time {
+  font-size: 12px;
+  opacity: .8;
+}
+.remote-card time { margin-inline-end: auto; }
+.remote-card .jump-row:last-child { justify-content: flex-end; }
+.remote-endpoint { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.remote-import.btn { white-space: normal; overflow-wrap: anywhere; justify-content: flex-start; }

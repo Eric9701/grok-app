@@ -19,10 +19,10 @@ import {
   withDeadline,
 } from "../sessionConnectTimeout";
 
-export async function sessionGetState(): Promise<SessionSnapshot> {
+export async function sessionGetState(sessionId?: string): Promise<SessionSnapshot> {
   if (isMirrorClient()) return invoke("session_get_state");
   if (!isTauri()) return { ...IDLE_SNAPSHOT, backend: "browser" };
-  return invoke("session_get_state");
+  return invoke("session_get_state", sessionId ? { sessionId } : undefined);
 }
 
 export async function sessionConnect(opts?: {

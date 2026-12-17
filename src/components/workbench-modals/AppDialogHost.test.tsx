@@ -13,6 +13,10 @@ import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { createT } from "@/i18n";
 import type { AppDialog } from "@/lib/app/appDialogTypes";
+import {
+  nativeWebviewCoverDepth,
+  subscribeNativeWebviewCover,
+} from "@/lib/nativeWebviewCover";
 import { AppDialogHost } from "./AppDialogHost";
 
 afterEach(cleanup);
@@ -31,7 +35,7 @@ function renderHost(
     onPromptSubmit: vi.fn(),
   };
   const dialogRef = { current: dialog as AppDialog };
-  render(
+  const { unmount } = render(
     <AppDialogHost
       locale="en"
       dialog={dialog}
@@ -45,7 +49,7 @@ function renderHost(
       {...over}
     />,
   );
-  return { ...handlers, dialogRef };
+  return { ...handlers, dialogRef, unmount };
 }
 
 const confirmDialog = (over: Record<string, unknown> = {}) =>
@@ -67,6 +71,28 @@ const promptDialog = (over: Record<string, unknown> = {}) =>
   }) as Extract<NonNullable<AppDialog>, { kind: "prompt" }>;
 
 describe("AppDialogHost", () => {
+  it("keeps the native browser out of the way until the last dialog closes", () => {
+    const onCover = vi.fn();
+    const unsubscribe = subscribeNativeWebviewCover(onCover);
+    try {
+      const deletion = renderHost(confirmDialog({ danger: true }));
+      expect(nativeWebviewCoverDepth()).toBe(1);
+      expect(onCover).toHaveBeenLastCalledWith(true);
+
+      const rename = renderHost(promptDialog());
+      expect(nativeWebviewCoverDepth()).toBe(2);
+      deletion.unmount();
+      expect(nativeWebviewCoverDepth()).toBe(1);
+      expect(onCover).toHaveBeenLastCalledWith(true);
+
+      rename.unmount();
+      expect(nativeWebviewCoverDepth()).toBe(0);
+      expect(onCover).toHaveBeenLastCalledWith(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("portals to document.body so overflow parents cannot clip it", () => {
     const { container } = render(
       <AppDialogHost

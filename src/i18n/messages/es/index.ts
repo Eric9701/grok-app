@@ -28,6 +28,7 @@ import { esSettingsCode } from "./settings-code";
 import { esSettingsRemoteIm } from "./settings-remoteIm";
 import { esSettingsPet } from "./settings-pet";
 import { esAgentCli } from "./agentCli";
+import { esBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const es: Record<MessageKey, string> = {
   ...esSettingsRemoteIm,
   ...esSettingsPet,
   ...esAgentCli,
+  ...esBrowserAutomation,
 };

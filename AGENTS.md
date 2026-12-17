@@ -25,6 +25,7 @@
    - [fleet.md](docs/llm-wiki/fleet.md) — **Atlas Fleet**：本机 leader 监听 `/ws`，向远程或本机 Atlas 派发任务；与 Relay、`agent serve`、SSH 分开
    - [issue-board.md](docs/llm-wiki/issue-board.md) — **任务账本**：按项目保存任务，分配给智能体执行；MCP 供本机会话、Cursor、Codex 使用
    - [wiki-engine.md](docs/llm-wiki/wiki-engine.md) — **知识库引擎**：项目内 `wiki/*.md`；headless 补全不进桌面会话、不写 `config.toml`
+   - [browser-automation.md](docs/llm-wiki/browser-automation.md) — **侧边浏览器自动化**：默认关闭；只注入本地交互的 Atlas 会话；只操作用户授权的页面。本轮交互每次点击需确认。用户明确选择完全信任后，仅当前对话、标签页和同一源内免逐次确认
    - [pr-monitor.md](docs/llm-wiki/pr-monitor.md) — **PR monitor**: session-owned watches over the repo's open PRs (one row per PR, inline bell, chip count), host poll + fingerprint dedup, the host delivers the localized follow-up into the chat; **the agent gets its own MCP tools** (`pr_watch` / `pr_unwatch` / `pr_watches` over loopback `/v1/pr-monitor/watches`) so it watches the PR it just opened and stops when the PR is done; process-lifetime, watches not persisted (ADR 0005)
 
 1b. **Release (AI handoff)** — **[docs/llm-wiki/release.md](docs/llm-wiki/release.md)** is the single source for ship steps. Platforms / local build: [docs/BUILD.md](docs/BUILD.md). Window chrome: `tauri.macos.conf.json` (Overlay) vs `tauri.windows.conf.json` (frameless).  

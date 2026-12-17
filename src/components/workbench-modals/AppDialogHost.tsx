@@ -1,7 +1,8 @@
 import { createPortal } from "react-dom";
-import type { RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import { createT, type Locale } from "@/i18n";
 import { IconClose } from "@/components/icons";
+import { acquireNativeWebviewCover } from "@/lib/nativeWebviewCover";
 import type { AppDialog } from "@/lib/app/appDialogTypes";
 
 type ConfirmDialog = Extract<NonNullable<AppDialog>, { kind: "confirm" }>;
@@ -21,6 +22,10 @@ export function AppDialogHost(props: {
   onConfirm: (dialog: ConfirmDialog) => void;
   onPromptSubmit: (value: string) => void;
 }) {
+  // The host stays mounted across chained prompts. Keep native child views
+  // parked until the whole dialog sequence closes.
+  useLayoutEffect(acquireNativeWebviewCover, []);
+
   const tr = createT(props.locale);
   const dialog = props.dialog;
   if (typeof document === "undefined") return null;

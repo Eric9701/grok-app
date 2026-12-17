@@ -500,6 +500,7 @@ impl SessionManager {
         }
         s.prompt_in_flight = false;
         s.streaming_message_id = None;
+        crate::browser_automation::automation().end_turn(&s.app_session_id);
         s.active_turn_id = None;
         s.stream_message_id_locked = false;
         s.stream_buf.clear();
@@ -562,6 +563,7 @@ impl SessionManager {
         let Some(s) = guard.as_mut() else {
             return Ok(());
         };
+        crate::terminal_automation::pause(&s.app_session_id);
         // Nothing to park
         if s.acp.as_ref().is_none_or(|c| !c.is_alive()) {
             // Drop dead shell so connect can rebuild.
@@ -1435,6 +1437,22 @@ impl SessionManager {
 
     pub fn snapshot(&self) -> SessionSnapshot {
         Self::snapshot_locked(&self.inner.lock())
+    }
+
+    /// A permission can belong to a demoted chat. Never answer a targeted
+    /// state query with the focused chat's snapshot.
+    pub fn snapshot_for_session(&self, session_id: &str) -> SessionSnapshot {
+        if let Some(snap) = self.with_session_mut(session_id, |s| Self::snapshot_from_live(s)) {
+            return snap;
+        }
+        if let Some(parked) = self.parked.lock().get(session_id) {
+            return Self::snapshot_from_parked(parked);
+        }
+        SessionSnapshot {
+            session_id: Some(session_id.to_owned()),
+            state: SessionState::Disconnected,
+            ..Self::snapshot_locked(&None)
+        }
     }
 
     /// Snapshot from an already-held `inner` guard.

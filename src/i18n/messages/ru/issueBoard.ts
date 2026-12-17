@@ -1,6 +1,8 @@
 /** Issue board */
 export const ruIssueBoard = {
   "issueBoard.nav": "Задачи",
+  "issueBoard.boardView": "Доска",
+  "issueBoard.listView": "Список",
   "issueBoard.title": "Задачи",
   "settings.nav.issues": "Настройки задач",
   "issueBoard.settingsAgentsDesc": "Кто может взять задачу и какая среда и модель при этом используются.",

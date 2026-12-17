@@ -1,6 +1,8 @@
 /** Issue board */
 export const jaIssueBoard = {
   "issueBoard.nav": "タスク",
+  "issueBoard.boardView": "ボード",
+  "issueBoard.listView": "リスト",
   "issueBoard.title": "タスク",
   "settings.nav.issues": "タスク設定",
   "issueBoard.settingsAgentsDesc": "タスクを受けられる相手と、使うランタイムとモデル。",

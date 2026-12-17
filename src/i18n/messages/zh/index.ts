@@ -28,6 +28,7 @@ import { zhSettingsCode } from "./settings-code";
 import { zhSettingsRemoteIm } from "./settings-remoteIm";
 import { zhSettingsPet } from "./settings-pet";
 import { zhAgentCli } from "./agentCli";
+import { zhBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,6 +62,7 @@ export const zh: Record<MessageKey, string> = {
   ...zhSettingsRemoteIm,
   ...zhSettingsPet,
   ...zhAgentCli,
+  ...zhBrowserAutomation,
 };
 
 export { zhCore } from "./core";

@@ -28,6 +28,7 @@ import { jaSettingsCode } from "./settings-code";
 import { jaSettingsRemoteIm } from "./settings-remoteIm";
 import { jaSettingsPet } from "./settings-pet";
 import { jaAgentCli } from "./agentCli";
+import { jaBrowserAutomation } from "./browserAutomation";
 
 import type { MessageKey } from "../en";
 
@@ -61,4 +62,5 @@ export const ja: Record<MessageKey, string> = {
   ...jaSettingsRemoteIm,
   ...jaSettingsPet,
   ...jaAgentCli,
+  ...jaBrowserAutomation,
 };

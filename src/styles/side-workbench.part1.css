@@ -676,6 +676,166 @@ html:not([data-wallpaper="1"])
   z-index: 1;
 }
 
+/* Automation chrome sits in the page, above the native webview. */
+.sw-ba {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated, var(--bg-card));
+  color: var(--text-secondary);
+}
+
+.sw-windows {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.sw-windows__list, .sw-popup-controls, .sw-windows__chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sw-windows__list, .sw-popup-controls {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.sw-windows__chip {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.sw-windows__chip[data-selected="true"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-color: currentColor;
+}
+.sw-windows__active { color: #16a36d; }
+.sw-windows__chip button, .sw-popup-controls button {
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.sw-windows__chip button:hover, .sw-popup-controls button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.sw-popup-controls {
+  height: 42px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.sw-popup-controls span { margin-right: auto; }
+.sw-ba__trust {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.sw-ba__trust .rp-modal-copy {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+.sw-ba[data-mode="trusted"] .sw-ba__mode {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sw-ba__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sw-ba__mode {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.sw-ba__btn {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.sw-ba__note,
+.sw-ba__log {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted, var(--text-tertiary));
+}
+
+/* Keep the same viewport while an action moves through queue, approval and
+ * dispatch. Extra history scrolls here instead of pushing the WebView down. */
+.sw-ba__log,
+.sw-ba__approval {
+  box-sizing: border-box;
+  height: 46px;
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.sw-ba__log {
+  padding: 0;
+  list-style: none;
+}
+
+.sw-ba__approval {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.sw-ba__target {
+  flex: 1 1 auto;
+  min-width: 6em;
+  max-height: 100%;
+  overflow: auto;
+  line-height: 1.4;
+}
+
+.sw-ba__enter-text {
+  white-space: pre-wrap;
+  user-select: text;
+  unicode-bidi: isolate;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sw-ba__target > div {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.sw-ba__approval > button {
+  flex-shrink: 0;
+}
+
 /* Design Mode inspector — React chrome under the address bar */
 .sw-dm {
   flex-shrink: 0;

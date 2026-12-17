@@ -505,6 +505,7 @@ impl SessionManager {
             let _ = s.fsm.end_stream();
         }
         s.streaming_message_id = None;
+        crate::browser_automation::automation().end_turn(&s.app_session_id);
         s.active_turn_id = None;
         s.stream_message_id_locked = false;
         s.last_stall_emit = None;
@@ -735,6 +736,7 @@ impl SessionManager {
             let _ = s.fsm.end_stream();
         }
         s.streaming_message_id = None;
+        crate::browser_automation::automation().end_turn(&s.app_session_id);
         s.active_turn_id = None;
         s.stream_message_id_locked = false;
         s.last_stall_emit = None;

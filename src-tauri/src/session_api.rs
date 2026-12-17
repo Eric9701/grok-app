@@ -2492,6 +2492,42 @@ async fn post_remote_im_notify(
     .into_response()
 }
 
+async fn post_terminal_action(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    crate::terminal_automation::handle(state.app.clone(), &state.token, &headers, &body).await
+}
+
+async fn post_browser_action(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    let app = state.app.clone();
+    let token = state.token.clone();
+    let body = body.to_vec();
+    match tokio::task::spawn_blocking(move || {
+        crate::browser_automation::routes::handle(app, &token, &headers, &body)
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "status": "error",
+                "code": "BRIDGE_UNAVAILABLE",
+                "retry": false,
+                "safeMessage": "The browser action was rejected.",
+                "nextStep": "manual",
+            })),
+        )
+            .into_response(),
+    }
+}
+
 pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionApiHandle, String> {
     let token = random_token();
     fanout_persisted_queue(&app);
@@ -2562,6 +2598,8 @@ pub async fn start(app: AppHandle, mgr: Arc<SessionManager>) -> Result<SessionAp
         .route("/v1/remote-im/channels", get(get_remote_im_channels))
         .route("/v1/remote-im/targets", get(get_remote_im_targets))
         .route("/v1/remote-im/notify", post(post_remote_im_notify))
+        .route("/v1/terminal/actions", post(post_terminal_action))
+        .route("/v1/browser/actions", post(post_browser_action))
         .route("/v1/tabularis/events", post(post_tabularis_event))
         .route(
             "/v1/tabularis/bridge/pick-file",

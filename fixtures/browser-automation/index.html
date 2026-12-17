@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Local sign-in</title>
+  </head>
+  <body>
+    <main>
+      <h1>Local sign-in</h1>
+      <form>
+        <label>
+          Email
+          <input aria-label="Email" name="email" type="email" />
+        </label>
+        <label>
+          Password
+          <input aria-label="Password" name="password" type="password" />
+        </label>
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="done" hidden>Signed in</p>
+      <p><a href="?popup=1" target="_blank" rel="noopener">Open test popup</a></p>
+      <p><a href="/luna/?login_to=demo" target="_blank" rel="opener">Open native popup test</a></p>
+    </main>
+    <script>
+      if (location.pathname === "/luna/") {
+        document.querySelector("h1").textContent =
+          window.opener && !window.opener.closed ? "Opener connected" : "Opener missing";
+        document.querySelectorAll("a").forEach((link) => link.remove());
+        const field = document.querySelector("input[type=email]");
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") event.preventDefault();
+        });
+        field.addEventListener("keyup", (event) => {
+          if (event.key !== "Enter") return;
+          const result = document.getElementById("done");
+          result.textContent = "Enter received";
+          result.hidden = false;
+        });
+      } else if (new URLSearchParams(location.search).has("popup")) {
+        document.querySelector("h1").textContent = "Test popup";
+        document.querySelectorAll("a").forEach((link) => link.remove());
+      }
+      document.querySelector("form")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        document.getElementById("done").hidden = false;
+      });
+    </script>
+  </body>
+</html>

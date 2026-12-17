@@ -1,6 +1,8 @@
 /** Issue board */
 export const ukIssueBoard = {
   "issueBoard.nav": "Завдання",
+  "issueBoard.boardView": "Дошка",
+  "issueBoard.listView": "Список",
   "issueBoard.title": "Завдання",
   "settings.nav.issues": "Налаштування завдань",
   "issueBoard.settingsAgentsDesc": "Хто може взяти завдання і яке середовище та модель при цьому використовуються.",

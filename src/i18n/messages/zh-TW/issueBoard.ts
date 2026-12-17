@@ -1,6 +1,8 @@
 /** Issue board */
 export const zhTWIssueBoard = {
   "issueBoard.nav": "任務",
+  "issueBoard.boardView": "看板檢視",
+  "issueBoard.listView": "清單檢視",
   "issueBoard.title": "任務",
   "settings.nav.issues": "任務設定",
   "issueBoard.settingsAgentsDesc": "誰可以領取任務，以及使用哪個執行時和模型。",

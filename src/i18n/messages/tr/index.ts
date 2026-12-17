@@ -21,6 +21,7 @@ import { trSettingsCode } from "./settings-code";
 import { trSettingsMemory } from "./settings-memory";
 import { trSettingsPet } from "./settings-pet";
 import { trAgentCli } from "./agentCli";
+import { trBrowserAutomation } from "./browserAutomation";
 import { trSettingsRemoteIm } from "./settings-remoteIm";
 import { trSettingsUi } from "./settings-ui";
 import { trSettings } from "./settings";
@@ -54,6 +55,7 @@ export const tr: Record<MessageKey, string> = {
   ...trSettingsMemory,
   ...trSettingsPet,
   ...trAgentCli,
+  ...trBrowserAutomation,
   ...trSettingsRemoteIm,
   ...trSettingsUi,
   ...trSettings,

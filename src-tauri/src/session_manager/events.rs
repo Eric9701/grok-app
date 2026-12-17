@@ -306,8 +306,7 @@ impl SessionManager {
                         };
                         // I04: throttled mid-stream journal (force on terminal done chunk).
                         let para = is_paragraph_break(&text);
-                        // prompt_for emits an empty done tick when the RPC
-                        // returns — often while tools are still open. Do not
+                        // A stream can finish while tools are still open. Do not
                         // paint 工作了 / copy-retry until the turn can finish.
                         let emit_done = done
                             && crate::turn_complete::should_emit_stream_done(
@@ -360,12 +359,19 @@ impl SessionManager {
             AcpEvent::PromptComplete {
                 stop_reason,
                 authoritative,
+                turn,
             } => {
                 let mut pending_emits = Vec::new();
                 let mut pending_persists = Vec::new();
                 let empty_run = {
                     let mut guard = self.inner.lock();
                     if let Some(s) = guard.as_mut() {
+                        if turn
+                            .as_ref()
+                            .is_some_and(|turn| turn.is_stale(s.active_turn_id.as_deref()))
+                        {
+                            return;
+                        }
                         // Take any buffered stream before turn-end signals.
                         if let Some(p) = Self::take_pending_stream_emit(s) {
                             pending_emits.push(p);
@@ -451,11 +457,10 @@ impl SessionManager {
                     path_target.clone()
                 };
                 let sk = scope_key(&tool_name, &sk_source);
-                let (auto, auto_deny, session_id, project_path) = {
+                let (auto, auto_deny, session_id, project_path, policy) = {
                     let mut guard = self.inner.lock();
                     if let Some(s) = guard.as_mut() {
                         Self::touch_activity_locked(s);
-                        let _ = s.fsm.await_permission();
                         // Use live session policy (updated by chip / settings_set / set_policy).
                         // Do NOT re-read only global settings — project/session scope would break.
                         let root = s.project_path.as_ref().map(std::path::PathBuf::from);
@@ -474,6 +479,7 @@ impl SessionManager {
                             auto_deny,
                             s.app_session_id.clone(),
                             s.project_path.clone(),
+                            s.policy,
                         )
                     } else {
                         return;
@@ -506,9 +512,6 @@ impl SessionManager {
                         let empty = {
                             let mut guard = self.inner.lock();
                             if let Some(s) = guard.as_mut() {
-                                if s.fsm.state() == SessionState::AwaitingPermission {
-                                    let _ = s.fsm.permission_resolved_continue();
-                                }
                                 Self::try_finish_deferred_prompt_complete(
                                     s,
                                     Some(&mut pending_emits),
@@ -542,9 +545,6 @@ impl SessionManager {
                         let empty = {
                             let mut guard = self.inner.lock();
                             if let Some(s) = guard.as_mut() {
-                                if s.fsm.state() == SessionState::AwaitingPermission {
-                                    let _ = s.fsm.permission_resolved_continue();
-                                }
                                 Self::try_finish_deferred_prompt_complete(
                                     s,
                                     Some(&mut pending_emits),
@@ -575,7 +575,9 @@ impl SessionManager {
                         title,
                         preview: preview.chars().take(2000).collect(),
                         scope_key: sk,
-                        options: options.clone(),
+                        options: crate::permission::permission_card_options(
+                            policy, &tool_name, &options,
+                        ),
                     };
                     // Track pending permission + process generation so recycle
                     // can invalidate stale UI bars (#524). Keep the full UI
@@ -583,6 +585,9 @@ impl SessionManager {
                     {
                         let mut guard = self.inner.lock();
                         if let Some(s) = guard.as_mut() {
+                            // Publish the wait and the recoverable card atomically.
+                            // Automatic decisions never need a user-facing wait.
+                            let _ = s.fsm.await_permission();
                             s.pending_permission_rpc_id = Some(rpc_id);
                             s.pending_permission_options = Some(options);
                             s.pending_permission_tool_name = Some(tool_name.clone());
@@ -1121,6 +1126,8 @@ impl SessionManager {
                         s.open_tool_seen_at.clear();
                         s.deferred_prompt_complete = None;
                         s.streaming_message_id = None;
+                        crate::browser_automation::revoke_session(&s.app_session_id);
+                        crate::terminal_automation::disconnect(&s.app_session_id);
                         s.active_turn_id = None;
                         s.stream_message_id_locked = false;
                         s.prompt_in_flight = false;

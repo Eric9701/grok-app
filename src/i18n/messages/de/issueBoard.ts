@@ -1,6 +1,8 @@
 /** Issue board */
 export const deIssueBoard = {
   "issueBoard.nav": "Aufgaben",
+  "issueBoard.boardView": "Board",
+  "issueBoard.listView": "Liste",
   "issueBoard.title": "Aufgaben",
   "settings.nav.issues": "Aufgabeneinstellungen",
   "issueBoard.settingsAgentsDesc": "Wer eine Aufgabe übernehmen kann, und welche Laufzeit und welches Modell dabei gelten.",

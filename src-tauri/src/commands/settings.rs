@@ -86,6 +86,10 @@ pub async fn settings_set(
     let web_search_flip = prev.disable_web_search != settings.disable_web_search;
     let official_aux_inject_flip = prev.official_aux_inject != settings.official_aux_inject
         || prev.official_aux_with_user_mcp != settings.official_aux_with_user_mcp;
+    settings.browser_automation_policy.normalize()?;
+    let browser_policy_changed = prev.browser_automation_policy != settings.browser_automation_policy;
+    let browser_automation_flip =
+        prev.browser_automation_enabled != settings.browser_automation_enabled;
     // Keep native-Imagine PreToolUse hook in sync with inject / route (independent home only).
     if official_aux_inject_flip || session_data_mode_changed {
         let mode = settings.session_data_mode.clone();
@@ -164,6 +168,9 @@ pub async fn settings_set(
         settings.atlas_enterprise_default_migrated || prev.atlas_enterprise_default_migrated;
 
     store::save_settings_async(&settings).await?;
+    if browser_policy_changed {
+        crate::browser_automation::automation().revoke_grants();
+    }
     if prev.prevent_sleep_while_running != settings.prevent_sleep_while_running {
         crate::wake_lock::set_enabled(settings.prevent_sleep_while_running);
     }
@@ -302,6 +309,15 @@ pub async fn settings_set(
             tracing::warn!("settings_set sync two_pass_compaction profile: {e}");
         }
         need_soft_respawn = true;
+    }
+    if browser_automation_flip && !settings.browser_automation_enabled {
+        crate::browser_automation::revoke_all();
+    }
+    if browser_automation_flip {
+        // Hot-swap the tool list when the chat is idle. A busy turn keeps its
+        // process; the next connect injects or drops the tools. Grants are
+        // already gone when the switch is turned off.
+        let _ = mgr.apply_extensions_mcp_change(&app).await;
     }
     if web_search_flip
         || official_aux_inject_flip
