@@ -41,6 +41,16 @@ See `docs/llm-wiki/release.md`.
 - 侧栏浏览器会把网页弹窗开成标签。完全信任时，可以选择跟随同一站点的弹窗。
 - 侧栏浏览器可以只读、每次点击都询问，或完全信任。完全信任只跳过当前对话、当前标签和当前站点的点击询问。
 
+### Changed
+
+- A long chat opens on the latest messages. You can page back, jump to an older search hit, and return to the latest.
+- A long reply or tool result starts as a preview. Expanding a tool result shows the text that was saved.
+
+**中文 · 变更**
+
+- 很长的对话会先打开最新的消息。可以往前翻、跳到更早的搜索结果，再回到最新。
+- 很长的回复和工具结果会先显示预览。展开工具结果可以看到已保存的文字。
+
 ### Fixed
 
 - A JumpServer terminal stays connected when you switch chats or projects.
