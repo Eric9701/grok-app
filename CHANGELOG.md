@@ -11,25 +11,49 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
-## [Unreleased]
+## [0.2.55] - 2026-12-17
+
+> **Highlight:** Atlas can use the side browser and remote terminals after you approve.
+>
+> **中文 · 亮点：** 你批准后，Atlas 可以使用侧栏浏览器和远程终端。
 
 ### Added
 
-- Remote terminals now support SSH, private keys and SSH Config imports.
-- Group and star connections or ask Atlas to open one by name.
-- Reuse saved JumpServer connections and review terminal command history.
-- JumpServer can now run selected queries automatically in relaxed mode.
-- Connect to JumpServer and approve Atlas terminal commands one at a time.
-- Atlas can press Enter in a selected browser input. Terminal broadcasts require confirmation.
-- Atlas can now switch between approved browser windows. Native popups have their own pause and takeover controls.
-- The side browser opens web popups in tabs. Full trust can follow same-origin popups when you opt in.
-- The side browser now offers read-only access, per-click approval and full trust. Full trust skips click prompts across turns only in the current chat, tab and site.
+- Remote terminals can use SSH, a private key, or an imported SSH config.
+- You can group and star connections, or ask Atlas to open one by name.
+- Saved JumpServer connections can be reused, and command history can be reviewed.
+- JumpServer relaxed mode can send recognized queries on its own. Other commands still need approval.
+- You connect to JumpServer and approve Atlas terminal commands one at a time.
+- Atlas can press Enter in a selected browser field. Sending one command to several terminals still asks you first.
+- Atlas can switch among browser windows you already approved. A native popup can be paused or taken over.
+- The side browser opens web popups as tabs. Full trust can follow popups on the same site when you opt in.
+- The side browser can be read-only, ask before each click, or fully trusted. Full trust skips click prompts only for this chat, tab, and site.
+
+**中文 · 新增**
+
+- 远程终端可以使用 SSH、私钥，或导入的 SSH 配置。
+- 连接可以分组和加星，也可以让 Atlas 按名字打开。
+- 已保存的 JumpServer 连接可以再次使用，命令记录也可以查看。
+- JumpServer 宽松模式可以自动发送已识别的查询。其他命令仍需批准。
+- 连接 JumpServer 后，Atlas 的终端命令需要逐条批准。
+- Atlas 可以在选中的浏览器输入框里按回车。向多个终端发送同一命令时仍会先询问。
+- Atlas 可以在已批准的浏览器窗口之间切换。原生弹窗可以暂停或由你接管。
+- 侧栏浏览器会把网页弹窗开成标签。完全信任时，可以选择跟随同一站点的弹窗。
+- 侧栏浏览器可以只读、每次点击都询问，或完全信任。完全信任只跳过当前对话、当前标签和当前站点的点击询问。
 
 ### Fixed
 
-- JumpServer terminals now stay connected when you switch chats or projects.
-- JumpServer connections can opt into legacy ssh-rsa host signatures per gateway.
-- JumpServer Luna connections now keep their original popup window.
+- A JumpServer terminal stays connected when you switch chats or projects.
+- A JumpServer gateway can allow older ssh-rsa host signatures when you turn that on.
+- A JumpServer Luna connection keeps its original popup window.
+- Find in the open file keeps the match on screen. Wide tables scroll sideways so the hit stays visible.
+
+**中文 · 修复**
+
+- 切换对话或项目时，JumpServer 终端保持连接。
+- 每个 JumpServer 网关都可以单独允许旧的 ssh-rsa 主机签名。
+- JumpServer Luna 连接会保留原来的弹窗。
+- 在打开的文件里查找时，匹配会留在画面里。宽表格会横向滚动，让命中处保持可见。
 
 ## [0.2.54] - 2026-12-14
 
