@@ -1,3 +1,4 @@
+import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 /**
  * Session text export: markdown modal, JSON/plain/HTML/NDJSON, diagnostic zip, traces.
  * Host supplies toast and live session/messages.
@@ -95,7 +96,7 @@ export function useSessionExportText(opts: {
       const proj =
         projects.find((p) => p.id === projectId) || activeProject || null;
       let msgs = messages;
-      if (id !== session.sessionId) {
+      if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
         try {
           msgs = (await api.sessionMessages(id)) as ChatMessage[];
         } catch (e) {
@@ -490,7 +491,7 @@ export function useSessionExportText(opts: {
         tr("session.untitled");
       try {
         let msgs = messages;
-        if (id !== session.sessionId) {
+        if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
           try {
             msgs = (await api.sessionMessages(id)) as ChatMessage[];
           } catch (e) {
@@ -574,7 +575,7 @@ export function useSessionExportText(opts: {
         projects.find((p) => p.id === projectId) || activeProject || null;
       try {
         let msgs = messages;
-        if (id !== session.sessionId) {
+        if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
           try {
             msgs = (await api.sessionMessages(id)) as ChatMessage[];
           } catch (e) {
@@ -662,7 +663,7 @@ export function useSessionExportText(opts: {
         projects.find((p) => p.id === projectId) || activeProject || null;
       try {
         let msgs = messages;
-        if (id !== session.sessionId) {
+        if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
           try {
             msgs = (await api.sessionMessages(id)) as ChatMessage[];
           } catch (e) {
@@ -754,7 +755,7 @@ export function useSessionExportText(opts: {
         projects.find((p) => p.id === projectId) || activeProject || null;
       try {
         let msgs = messages;
-        if (id !== session.sessionId) {
+        if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
           msgs = (await api.sessionMessages(id)) as ChatMessage[];
         }
         const result = buildStreamSessionNdjson(format, {

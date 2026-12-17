@@ -10,12 +10,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::session_dir;
-use crate::store::{self, ChatMessageStored, SessionMeta};
+use crate::store::{self, SessionMeta};
 
 /// Max sessions to open on disk (most recently updated first).
 const MAX_SESSIONS_SCAN: usize = 200;
-/// Skip journals larger than this (bytes).
-const MAX_MESSAGES_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Snippet half-window around the first match (chars).
 const SNIPPET_RADIUS: usize = 48;
 /// Max snippet length returned to the UI.
@@ -28,6 +26,7 @@ pub struct SessionContentHit {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    pub message_id: String,
     /// First matching excerpt with optional ellipsis.
     pub snippet: String,
     /// How many user/assistant messages contain the query.
@@ -39,6 +38,7 @@ pub struct SessionContentHit {
 
 /// Count matching user/assistant messages and build a snippet from the first hit.
 /// Case-insensitive substring. Empty query → `None`.
+#[cfg(test)]
 pub fn match_messages<'a, I>(query: &str, messages: I) -> Option<(u32, String)>
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
@@ -87,8 +87,9 @@ pub fn make_snippet(content: &str, match_byte_idx: usize, match_len: usize) -> S
     let matched = &content[start_byte..end_byte];
     let suffix = &content[end_byte..];
 
-    let prefix_chars: Vec<char> = prefix.chars().collect();
-    let suffix_chars: Vec<char> = suffix.chars().collect();
+    let mut prefix_chars: Vec<char> = prefix.chars().rev().take(SNIPPET_RADIUS + 1).collect();
+    prefix_chars.reverse();
+    let suffix_chars: Vec<char> = suffix.chars().take(SNIPPET_MAX + 1).collect();
     let matched_chars: Vec<char> = matched.chars().collect();
 
     let take_pre = SNIPPET_RADIUS.min(prefix_chars.len());
@@ -144,7 +145,7 @@ fn ceil_char_boundary(s: &str, i: usize) -> usize {
     i
 }
 
-/// Scan App journal sessions for `query`. Caps work; skips huge files.
+/// Scan recent App journals one message at a time.
 pub fn search_sessions(query: &str, limit: usize) -> Vec<SessionContentHit> {
     let q = query.trim();
     if q.is_empty() {
@@ -169,27 +170,77 @@ pub fn search_sessions(query: &str, limit: usize) -> Vec<SessionContentHit> {
     hits
 }
 
+// Deserialize one searchable row at a time. Ignore attachments, thoughts and
+// other metadata, so a large journal need never be copied into the WebView.
+#[derive(Deserialize)]
+struct SearchRow {
+    id: String,
+    role: String,
+    content: String,
+}
+
+fn scan(path: &Path, query: &str, mut hit: impl FnMut(String, &str, usize, usize)) -> Option<()> {
+    use serde::de::{SeqAccess, Visitor};
+    use serde::Deserializer;
+    struct Rows<F>(F);
+    impl<'de, F: FnMut(SearchRow)> Visitor<'de> for Rows<F> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("journal array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<(), A::Error> {
+            while let Some(row) = seq.next_element()? {
+                (self.0)(row);
+            }
+            Ok(())
+        }
+    }
+
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let reader = std::io::BufReader::new(fs::File::open(path).ok()?);
+    serde_json::Deserializer::from_reader(reader)
+        .deserialize_seq(Rows(|row: SearchRow| {
+            if matches!(row.role.as_str(), "user" | "assistant") {
+                let text = row.content.to_lowercase();
+                let mut hits = text.match_indices(&q);
+                if let Some((pos, _)) = hits.next() {
+                    hit(row.id, &row.content, pos, 1 + hits.count());
+                }
+            }
+        }))
+        .ok()
+}
+
+pub fn find(id: &str, query: &str) -> Vec<(String, usize)> {
+    let mut results = Vec::new();
+    scan(
+        &session_dir(id).join("messages.json"),
+        query,
+        |mid, _, _, n| results.push((mid, n)),
+    );
+    results
+}
+
 fn scan_session(meta: &SessionMeta, query: &str) -> Option<SessionContentHit> {
-    let path = session_dir(&meta.id).join("messages.json");
-    if !path.is_file() {
-        return None;
-    }
-    if file_too_large(&path) {
-        return None;
-    }
-    let messages: Vec<ChatMessageStored> = match fs::read_to_string(&path) {
-        Ok(s) if s.trim().is_empty() => return None,
-        Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
-        Err(_) => return None,
-    };
-    let iter = messages
-        .iter()
-        .map(|m| (m.role.as_str(), m.content.as_str()));
-    let (match_count, snippet) = match_messages(query, iter)?;
+    let mut first = None;
+    let mut match_count = 0;
+    scan(
+        &session_dir(&meta.id).join("messages.json"),
+        query,
+        |mid, content, pos, _| {
+            match_count += 1;
+            first.get_or_insert_with(|| (mid, make_snippet(content, pos, query.trim().len())));
+        },
+    )?;
+    let (message_id, snippet) = first?;
     Some(SessionContentHit {
         id: meta.id.clone(),
         title: meta.title.clone(),
         project_id: meta.project_id.clone(),
+        message_id,
         snippet,
         match_count,
         updated_at: meta.updated_at,
@@ -197,16 +248,28 @@ fn scan_session(meta: &SessionMeta, query: &str) -> Option<SessionContentHit> {
     })
 }
 
-fn file_too_large(path: &Path) -> bool {
-    match fs::metadata(path) {
-        Ok(m) => m.len() > MAX_MESSAGES_FILE_BYTES,
-        Err(_) => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_journal_returns_matching_message_and_occurrence_count() {
+        let path = std::env::temp_dir().join(format!("search-{}.json", uuid::Uuid::new_v4()));
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!([
+                {"id":"a","role":"user","content":"Needle needle"},
+                {"id":"b","role":"tool","content":"needle"},
+                {"id":"c","role":"assistant","content":"x".repeat(2200000)}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut hits = Vec::new();
+        scan(&path, "needle", |id, _, pos, n| hits.push((id, pos, n))).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(hits, vec![("a".to_string(), 0, 2)]);
+    }
 
     #[test]
     fn empty_query_yields_none() {

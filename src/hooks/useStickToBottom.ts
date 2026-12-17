@@ -66,6 +66,7 @@ export type UseStickToBottomResult = {
   contentRef: RefObject<HTMLDivElement | null>;
   onScroll: (e: UIEvent<HTMLDivElement>) => void;
   scrollToBottom: (behavior?: ScrollBehavior) => void;
+  leaveBottom: () => void;
   /** True while auto-follow is active (ref, not reactive). */
   isPinnedRef: RefObject<boolean>;
   /** Reactive: show "back to bottom" control when user has scrolled up. */
@@ -164,6 +165,16 @@ export function useStickToBottom(
       }
     }
   }, []);
+
+  // Programmatic history navigation has the same priority as an upward wheel.
+  const leaveBottom = useCallback(() => {
+    escapedRef.current = true;
+    isPinnedRef.current = false;
+    userIntentDownRef.current = false;
+    openFollowUntilRef.current = 0;
+    bottomIntentUntilRef.current = 0;
+    syncShowBack();
+  }, [syncShowBack]);
 
   const applyScrollTop = useCallback((top: number) => {
     const el = viewportRef.current;
@@ -714,7 +725,7 @@ export function useStickToBottom(
     let cancelled = false;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
-      if (cancelled) return;
+      if (cancelled || escapedRef.current) return;
       scrollToBottom("instant");
       raf2 = requestAnimationFrame(() => {
         if (!cancelled && !escapedRef.current) scrollToBottom("instant");
@@ -737,7 +748,7 @@ export function useStickToBottom(
     isPinnedRef.current = true;
     userIntentDownRef.current = false;
     scrollToBottom("instant");
-    const raf = requestAnimationFrame(() => scrollToBottom("instant"));
+    const raf = requestAnimationFrame(() => { if (!escapedRef.current) scrollToBottom("instant"); });
     return () => cancelAnimationFrame(raf);
   }, [forceStickKey, enabled, scrollToBottom]);
 
@@ -988,6 +999,7 @@ export function useStickToBottom(
     viewportRef,
     contentRef,
     onScroll,
+    leaveBottom,
     scrollToBottom,
     isPinnedRef,
     showBack: showBackRef.current,

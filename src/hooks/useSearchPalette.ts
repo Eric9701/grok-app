@@ -193,6 +193,7 @@ export function useSearchPalette(opts: {
               id: h.id,
               title: h.title,
               projectId: h.projectId,
+              messageId: h.messageId,
               snippet: h.snippet,
               matchCount: h.matchCount,
               updatedAt: h.updatedAt,

@@ -685,6 +685,7 @@ import type { ContextMenuState } from "@/lib/app/appDialogTypes";
 import { useSessionRuntime } from "@/hooks/useSessionRuntime";
 import { useSessionPermissionCard } from "@/hooks/useSessionPermissionCard";
 import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
+import { journalForPromptIndices } from "@/lib/sessionJournalHydrate";
 import { useSessionConnect, createSessionConnectHost } from "@/hooks/useSessionConnect";
 import { useSessionProviderChip } from "@/hooks/useSessionProviderChip";
 import {
@@ -3519,10 +3520,10 @@ export function AppWorkbench() {
           updatedAt: "",
           archived: hit.archived,
         });
-      const proj = projects.find(
-        (p) => p.id === (row.projectId ?? hit.projectId),
-      );
-      void openSessionRef.current(row, proj ?? null);
+      const proj = projects.find((p) => p.id === (row.projectId ?? hit.projectId));
+      void openSessionRef.current(row, proj ?? null).then(() => {
+        if (hit.messageId) sessionTranscriptStore.locateMessage(row.id, hit.messageId);
+      });
     },
   });
   searchPaletteApiRef.current = {
@@ -7780,7 +7781,6 @@ export function AppWorkbench() {
     (source: SessionRow, throughUserPromptIndex?: number | null) => {
       setCtxMenu(null);
       setForkRestoreCode(false);
-      // Prefer live snapshot agent id when forking the open chat.
       const agentId =
         source.agentSessionId ||
         (session.sessionId === source.id ? session.agentSessionId : null);
@@ -8087,7 +8087,7 @@ export function AppWorkbench() {
         const isOpenSource =
           session.sessionId === source.id ||
           viewingSessionIdRef.current === source.id;
-        const msgs = isOpenSource
+        const msgs = isOpenSource && !sessionTranscriptStore.historyCursor(source.id)
           ? messagesRef.current
           : mapStoredMessagesToChat(await api.sessionMessages(source.id));
         const title = handoffSessionTitle(source.title || tr("session.untitled"));
@@ -8165,7 +8165,7 @@ export function AppWorkbench() {
       setRewindError(null);
       setRewindBusy(true);
       try {
-        const restore = captureRewindComposerRestore(sessionId, targetPromptIndex);
+        const restore = await captureRewindComposerRestore(sessionId, targetPromptIndex);
         // Prefer live connect so agent rewind can run; local truncate still works if not.
         if (
           (session.sessionId === sessionId ||
@@ -8184,9 +8184,9 @@ export function AppWorkbench() {
           restoreFiles,
         });
 
-        // Refresh UI from truncated journal.
         if (viewingSessionIdRef.current === sessionId) {
           const stored = await api.sessionMessages(sessionId);
+          sessionTranscriptStore.setHistoryCursor(sessionId, null);
           const mapped = mapStoredMessagesToChat(stored);
           const woven = weaveToolsIntoAssistantSegments(mapped);
           const kept = truncateThroughUserPrompt(woven, targetPromptIndex);
@@ -8243,7 +8243,7 @@ export function AppWorkbench() {
       setRewindError(null);
       setRewindBusy(true);
       try {
-        const restore = captureRewindComposerRestore(sessionId, null);
+        const restore = await captureRewindComposerRestore(sessionId, null);
         if (
           (session.sessionId === sessionId ||
             viewingSessionIdRef.current === sessionId) &&
@@ -8258,6 +8258,7 @@ export function AppWorkbench() {
         await api.sessionRewindDropLastUser(sessionId);
         if (viewingSessionIdRef.current === sessionId) {
           const stored = await api.sessionMessages(sessionId);
+          sessionTranscriptStore.setHistoryCursor(sessionId, null);
           const mapped = mapStoredMessagesToChat(stored);
           const woven = weaveToolsIntoAssistantSegments(mapped);
           messagesBySessionRef.current.set(sessionId, woven);
@@ -8314,14 +8315,11 @@ export function AppWorkbench() {
       }
       try {
         let points = await api.sessionRewindPoints(sessionId);
-        if (!points.length) {
-          if (viewingSessionIdRef.current === sessionId) {
-            points = localRewindPoints(messagesRef.current).map((p) => ({
-              promptIndex: p.promptIndex,
-              messageId: p.messageId,
-              preview: p.preview,
-            }));
-          }
+        if (!points.length && viewingSessionIdRef.current === sessionId) {
+          const journal = await journalForPromptIndices(sessionId, messagesRef.current);
+          points = localRewindPoints(journal).map(({ promptIndex, messageId, preview }) =>
+            ({ promptIndex, messageId, preview }),
+          );
         }
         if (!points.length) {
           showToast(tr("session.rewindEmpty"));
@@ -8330,7 +8328,7 @@ export function AppWorkbench() {
         setRewindTimeline({ sessionId, points });
       } catch (e) {
         if (viewingSessionIdRef.current === sessionId) {
-          const points = localRewindPoints(messagesRef.current);
+          const points = localRewindPoints(await journalForPromptIndices(sessionId, messagesRef.current));
           if (points.length) {
             setRewindTimeline({
               sessionId,
@@ -8366,7 +8364,7 @@ export function AppWorkbench() {
         .slice(0, 80);
       void resolveRewindKeepForUserMessage({
         messageId: msg.id,
-        messages,
+        messages: sessionTranscriptStore.historyCursor(sid) ? [] : messages,
         loadPoints: api.isTauri()
           ? () => api.sessionRewindPoints(sid)
           : undefined,
@@ -8393,7 +8391,7 @@ export function AppWorkbench() {
   );
 
   const onForkFromAssistantMessage = useCallback(
-    (msg: ChatMessage) => {
+    async (msg: ChatMessage) => {
       const sid = session.sessionId ?? viewingSessionIdRef.current;
       if (!sid) {
         showToast(tr("session.forkFailed"));
@@ -8407,7 +8405,8 @@ export function AppWorkbench() {
           projectId: activeProject?.id ?? null,
           updatedAt: new Date().toISOString(),
         } satisfies SessionRow);
-      const idx = userPromptIndexContaining(messages, msg.id);
+      const journal = await journalForPromptIndices(sid, messages);
+      const idx = userPromptIndexContaining(journal, msg.id);
       if (idx < 0) {
         showToast(tr("session.forkFailed"));
         return;

@@ -1,4 +1,5 @@
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { journalForPromptIndices } from "@/lib/sessionJournalHydrate";
 import type { Attachment } from "@/lib/attachments";
 import type { ChatRef } from "@/lib/chatAttach";
 import type { ComposerQuote } from "@/lib/composerQuotes";
@@ -30,7 +31,7 @@ export function useRewindComposerRestore(opts: {
   captureRewindComposerRestore: (
     sessionId: string,
     keepPromptIndex: number | null,
-  ) => RewindComposerRestore | null;
+  ) => Promise<RewindComposerRestore | null>;
   applyRewindComposerRestore: (
     sessionId: string,
     restore: RewindComposerRestore | null,
@@ -50,12 +51,12 @@ export function useRewindComposerRestore(opts: {
   } = opts;
 
   const captureRewindComposerRestore = useCallback(
-    (sessionId: string, keepPromptIndex: number | null) => {
+    async (sessionId: string, keepPromptIndex: number | null) => {
       const prior =
         viewingSessionIdRef.current === sessionId
           ? messagesRef.current
           : (messagesBySessionRef.current.get(sessionId) ?? []);
-      return rewindComposerRestore(prior, keepPromptIndex);
+      return rewindComposerRestore(await journalForPromptIndices(sessionId, prior), keepPromptIndex);
     },
     [messagesBySessionRef, messagesRef, viewingSessionIdRef],
   );

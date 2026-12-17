@@ -160,6 +160,27 @@ describe("hydrateSessionJournal", () => {
     sessionTranscriptStore.resetForTests();
   });
 
+  it("keeps first open and deferred reconcile paged, including a growing live tail", async () => {
+    sessionTranscriptStore.setViewingSessionId("paged");
+    for (const reconcile of [false, true]) {
+      const ids = reconcile ? ["2", "3"] : ["1", "2"];
+      const result = await hydrateSessionJournal({
+        sessionId: "paged", sessionScheduled: false, stillThisOpen: () => true,
+        liveState: "ready", reconcile,
+        io: ioWith([], {
+          sessionMessages: async () => { throw Error("unexpected full read"); },
+          sessionMessagePage: async () => ({
+            rows: ids.map((id) => ({ id, role: "user", content: id, createdAt: "2026-01-01T00:00:00Z" })),
+            before: { id: ids[0], end: 80 }, after: null,
+          }),
+        }),
+      });
+      expect(result.status).toBe("applied");
+      expect(sessionTranscriptStore.historyCursor("paged")?.id).toBe("1");
+    }
+    expect(sessionTranscriptStore.getMessages().map((m) => m.id)).toEqual(["1", "2", "3"]);
+  });
+
   it("aborts after fetch: caches prefer(), does not paint viewing", async () => {
     sessionTranscriptStore.setViewingSessionId("s1");
     sessionTranscriptStore.beginJournalLoad("s1");

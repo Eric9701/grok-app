@@ -1,3 +1,4 @@
+import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 /**
  * Session share-card export: PNG preview, skin pref, copy/save.
  * Host supplies toast and live session/messages.
@@ -141,7 +142,7 @@ export function useSessionExportImage(opts: {
       // Snapshot live transcript once — do not follow streaming updates.
       // Other sessions: null → builder loads via sessionMessages(id).
       const snap =
-        id === session.sessionId
+        id === session.sessionId && !sessionTranscriptStore.historyCursor(id)
           ? (messages as ChatMessage[]).map((m) => ({ ...m }))
           : null;
       exportImageMsgsSnapRef.current = snap;
@@ -189,7 +190,7 @@ export function useSessionExportImage(opts: {
 
     let msgs = exportImageMsgsSnapRef.current;
     if (!msgs) {
-      if (id !== session.sessionId) {
+      if (id !== session.sessionId || sessionTranscriptStore.historyCursor(id)) {
         msgs = (await api.sessionMessages(id)) as ChatMessage[];
       } else {
         msgs = messages as ChatMessage[];

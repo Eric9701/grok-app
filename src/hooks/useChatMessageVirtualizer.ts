@@ -245,6 +245,42 @@ export function useChatMessageVirtualizer(
     return CHAT_DEFAULT_ROW_ESTIMATE_PX;
   }, []);
 
+  // Shift the mounted window and scroll position by the same amount before
+  // paint. The existing ResizeObserver then corrects estimated row heights.
+  const first = itemCount ? getKey(0) : null;
+  const head = useRef({ first, count: itemCount, conversationKey, height: 0 });
+  const pendingPrepend = useRef(0);
+  const prev = head.current;
+  if (prev.first !== first || prev.count !== itemCount || prev.conversationKey !== conversationKey) {
+    head.current = { first, count: itemCount, conversationKey, height: prev.height };
+    if (prev.first !== first) offsetsCacheRef.current = null;
+    const added = itemCount - prev.count;
+    if (prev.conversationKey === conversationKey && prev.first && added > 0 &&
+        first !== prev.first && getKey(added) === prev.first) {
+      if (virtualized) {
+        let delta = 0;
+        for (let i = 0; i < added; i++) delta += getHeight(i);
+        pendingPrepend.current = delta;
+        setWin({ ...win, start: win.start + added, end: win.end + added,
+          richStart: win.richStart + added, richEnd: win.richEnd + added,
+          paddingTop: win.paddingTop + delta, totalHeight: win.totalHeight + delta });
+      } else {
+        pendingPrepend.current = -1;
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const delta = pendingPrepend.current;
+    pendingPrepend.current = 0;
+    if (delta) {
+      el.scrollTop += delta > 0 ? delta : el.scrollHeight - head.current.height;
+      velocityTrackerRef.current.reset(el.scrollTop, performance.now());
+    }
+    head.current.height = el.scrollHeight;
+  }, [first, itemCount, viewportRef]);
+
   const getOffsets = useCallback(() => {
     const count = itemCountRef.current;
     const version = heightsVersionRef.current;

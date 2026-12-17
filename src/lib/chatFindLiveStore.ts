@@ -130,3 +130,21 @@ export function resetChatFindLiveForTests(): void {
   snapshot = EMPTY_CHAT_FIND_LIVE;
   listeners.clear();
 }
+
+/** A common query may have millions of hits. Keep one count per message. */
+export function publishChatFindCounts(query: string, index: number, rows: [string, number][]) {
+  let matchCount = 0;
+  let active: ChatFindLiveActive | null = null;
+  const hitIds = new Set<string>();
+  for (const [messageId, n] of rows) {
+    hitIds.add(messageId);
+    if (!active && index < matchCount + n) active = { messageId, occurrence: index - matchCount };
+    matchCount += n;
+  }
+  if (snapshot.query === query && snapshot.index === index &&
+      snapshot.matchCount === matchCount && snapshot.active?.messageId === active?.messageId &&
+      snapshot.active?.occurrence === active?.occurrence && snapshot.hitIds.size === hitIds.size &&
+      rows.every(([id]) => snapshot.hitIds.has(id))) return;
+  snapshot = { query, index, matchCount, hitIds, active };
+  emit();
+}

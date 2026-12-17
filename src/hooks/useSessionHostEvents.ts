@@ -5,7 +5,7 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { createT } from "@/i18n";
 import type { ContextUsageState } from "@/lib/contextUsage";
-import type { MessagesReducer } from "@/lib/sessionTranscriptStore";
+import { sessionTranscriptStore, type MessagesReducer } from "@/lib/sessionTranscriptStore";
 import type { CompactPendingBefore } from "@/hooks/useCompactDialog";
 import type { GoalOrchEvent } from "@/lib/goalOrch";
 import type { StreamStallView } from "@/lib/streamStallView";
@@ -454,8 +454,11 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
           attempt: number,
           opts?: { clearStreaming?: boolean },
         ) => {
-          void api
-            .sessionMessages(sid, { reconcile: JOURNAL_REHYDRATE_RECONCILE })
+          const optsForRead = { reconcile: JOURNAL_REHYDRATE_RECONCILE };
+          const read = sessionTranscriptStore.historyCursor(sid)
+            ? api.sessionMessagePage(sid, optsForRead).then((page) => page.rows)
+            : api.sessionMessages(sid, optsForRead);
+          void read
             .then((stored) => {
               if (cancelled || c.viewingSessionIdRef.current !== sid) return;
               const hostState =
@@ -1502,6 +1505,7 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                 .sessionMessages(sid, { reconcile: false })
                 .then((stored) => {
                   if (cancelled) return;
+                  sessionTranscriptStore.setHistoryCursor(sid, null);
                   const woven = projectTrimmedJournalToChat(stored);
                   c.patchSessionMessages(sid, () => woven);
                   if (c.viewingSessionIdRef.current === sid) {

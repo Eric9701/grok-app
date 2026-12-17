@@ -199,7 +199,7 @@ export const TimelineToolRow = memo(function TimelineToolRow({
         <span className="grok-act__label">{summary}</span>
       )}
       {showBody && expand ? (
-        <ToolExpandBody body={expand} locale={locale} />
+        <ToolExpandBody body={expand} toolCallId={tool.toolCallId} locale={locale} />
       ) : null}
     </div>
   );

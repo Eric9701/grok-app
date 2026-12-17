@@ -452,6 +452,7 @@ const GrokActivityStepRow = memo(function GrokActivityStepRow({
           ) : expand ? (
             <ToolExpandBody
               body={expand}
+              toolCallId={expandTool?.toolCallId}
               className="lobe-timeline-tool__body grok-act__expand-body"
               locale={locale}
             />

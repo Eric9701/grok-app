@@ -1227,6 +1227,33 @@ pub async fn session_messages(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn session_message_page(
+    id: String,
+    reconcile: bool,
+    before: Option<crate::journal_page::Cursor>,
+    around: Option<String>,
+    after: Option<String>,
+) -> Result<crate::journal_page::Page, String> {
+    sanitize_session_id_for_label(&id).ok_or("invalid session id")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if reconcile {
+            let _ = crate::cli_sessions::try_reconcile_linked_session(&id);
+        }
+        crate::journal_page::load(&id, before, around, after)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn session_find_messages(id: String, query: String) -> Result<Vec<(String, usize)>, String> {
+    sanitize_session_id_for_label(&id).ok_or("invalid session id")?;
+    tauri::async_runtime::spawn_blocking(move || crate::session_content_search::find(&id, &query))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Absolute path of the agent session folder under GROK_HOME (images/, etc.).
 /// Used to resolve short relative paths like `images/1.jpg` into image cards.
 #[tauri::command]

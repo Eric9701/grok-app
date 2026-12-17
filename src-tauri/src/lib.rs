@@ -127,6 +127,7 @@ mod hooks;
 #[cfg(test)]
 mod integration_test;
 
+mod journal_page;
 mod journal_throttle;
 
 mod feature_mask;

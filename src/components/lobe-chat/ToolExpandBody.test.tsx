@@ -3,10 +3,17 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "@/lib/api/session";
+import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
+import { compactToolOutputForMemory } from "@/lib/toolOutputMemory";
 import { toolExpandBody } from "@/lib/toolDisplay";
 import { ToolExpandBody } from "./ToolExpandBody";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  sessionTranscriptStore.resetForTests();
+});
 
 describe("ToolExpandBody copy", () => {
   beforeEach(() => {
@@ -40,6 +47,34 @@ describe("ToolExpandBody copy", () => {
     await waitFor(() => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith("pwd");
     });
+  });
+
+  it("keeps large single lines out of the DOM until expanded", () => {
+    const output = "x".repeat(20000);
+    render(<ToolExpandBody body={toolExpandBody({ output }, false)} />);
+    const pre = screen.getByTestId("tool-output");
+    expect(pre.textContent!.length).toBeLessThan(8100);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(pre.textContent).toBe(output);
+    fireEvent.click(screen.getByRole("button", { expanded: true }));
+    expect(pre.textContent).not.toBe(output);
+  });
+
+  it("recovers the middle of compacted tool output on demand", async () => {
+    sessionTranscriptStore.setViewingSessionId("chat");
+    sessionTranscriptStore.setMessages([]);
+    const output = "x".repeat(9000) + "missing middle" + "y".repeat(9000);
+    const body = toolExpandBody({ output: compactToolOutputForMemory(output) }, false);
+    const fetch = vi.spyOn(api, "sessionMessagePage").mockResolvedValue({
+      rows: [{ id: "tool-abc", role: "tool", createdAt: "", content: "tool_step|completed|shell|stdout\n\u0001output\n" + output }],
+      before: null, after: null,
+    });
+    render(<ToolExpandBody toolCallId="abc" body={body} />);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("tool-output").textContent).not.toContain("missing middle");
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    await waitFor(() => expect(screen.getByTestId("tool-output").textContent).toBe(output));
+    expect(fetch).toHaveBeenCalledWith("chat", { around: "tool-abc" });
   });
 
   it("copies full stdout, not the elided view", async () => {

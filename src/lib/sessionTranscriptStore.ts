@@ -13,6 +13,7 @@
  * transcript as `prev` for another session.
  */
 
+import type { JournalCursor } from "@/lib/api/session";
 import type { ChatMessage } from "@/lib/session";
 import { resolveTranscriptContentNotifyMs } from "@/lib/streamRenderPolicy";
 
@@ -99,6 +100,27 @@ class SessionTranscriptStore {
     journalLoading: false,
     journalHydrated: false,
   };
+  // The live cache contains only the latest page. Older windows belong to
+  // the mounted transcript, never to stream reducers or outgoing snapshots.
+  private locate: { id: string; messageId: string } | null = null;
+  getLocate = () => this.locate;
+  locateMessage(id: string, messageId?: string) {
+    if (id !== this.getViewingSessionId()) return;
+    this.locate = messageId ? { id, messageId } : null;
+    this.flushContentListeners();
+  }
+
+  private cursors = new Map<string, JournalCursor>();
+
+  setHistoryCursor(id: string, cursor: JournalCursor | null) {
+    if (cursor) this.cursors.set(id, cursor);
+    else this.cursors.delete(id);
+  }
+
+  historyCursor(id: string | null | undefined) {
+    return (id && this.cursors.get(id)) || null;
+  }
+
   private bySession = new Map<string, ChatMessage[]>();
   /** Session ids whose App journal has been read at least once this process. */
   private hydratedSessionIds = new Set<string>();
@@ -155,6 +177,7 @@ class SessionTranscriptStore {
   }
 
   setViewingSessionId(sessionId: string | null): void {
+    if (sessionId !== this.viewingSessionId) this.locate = null;
     this.viewingSessionId = sessionId;
     this.syncJournalMeta();
   }
@@ -378,6 +401,7 @@ class SessionTranscriptStore {
   }
 
   deleteSession(sessionId: string): void {
+    this.cursors.delete(sessionId);
     this.bySession.delete(sessionId);
     this.hydratedSessionIds.delete(sessionId);
     if (this.loadingSessionId === sessionId) {
@@ -410,6 +434,8 @@ class SessionTranscriptStore {
       journalLoading: false,
       journalHydrated: false,
     };
+    this.locate = null;
+    this.cursors.clear();
     this.bySession.clear();
     this.viewingSessionId = null;
     this.viewingIdResolver = null;

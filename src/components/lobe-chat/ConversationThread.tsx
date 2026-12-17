@@ -137,6 +137,7 @@ import { ChatItem } from "./ChatItem";
 import { MarkdownChat } from "./MarkdownChat";
 import { LongAssistantSpillNote } from "./LongAssistantSpillNote";
 import {
+  LONG_ASSISTANT_SPILL_CHARS,
   previewLongAssistant,
   shouldSpillLongAssistant,
 } from "@/lib/longAssistantSpill";
@@ -345,13 +346,15 @@ const AssistantMessageBody = memo(function AssistantMessageBody({
     return null;
   }
 
-  const findActiveHere = !!findQuery?.trim();
+  const findActiveHere = findActiveOccurrence != null;
   const canSpill =
     shouldSpillLongAssistant(
       (displayContent || "").length,
       detectAppPlatform(),
     ) && !findActiveHere;
-  const spill = canSpill && !showFullReply;
+  const fold = !streaming && !findActiveHere &&
+    (displayContent?.length ?? 0) >= LONG_ASSISTANT_SPILL_CHARS;
+  const spill = (canSpill || fold) && !showFullReply;
   const markdownSource = spill
     ? previewLongAssistant(displayContent || "")
     : displayContent;
@@ -395,6 +398,11 @@ const AssistantMessageBody = memo(function AssistantMessageBody({
           onOpenResource={onOpenResource}
           onOpenError={onOpenError}
         />
+      ) : fold ? (
+        <button className="btn btn--ghost" type="button" aria-expanded={showFullReply}
+          onClick={() => setShowFullReply((v) => !v)}>
+          {createT(locale)(showFullReply ? "chat.longReplyCollapse" : "chat.longReplyShowFull")}
+        </button>
       ) : null}
       {bottomImages.length > 0 ? (
         <div className="lobe-chat-atts lobe-chat-atts--images">
@@ -435,6 +443,7 @@ export interface ConversationThreadProps {
   messages: ChatMessage[];
   sessionState: SessionState;
   sessionKey?: string;
+  historyControls?: import("@/hooks/useJournalWindow").HistoryControls;
   projectPath?: string | null;
   sshAlias?: string | null;
   /** When true, suppress generic empty copy (brand mark lives above composer). */
@@ -1734,6 +1743,7 @@ export function ConversationThread({
   messages,
   sessionState,
   sessionKey,
+  historyControls,
   projectPath,
   sshAlias = null,
   suppressEmptyCopy = false,
@@ -1889,13 +1899,14 @@ export function ConversationThread({
 
   const {
     viewportRef: scrollRef,
+    leaveBottom,
     contentRef,
     scrollToBottom,
     isPinnedRef,
     subscribeShowBack,
   } = useStickToBottom({
     conversationKey: conversationKeyForStick,
-    forceStickKey,
+    forceStickKey: historyControls?.latest ? null : forceStickKey,
   });
 
   /**
@@ -2216,7 +2227,7 @@ export function ConversationThread({
       if (!viewport) return;
 
       // Leave stick-to-bottom so programmatic jumps are not yanked back.
-      isPinnedRef.current = false;
+      leaveBottom();
 
       railCursorRef.current = node.id;
       navLockUntilRef.current = performance.now() + 1200;
@@ -2263,7 +2274,7 @@ export function ConversationThread({
     },
     [
       applyScrollToNodeDom,
-      isPinnedRef,
+      leaveBottom,
       messages,
       scrollRef,
       transcriptMessages,
@@ -2383,14 +2394,21 @@ export function ConversationThread({
     [tr],
   );
 
+  // A match outside the mounted virtual window needs the same coarse jump
+  // as the message rail before a DOM mark can be aligned.
+  const findNode = findActive && messageNodes.find((node) => node.id === findActive.messageId);
+  const findJumpRef = useRef(scrollToMessageNode);
+  findJumpRef.current = scrollToMessageNode;
   // Scroll the current find match into view (mark if present, else message).
   useEffect(() => {
     if (!findActive?.messageId) return;
     const q = findQuery.trim();
     if (!q) return;
     const id = findActive.messageId;
-    const t = window.requestAnimationFrame(() => {
-      const root = document.querySelector(
+    if (findNode) findJumpRef.current(findNode);
+    leaveBottom();
+    const t = window.setTimeout(() => {
+      const root = scrollRef.current?.querySelector(
         `[data-message-id="${CSS.escape(id)}"]`,
       ) as HTMLElement | null;
       if (!root) return;
@@ -2398,10 +2416,10 @@ export function ConversationThread({
         '[data-find-mark="current"]',
       ) as HTMLElement | null;
       const target = currentMark ?? root;
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
-    });
-    return () => window.cancelAnimationFrame(t);
-  }, [findActive?.messageId, findActive?.occurrence, findQuery]);
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+    }, 100);
+    return () => window.clearTimeout(t);
+  }, [findActive?.messageId, findActive?.occurrence, findQuery, findNode?.id, leaveBottom, scrollRef]);
 
   useEffect(() => {
     return () => {
@@ -2846,7 +2864,7 @@ export function ConversationThread({
 
   const revealedOpenKeyRef = useRef<string | null>(null);
   const [openRevealTick, setOpenRevealTick] = useState(0);
-  const holdingOpenReveal = shouldHoldTranscriptOpenReveal({
+  const holdingOpenReveal = !locateMessageId && !findActive && shouldHoldTranscriptOpenReveal({
     hasExistingSession: !!hasExistingSession,
     hasMessages: messages.length > 0,
     streaming: turnBusyForStick,
@@ -2856,10 +2874,10 @@ export function ConversationThread({
   void openRevealTick;
 
   useEffect(() => {
-    if (turnBusyForStick && messages.length > 0) {
+    if ((turnBusyForStick || locateMessageId || findActive) && messages.length > 0) {
       revealedOpenKeyRef.current = conversationKeyForStick;
     }
-  }, [turnBusyForStick, conversationKeyForStick, messages.length]);
+  }, [turnBusyForStick, conversationKeyForStick, messages.length, locateMessageId, findActive]);
 
   useEffect(() => {
     if (!holdingOpenReveal) return;
@@ -2952,6 +2970,16 @@ export function ConversationThread({
       <div
         ref={scrollRef}
         className="lobe-chat__scroll"
+        onScroll={(event) => {
+          if (!historyControls || historyControls.loading || historyControls.failed ||
+              (isPinnedRef.current && !historyControls.newer) || holdingOpenReveal || navLockUntilRef.current > performance.now()) return;
+          const el = event.currentTarget;
+          if (el.scrollTop < 160) historyControls.older?.();
+          else if (historyControls.newer && el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
+            leaveBottom();
+            historyControls.newer();
+          }
+        }}
         onContextMenu={onTranscriptContextMenu}
       >
         <div ref={contentRef} className="lobe-chat__inner">
@@ -2969,6 +2997,12 @@ export function ConversationThread({
             </div>
           ) : null}
 
+          {historyControls?.older && (
+            <button type="button" className="btn btn--ghost" disabled={historyControls.loading}
+              onClick={() => { leaveBottom(); historyControls.older?.(); }}>
+              {historyControls.loading ? <Spinner size={14} /> : tr(historyControls.failed ? "error.action.retry" : "settings.wallpaperSource.loadMore")}
+            </button>
+          )}
           {virtualized && paddingTop > 0
             ? splitVirtSpacerHeights(paddingTop).map((h, i) => (
                 <div
@@ -3207,6 +3241,12 @@ export function ConversationThread({
             data-testid="chat-end-pad"
             aria-hidden="true"
           />
+          {historyControls?.newer && (
+            <button type="button" className="btn btn--ghost" disabled={historyControls.loading}
+              onClick={() => { leaveBottom(); historyControls.newer?.(); }}>
+              {historyControls.loading ? <Spinner size={14} /> : tr(historyControls.failed ? "error.action.retry" : "settings.wallpaperSource.loadMore")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -3233,9 +3273,17 @@ export function ConversationThread({
 
       <BackBottom
         subscribeVisible={subscribeShowBack}
-        alwaysVisible={backBottomAlways}
+        alwaysVisible={backBottomAlways || !!historyControls?.latest}
         label={tr("chat.scrollBottom")}
-        onClick={() => scrollToBottom("smooth")}
+        onClick={() => {
+          if (historyControls?.latest) {
+            historyControls.latest();
+            isPinnedRef.current = true;
+            requestAnimationFrame(() => scrollToBottom("instant"));
+          } else {
+            scrollToBottom("smooth");
+          }
+        }}
       />
 
       {/* Selection context menu — same ContextMenu baseline as attachment cards. */}

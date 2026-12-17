@@ -15,6 +15,7 @@ export type SearchableProject = {
 
 /** Content hit from journal scan (`sessions_search`). */
 export type SessionContentHit = {
+  messageId?: string;
   id: string;
   title: string;
   projectId?: string | null;
@@ -84,6 +85,7 @@ export type SessionSearchMergeOpts = {
 
 /** Palette row: title/project hit and/or content match. */
 export type MergedSessionHit = {
+  messageId?: string;
   id: string;
   title: string;
   projectId?: string | null;
@@ -676,6 +678,7 @@ export function mergeSessionSearchHits(
         id: h.id,
         title: h.title || titleHit?.title || "",
         projectId: h.projectId ?? titleHit?.projectId,
+        messageId: h.messageId,
         snippet: h.snippet,
         matchCount: h.matchCount,
         titleMatch: !!titleHit,
@@ -696,6 +699,7 @@ export function mergeSessionSearchHits(
       id: s.id,
       title: s.title,
       projectId: s.projectId,
+      messageId: c?.messageId,
       snippet: c?.snippet,
       matchCount: c?.matchCount,
       titleMatch: q.length > 0,
@@ -720,6 +724,7 @@ export function mergeSessionSearchHits(
       id: h.id,
       title: h.title,
       projectId: h.projectId,
+      messageId: h.messageId,
       snippet: h.snippet,
       matchCount: h.matchCount,
       titleMatch: false,

@@ -1,3 +1,4 @@
+import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 import * as api from "@/lib/api";
 import { isValidAskUserPayload } from "@/lib/askUser/askUserPayload";
 import { sessionTitleWithoutAutomationSetupLeak } from "@/lib/automationSetup";
@@ -377,8 +378,10 @@ export function registerGateAndMetaSubscriptions(
                   }
                   // Drop cache so preferSessionMessages cannot hide disk IM turns.
                   c.messagesBySessionRef.current.delete(sid);
-                  const stored = await api.sessionMessages(sid);
+                  const page = api.isDesktopHost() ? await api.sessionMessagePage(sid, { reconcile: true }) : null;
+                  const stored = page?.rows ?? await api.sessionMessages(sid);
                   if (isCancelled() || c.viewingSessionIdRef.current !== sid) return;
+                  sessionTranscriptStore.setHistoryCursor(sid, page?.before ?? null);
                   // Same mapper as openSession — keep attachments on IM reload.
                   const mapped = mapStoredMessagesToChat(stored);
                   const woven = weaveToolsIntoAssistantSegments(mapped);

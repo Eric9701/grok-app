@@ -31,6 +31,23 @@ describe("useChatMessageVirtualizer", () => {
     expect(result.current.paddingBottom).toBe(0);
   });
 
+  it("preserves the visible row offset when older messages are prepended", () => {
+    const viewport = document.createElement("div");
+    Object.defineProperty(viewport, "clientHeight", { value: 600 });
+    Object.defineProperty(viewport, "scrollHeight", { value: 14000 });
+    viewport.scrollTop = 75;
+    const viewportRef = { current: viewport };
+    const isPinnedRef = { current: false };
+    const { rerender } = renderHook((added: number) => useChatMessageVirtualizer({
+      itemCount: 64 + added,
+      getKey: (i) => String(i - added),
+      getEstimateHeight: () => 100,
+      viewportRef, isPinnedRef, threshold: 10,
+    }), { initialProps: 0 });
+    rerender(64);
+    expect(viewport.scrollTop).toBe(6475);
+  });
+
   it("hydrates a journal onto the tail when stick identity goes pending → ready", () => {
     const viewport = document.createElement("div");
     Object.defineProperty(viewport, "clientHeight", { value: 600, configurable: true });

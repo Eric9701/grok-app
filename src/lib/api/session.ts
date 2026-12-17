@@ -509,6 +509,7 @@ export type SessionContentSearchHit = {
   id: string;
   title: string;
   projectId?: string | null;
+  messageId?: string;
   snippet: string;
   matchCount: number;
   updatedAt: string;
@@ -781,6 +782,24 @@ export async function sessionMessages(
     id,
     reconcile: opts?.reconcile ?? true,
   });
+}
+
+export type JournalCursor = { id: string; end: number | null };
+export type JournalPage = {
+  rows: Awaited<ReturnType<typeof sessionMessages>>;
+  before: JournalCursor | null;
+  after: string | null;
+};
+
+export function sessionMessagePage(
+  id: string,
+  opts: { reconcile?: boolean; before?: JournalCursor; around?: string; after?: string } = {},
+) {
+  return invoke<JournalPage>("session_message_page", { id, reconcile: false, ...opts });
+}
+
+export function sessionFindMessages(id: string, query: string) {
+  return invoke<[string, number][]>("session_find_messages", { id, query });
 }
 
 /** Agent session folder under GROK_HOME (contains images/, etc.). */

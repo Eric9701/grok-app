@@ -231,6 +231,8 @@ pub fn app_invoke_handler(
         commands::session_set_fork_agent_session,
         commands::session_set_scheduled,
         commands::session_messages,
+        commands::session_message_page,
+        commands::session_find_messages,
         commands::session_interrupt_context,
         commands::session_media_root,
         commands::session_resolve_relative_media,

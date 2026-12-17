@@ -46,6 +46,7 @@ import {
 
 export type JournalIo = {
   isTauri: () => boolean;
+  sessionMessagePage?: typeof api.sessionMessagePage;
   sessionMessages: (
     id: string,
     opts: { reconcile: boolean },
@@ -84,6 +85,10 @@ export { SESSION_JOURNAL_LOAD_TIMEOUT_MS };
 const defaultIo: JournalIo = {
   isTauri: () => api.isTauri(),
   sessionMessages: (id, opts) => api.sessionMessages(id, opts),
+  sessionMessagePage: (id, opts) =>
+    api.isDesktopHost()
+      ? api.sessionMessagePage(id, opts)
+      : api.sessionMessages(id, opts).then((rows) => ({ rows, before: null, after: null })),
   sessionResolveRelativeMedia: (id, rels) =>
     api.sessionResolveRelativeMedia(id, rels),
   pathsClassify: (paths) => api.pathsClassify(paths),
@@ -291,14 +296,19 @@ export async function hydrateSessionJournal(opts: {
   const loadTimeoutMs = opts.loadTimeoutMs ?? SESSION_JOURNAL_LOAD_TIMEOUT_MS;
 
   try {
-    const stored = await withJournalLoadDeadline(
-      io.sessionMessages(sessionId, { reconcile }),
+    const { rows: stored, before } = await withJournalLoadDeadline<{
+      rows: StoredJournalMessage[]; before: api.JournalCursor | null;
+    }>(
+      io.sessionMessagePage
+        ? io.sessionMessagePage(sessionId, { reconcile })
+        : io.sessionMessages(sessionId, { reconcile }).then((rows) => ({ rows, before: null })),
       loadTimeoutMs,
     );
     if (!opts.stillThisOpen()) {
       // First open: keep cache warm. Deferred reconcile: just drop.
       if (!reconcile) {
         try {
+          store.setHistoryCursor(sessionId, before);
           const mappedEarly = mapStoredMessagesToChat(stored);
           store.cacheSession(
             sessionId,
@@ -318,9 +328,21 @@ export async function hydrateSessionJournal(opts: {
       };
     }
 
+    // A live session can have grown past the page boundary since its last
+    // hydrate. Preserve the earliest cached anchor when the pages overlap.
+    const cached = store.getCached(sessionId);
+    const first = cached?.[0];
+    const overlaps = before && first && cached?.some((m) => m.id === before.id);
+    store.setHistoryCursor(sessionId, overlaps && first.id !== before.id
+      ? store.historyCursor(sessionId)
+      : before);
+    // A background session may have advanced by more than a page. A
+    // disconnected stale page cannot be appended after the new disk tail.
+    const disjoint = before && cached?.length && !overlaps &&
+      !cached.some((m) => m.streaming || stored.some((row) => row.id === m.id));
     const chosen = projectJournalToChat({
       stored,
-      cached: store.getCached(sessionId),
+      cached: disjoint ? undefined : cached,
       liveState: opts.liveState,
     });
 
@@ -412,4 +434,11 @@ export async function hydrateSessionJournal(opts: {
       usage: restoreContextUsageForSession(sessionId, cached),
     };
   }
+}
+
+/** Actions using absolute prompt indices must never operate on a page-relative index. */
+export async function journalForPromptIndices(id: string, messages: ChatMessage[]) {
+  if (!sessionTranscriptStore.historyCursor(id)) return messages;
+  const full = await api.sessionMessages(id, { reconcile: false }).catch(() => []);
+  return mapStoredMessagesToChat(full);
 }
