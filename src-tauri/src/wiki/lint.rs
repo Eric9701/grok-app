@@ -96,21 +96,26 @@ fn collect_dirs(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), S
 
 pub fn list_pages(project: &Path) -> Result<Vec<String>, String> {
     let root = require_project(project)?;
-    let wiki = root.join("wiki");
-    let mut pages = Vec::new();
-    if wiki.is_dir() {
-        collect(&wiki, &wiki, &mut pages)?;
-    }
+    let pages = relative_pages(&root.join("wiki"))?;
     Ok(pages.into_iter().map(|rel| format!("wiki/{rel}")).collect())
+}
+
+fn relative_pages(wiki: &Path) -> Result<Vec<String>, String> {
+    let mut pages = Vec::new();
+    if wiki.is_dir() && !is_link(wiki) {
+        visit_pages(wiki, wiki, &mut |rel, _| {
+            pages.push(rel);
+            Ok(())
+        })?;
+        pages.sort();
+    }
+    Ok(pages)
 }
 
 pub fn lint(project: &Path) -> Result<WikiLint, String> {
     let root = require_project(project)?;
     let wiki = root.join("wiki");
-    let mut pages = Vec::new();
-    if wiki.is_dir() {
-        collect(&wiki, &wiki, &mut pages)?;
-    }
+    let pages = relative_pages(&wiki)?;
     let by_rel: BTreeMap<String, ()> = pages.iter().map(|p| (p.clone(), ())).collect();
     let mut inbound: BTreeSet<String> = BTreeSet::new();
     let mut broken = Vec::new();
@@ -267,23 +272,24 @@ fn collect_files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), S
     Ok(())
 }
 
-fn collect(dir: &Path, wiki: &Path, out: &mut Vec<String>) -> Result<(), String> {
+pub(super) fn visit_pages(
+    dir: &Path,
+    wiki: &Path,
+    visit: &mut impl FnMut(String, &fs::DirEntry) -> Result<(), String>,
+) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("wiki_io:{e}"))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("wiki_io:{e}"))?;
         let path = entry.path();
-        if path
-            .symlink_metadata()
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false)
-        {
+        let kind = entry.file_type().map_err(|e| format!("wiki_io:{e}"))?;
+        if kind.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        if path.is_dir() {
-            collect(&path, wiki, out)?;
+        if kind.is_dir() {
+            visit_pages(&path, wiki, visit)?;
             continue;
         }
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        if !kind.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
             continue;
         }
         let rel = path
@@ -291,16 +297,12 @@ fn collect(dir: &Path, wiki: &Path, out: &mut Vec<String>) -> Result<(), String>
             .map_err(|_| "wiki_path".to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        if rel.split('/').any(|s| s.starts_with('.')) {
-            continue;
-        }
-        out.push(rel);
+        visit(rel, &entry)?;
     }
-    out.sort();
     Ok(())
 }
 
-fn wikilinks(text: &str) -> Vec<String> {
+pub(super) fn wikilinks(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -364,8 +366,14 @@ mod tests {
         let report = lint(&dir).unwrap();
         assert!(report.duplicates.iter().any(|item| item.paths.len() == 2));
         assert!(report.stale.iter().any(|path| path.ends_with("a.md")));
-        assert!(report.missing_projects.iter().any(|path| path.ends_with("a.md")));
-        assert!(!report.missing_projects.iter().any(|path| path.ends_with("b.md")));
+        assert!(report
+            .missing_projects
+            .iter()
+            .any(|path| path.ends_with("a.md")));
+        assert!(!report
+            .missing_projects
+            .iter()
+            .any(|path| path.ends_with("b.md")));
         let _ = fs::remove_dir_all(&dir);
     }
 }

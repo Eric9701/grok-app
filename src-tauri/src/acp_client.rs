@@ -490,6 +490,8 @@ pub struct AcpClient {
     pending: ParkingMutex<HashMap<u64, Pending>>,
     event_tx: mpsc::UnboundedSender<(Option<String>, AcpEvent)>,
     agent_session_id: ParkingMutex<Option<String>>,
+    // Runtimes that hide ids from disk still need a per-chat routing key.
+    hidden_bindings: ParkingMutex<HashMap<String, String>>,
     #[allow(dead_code)]
     cli_path: PathBuf,
     cwd: PathBuf,
@@ -527,6 +529,9 @@ pub struct AcpClient {
     route_provider_id: String,
     /// Agent `initialize` advertisement for rewind RPCs.
     /// `None` = unknown (try RPC); `Some(false)` = skip; `Some(true)` = call.
+    launch_controls: Option<LaunchControls>,
+    controls_supported: AtomicBool,
+    effective_controls: ParkingMutex<Option<EffectiveTokenControls>>,
     rewind_supported: ParkingMutex<Option<bool>>,
     /// OpenSSH alias this process was spawned with. Remote cwd is not local.
     ssh_alias: Option<String>,
@@ -634,6 +639,9 @@ impl Default for SpawnOptions {
 }
 
 mod spawn_flags;
+mod token_controls;
+pub use token_controls::{EffectiveTokenControls, TokenControls};
+use token_controls::LaunchControls;
 use spawn_flags::apply_grok_build_proxy_env;
 pub use spawn_flags::*;
 
@@ -1165,6 +1173,14 @@ impl AcpClient {
             leader_spawn_flag(use_leader)
         };
         cmd.arg(leader_flag);
+        let launch_controls = (local_native_spawn && !empty_mcp_servers).then(|| LaunchControls {
+            dedicated: leader_flag == "--no-leader",
+            settings: settings.token_controls.normalized(),
+            max_turns: max_turns.as_ref().map(|mt| mt.turns),
+        });
+        if let Some(launch) = launch_controls.filter(|c| c.dedicated) {
+            launch.settings.apply_env(&mut cmd);
+        }
         // Agent option: `--agent-profile <PATH>` (before `stdio`). Path only —
         // does not rewrite app agent-home or shared ~/.grok. Skip on SSH — the
         // path is local and would not exist on the host.
@@ -1409,6 +1425,7 @@ impl AcpClient {
             pending: ParkingMutex::new(HashMap::new()),
             event_tx: event_tx.clone(),
             agent_session_id: ParkingMutex::new(None),
+            hidden_bindings: ParkingMutex::new(HashMap::new()),
             cli_path,
             cwd,
             stopped: AtomicBool::new(false),
@@ -1423,6 +1440,9 @@ impl AcpClient {
             sandbox_profile: ParkingMutex::new(sandbox.map(|sb| sb.profile.clone())),
             custom_route,
             route_provider_id,
+            launch_controls,
+            controls_supported: AtomicBool::new(false),
+            effective_controls: ParkingMutex::new(None),
             rewind_supported: ParkingMutex::new(None),
             ssh_alias: ssh_alias.clone(),
             wsl_active: wsl_launch.is_some(),
@@ -1515,6 +1535,7 @@ impl AcpClient {
             pending: ParkingMutex::new(HashMap::new()),
             event_tx,
             agent_session_id: ParkingMutex::new(None),
+            hidden_bindings: ParkingMutex::new(HashMap::new()),
             cli_path: PathBuf::from(format!("tcp://{addr}")),
             cwd,
             stopped: AtomicBool::new(false),
@@ -1531,6 +1552,9 @@ impl AcpClient {
             // Remote ACP: treat as official-class for reuse (no local auth strip).
             custom_route: false,
             route_provider_id: crate::providers::SESSION_PROVIDER_OFFICIAL.to_string(),
+            launch_controls: None,
+            controls_supported: AtomicBool::new(false),
+            effective_controls: ParkingMutex::new(None),
             rewind_supported: ParkingMutex::new(None),
             ssh_alias: None,
             wsl_active: false,
@@ -1580,6 +1604,7 @@ impl AcpClient {
             pending: ParkingMutex::new(HashMap::new()),
             event_tx: event_tx.clone(),
             agent_session_id: ParkingMutex::new(None),
+            hidden_bindings: ParkingMutex::new(HashMap::new()),
             cli_path,
             cwd,
             stopped: AtomicBool::new(false),
@@ -1594,6 +1619,9 @@ impl AcpClient {
             sandbox_profile: ParkingMutex::new(None),
             custom_route: false,
             route_provider_id: crate::providers::SESSION_PROVIDER_OFFICIAL.to_string(),
+            launch_controls: None,
+            controls_supported: AtomicBool::new(false),
+            effective_controls: ParkingMutex::new(None),
             rewind_supported: ParkingMutex::new(None),
             ssh_alias: None,
             wsl_active: false,
@@ -1633,6 +1661,22 @@ impl AcpClient {
     /// True when this process was started on an SSH remote host.
     pub fn is_ssh_session(&self) -> bool {
         self.ssh_alias.is_some()
+    }
+
+    pub(crate) fn bind_chat(&self, app: &str, agent: &str) {
+        if self.hides_agent_session_meta {
+            self.hidden_bindings.lock().insert(app.to_owned(), agent.to_owned());
+        } else {
+            crate::store::agent_usage_index::record_controls(app, agent, self.effective_token_controls());
+        }
+    }
+
+    pub(crate) fn forget_hidden_binding(&self, app: &str) {
+        self.hidden_bindings.lock().remove(app);
+    }
+
+    pub(crate) fn hidden_binding(&self, app: &str) -> Option<String> {
+        self.hidden_bindings.lock().get(app).cloned()
     }
 
     pub fn hides_agent_session_meta(&self) -> bool {
@@ -1945,12 +1989,7 @@ impl AcpClient {
                     // UI signal only — do NOT immediately Ok-complete session/prompt.
                     // Official path may still send a JSON-RPC *error* for the same id
                     // shortly after prompt_complete; completing early swallows that error.
-                    let stop = msg
-                        .pointer("/params/stopReason")
-                        .or_else(|| msg.pointer("/params/stop_reason"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("end_turn")
-                        .to_string();
+                    let stop = prompt_stop_reason(&msg["params"]);
                     // The notification envelope carries the owning sessionId —
                     // with concurrent turns on one process the fallback must
                     // only free that session's pending prompt.
@@ -2506,10 +2545,22 @@ impl AcpClient {
             .await
     }
 
+    pub(crate) fn token_controls_match(
+        &self,
+        settings: &crate::store::AppSettings,
+        turns: Option<u32>,
+    ) -> bool {
+        self.launch_controls.is_some_and(|c| c.matches(settings, turns))
+    }
+
+    pub(crate) fn effective_token_controls(&self) -> Option<EffectiveTokenControls> {
+        self.effective_controls.lock().clone()
+    }
+
     async fn request_timeout(
         &self,
         method: &str,
-        params: Value,
+        mut params: Value,
         timeout_secs: u64,
     ) -> Result<Value, String> {
         if !self.reader_alive.load(Ordering::SeqCst) {
@@ -2520,6 +2571,15 @@ impl AcpClient {
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
+        let opening = matches!(
+            method,
+            "session/new" | "session/load" | "session/fork" | "_x.ai/session/fork"
+        );
+        if opening && self.controls_supported.load(Ordering::Acquire) {
+            if let Some(launch) = self.launch_controls {
+                launch.attach(&mut params);
+            }
+        }
         // `session/load` must name its session. A pending load with no id
         // would suppress every chat's workflow follow-up.
         let session_id = session_id_for_pending(method, &params);
@@ -2545,6 +2605,9 @@ impl AcpClient {
         match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), rx).await {
             Ok(Ok(r)) => match r {
                 Ok(v) => {
+                    if opening && self.controls_supported.load(Ordering::Acquire) {
+                        *self.effective_controls.lock() = EffectiveTokenControls::read(&v);
+                    }
                     info!("acp ← {method} id={id} ok");
                     Ok(v)
                 }
@@ -2716,6 +2779,7 @@ impl AcpClient {
             pending: ParkingMutex::new(HashMap::new()),
             event_tx,
             agent_session_id: ParkingMutex::new(None),
+            hidden_bindings: ParkingMutex::new(HashMap::new()),
             cli_path: PathBuf::from("test-stub"),
             cwd: PathBuf::from("."),
             stopped: AtomicBool::new(false),
@@ -2730,6 +2794,9 @@ impl AcpClient {
             sandbox_profile: ParkingMutex::new(None),
             custom_route: false,
             route_provider_id: crate::providers::SESSION_PROVIDER_OFFICIAL.to_string(),
+            launch_controls: None,
+            controls_supported: AtomicBool::new(false),
+            effective_controls: ParkingMutex::new(None),
             rewind_supported: ParkingMutex::new(None),
             ssh_alias: None,
             wsl_active: false,
@@ -2813,6 +2880,10 @@ impl AcpClient {
             initialize_advertises_rewind(&init),
         );
         *self.rewind_supported.lock() = initialize_advertises_rewind(&init);
+        let supported = client == InitializeClient::AtlasDesktop
+            && init.pointer("/agentCapabilities/_meta/atlasTokenControls")
+                .and_then(Value::as_u64) == Some(1);
+        self.controls_supported.store(supported, Ordering::Release);
 
         // Cursor Agent's ACP server rejects Atlas `cached_token`. It accepts
         // `cursor_login` and, when the CLI is already signed in, returns
@@ -3198,6 +3269,32 @@ impl AcpClient {
         {
             Ok(result) => {
                 if let Some(sid) = parse_fork_session_id(&result, source_session_id) {
+                    // Atlas' extension copies the saved session without starting
+                    // its actor. Attach to the copy, never to the source.
+                    if self.controls_supported.load(Ordering::Acquire) {
+                        let loaded = self.request_timeout(
+                            "session/load",
+                            json!({
+                                "sessionId": sid,
+                                "cwd": cwd,
+                                "mcpServers": mcp_servers.clone(),
+                                "_meta": { "noReplay": session_load_no_replay() }
+                            }),
+                            HANDSHAKE_TIMEOUT_SECS,
+                        ).await;
+                        match loaded {
+                            Ok(response) => {
+                                let model = response.pointer("/models/currentModelId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                return Some((sid, model));
+                            }
+                            Err(e) => {
+                                warn!("acp fork copy could not be attached: {e}");
+                                return None;
+                            }
+                        }
+                    }
                     info!("acp _x.ai/session/fork ok newSessionId={sid}");
                     let model_id = result
                         .pointer("/models/currentModelId")
@@ -3443,12 +3540,7 @@ impl AcpClient {
             .await
             .map_err(|e| classify_rpc_error(&e))?;
 
-        let stop = result
-            .get("stopReason")
-            .or_else(|| result.get("stop_reason"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("end_turn")
-            .to_string();
+        let stop = prompt_stop_reason(&result);
 
         enqueue_prompt_complete(&self.event_tx, sid, stop.clone(), turn_id).await;
         Ok(stop)
@@ -3818,6 +3910,20 @@ impl InitializeClient {
             _ => Self::Generic,
         }
     }
+}
+
+fn prompt_stop_reason(payload: &Value) -> String {
+    let category = payload.pointer("/_meta/cancellationCategory")
+        .or_else(|| payload.get("cancellationCategory"))
+        .and_then(Value::as_str);
+    if category == Some("max_turns_reached") {
+        return "max_turns_reached".into();
+    }
+    payload.get("stopReason")
+        .or_else(|| payload.get("stop_reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("end_turn")
+        .to_owned()
 }
 
 pub fn wire_initialize_params(client: InitializeClient) -> Value {
@@ -7216,6 +7322,16 @@ mod system_prompt_override_spawn_tests {
 
 #[cfg(test)]
 mod max_turns_spawn_tests {
+    #[test]
+    fn token_limit_preserved_in_response_and_notification() {
+        for result in [
+            serde_json::json!({"stopReason":"cancelled","_meta":{"cancellationCategory":"max_turns_reached"}}),
+            serde_json::json!({"stopReason":"cancelled","cancellationCategory":"max_turns_reached"}),
+        ] {
+            assert_eq!(super::prompt_stop_reason(&result), "max_turns_reached");
+        }
+        assert_eq!(super::prompt_stop_reason(&serde_json::json!({"stopReason":"cancelled"})), "cancelled");
+    }
     use super::*;
 
     #[test]

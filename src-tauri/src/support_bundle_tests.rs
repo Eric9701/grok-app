@@ -304,6 +304,31 @@ fn read_capped_text_lossy_when_tail_has_no_newline() {
 }
 
 #[test]
+fn generation_totals_count_reconnects_once_and_keep_gaps_visible() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    for (id, calls, input) in [("first", 17, 419550), ("last", 37, 1734590)] {
+        fs::create_dir_all(dir.join(id)).unwrap();
+        let summary = serde_json::json!({"schemaVersion":1,"incomplete":true,"droppedEvents":0,
+            "totals":{"attempts":calls,"logicalCalls":calls,"inputTotal":input,"outputTotal":1,
+            "cacheRead":0,"missingInput":2,"missingOutput":2,"failed":2}});
+        fs::write(
+            dir.join(id).join("inference_summary.json"),
+            summary.to_string(),
+        )
+        .unwrap();
+    }
+    let history = serde_json::json!({"history":{"truncated":false,"bindings":[
+        {"agentSessionId":"first"},{"agentSessionId":null},{"agentSessionId":"first"},
+        {"agentSessionId":"missing"},{"agentSessionId":"last"}]}});
+    let summary = session_inference_summary(&history, |id| Some(dir.join(id)));
+    assert_eq!(summary["totals"]["attempts"], 54);
+    assert_eq!(summary["totals"]["inputTotal"], 2154140);
+    assert_eq!(summary["generations"].as_array().unwrap().len(), 3);
+    assert_eq!(summary["incomplete"], true);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn events_summary_counts_turns_errors_and_long_tool_gaps() {
     let dir = std::env::temp_dir().join(format!(
         "grok-app-evt-sum-{}-{}",
@@ -320,14 +345,19 @@ fn events_summary_counts_turns_errors_and_long_tool_gaps() {
 {"type":"tool_started","tool_call_id":"c2","tool_name":"read_file","ts":"2026-12-13T17:02:21Z"}
 {"type":"tool_completed","tool_call_id":"c2","ts":"2026-12-13T17:02:30Z"}
 {"type":"turn_completed","stop_reason":"end_turn","ts":"2026-12-13T17:02:31Z"}
+{"type":"turn_started"}
+{"type":"tool_completed","outcome":"error"}
+{"type":"turn_ended","outcome":"completed"}
 {"type":"error","message":"boom","ts":"2026-12-13T17:03:00Z"}
 "#,
     )
     .unwrap();
     let summary = summarize_events_jsonl(&path);
     let value: serde_json::Value = serde_json::from_str(&summary).expect(&summary);
-    assert_eq!(value["turnStarted"], 1, "{summary}");
-    assert_eq!(value["turnCompleted"], 1, "{summary}");
+    assert_eq!(value["turnStarted"], 2, "{summary}");
+    assert_eq!(value["toolFailures"], 1);
+    assert_eq!(value["stopReasons"]["completed"], 1);
+    assert_eq!(value["turnCompleted"], 2, "{summary}");
     assert_eq!(value["errors"], 1, "{summary}");
     assert_eq!(value["stopReasons"]["end_turn"], 1, "{summary}");
     let gaps = value["longToolGaps"].as_array().expect("gaps");

@@ -1157,6 +1157,13 @@ impl SessionManager {
         // Grok Build's session/load restores the old model and reasoning effort,
         // overriding this process's fresh spawn flags. On a real effort change,
         // force session/new; the existing journal bootstrap preserves continuity.
+        // A first preference save can differ from the old stored default even
+        // when the running agent already has that exact effort.
+        let effort_changed = effort_changed && !session_id.and_then(|id| {
+            self.with_session_mut(id, |s| {
+                s.acp.is_some() && s.effort.as_deref() == Some(effort.as_str())
+            })
+        }).unwrap_or(false);
         if effort_changed {
             if let Some(sid) = session_id {
                 store::clear_session_agent_session_id(sid)?;

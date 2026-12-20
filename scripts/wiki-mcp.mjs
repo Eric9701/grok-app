@@ -63,8 +63,11 @@ const TOOLS = [
     name: "wiki_list",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     description:
-      "List pages in the agent-default personal knowledge base. Read only. Does not accept a filesystem path.",
-    inputSchema: { type: "object", properties: {} },
+      "List pages in the agent-default personal knowledge base. Pass nextOffset as offset until null. Read only.",
+    inputSchema: { type: "object", properties: {
+      offset: { type: "integer", minimum: 0 },
+      limit: { type: "integer", minimum: 1, maximum: 400 },
+    } },
   },
   {
     name: "wiki_search",
@@ -111,7 +114,10 @@ function searchPath(args) {
 
 async function runTool(name, args) {
   if (name === "wiki_list") {
-    return JSON.stringify(await call("/v1/wiki/list"));
+    const q = new URLSearchParams();
+    if (args?.offset != null) q.set("offset", String(args.offset));
+    if (args?.limit != null) q.set("limit", String(args.limit));
+    return JSON.stringify(await call("/v1/wiki/list" + (q.size ? "?" + q : "")));
   }
   if (name === "wiki_search") {
     const query = String(args?.query ?? "").trim();

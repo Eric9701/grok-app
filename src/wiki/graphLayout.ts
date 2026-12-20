@@ -40,7 +40,7 @@ export function computeWikiGraphLayout(
 
   switch (mode) {
     case "force":
-      return computeForceLayout(model, options?.layoutCap ?? 400);
+      return computeForceLayout(model, options?.layoutCap ?? Infinity);
     case "radial":
       return computeRadialLayout(model);
     case "cluster":
@@ -97,7 +97,7 @@ function computeForceLayout(model: WikiGraph, layoutCap: number): Map<string, Po
   if (sortedLinked.length <= layoutCap) {
     try {
       forceAtlas2.assign(graph, {
-        iterations: sortedLinked.length > 180 ? 180 : 260,
+        iterations: sortedLinked.length > 500 ? 80 : sortedLinked.length > 180 ? 180 : 260,
         settings: {
           linLogMode: true,
           gravity: 0.9,

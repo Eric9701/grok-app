@@ -282,6 +282,7 @@ impl SessionManager {
             && !had_body
             && mode != "ask"
             && !s.provider_retry_aborted
+            && stop_reason != "max_turns_reached"
             && stop_reason != "cancelled"
             && stop_reason != "stop";
         if empty {
@@ -550,7 +551,7 @@ impl SessionManager {
         let content = format!("turn_cancelled|{reason}");
         // Neutral chips: user stop + generic mid-run cancel. Infra / permission
         // hard ends stay is_error so history can highlight them if needed.
-        let is_error = !matches!(reason, "user_stop" | "cancelled");
+        let is_error = !matches!(reason, "user_stop" | "cancelled" | "max_turns_reached");
         s.meta.updated_at = chrono::Utc::now();
         let message = ChatMessageStored {
             id: mid.clone(),
@@ -1562,6 +1563,7 @@ pub(crate) fn infer_hard_end_reason_from_stop(
 ) -> Option<String> {
     let r = stop_reason.trim().to_ascii_lowercase();
     match r.as_str() {
+        "max_turns_reached" => Some("max_turns_reached".into()),
         "cancelled" | "canceled" | "stop" => {
             if permission_hint(app_session_id) {
                 Some("permission_denied".into())
@@ -1626,6 +1628,14 @@ mod hard_end_tests {
         assert_eq!(normalize_hard_end_reason("user_stop"), "user_stop");
         assert_eq!(normalize_hard_end_reason("host_exit"), "host_exit");
         assert_eq!(normalize_hard_end_reason(""), "cancelled");
+    }
+
+    #[test]
+    fn token_limit_has_priority_over_prior_permission_hint() {
+        assert_eq!(
+            infer_hard_end_reason_from_stop("max_turns_reached", "s", |_| true).as_deref(),
+            Some("max_turns_reached")
+        );
     }
 
     #[test]

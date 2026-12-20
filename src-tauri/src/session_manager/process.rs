@@ -884,6 +884,25 @@ impl SessionManager {
         bg.get_mut(app_session_id).map(f)
     }
 
+    // Never use the process-wide "most recent" id. One ACP can serve multiple chats.
+    pub(super) fn binding_for_prompt(s: &LiveSession) -> Option<String> {
+        let acp = s.acp.as_ref()?;
+        if acp.hides_agent_session_meta() {
+            acp.hidden_binding(&s.app_session_id)
+        } else {
+            s.meta.agent_session_id.clone()
+        }.filter(|id| !id.trim().is_empty())
+    }
+
+    /// Only show values acknowledged by the current live agent.
+    pub(crate) fn active_token_controls(&self) -> Option<crate::acp_client::EffectiveTokenControls> {
+        let acp = self.inner.lock().as_ref()?.acp.clone()?;
+        if !acp.is_alive() {
+            return None;
+        }
+        acp.effective_token_controls()
+    }
+
     /// True when `app_session_id` currently owns the live focus slot.
     pub(super) fn is_live_session(&self, app_session_id: &str) -> bool {
         self.inner

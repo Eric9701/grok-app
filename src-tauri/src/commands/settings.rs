@@ -1,4 +1,11 @@
 #[tauri::command]
+pub fn active_token_controls(
+    mgr: State<'_, Arc<SessionManager>>,
+) -> Option<crate::acp_client::EffectiveTokenControls> {
+    mgr.active_token_controls()
+}
+
+#[tauri::command]
 pub async fn settings_get() -> Result<AppSettings, String> {
     let mut settings = store::load_settings_async().await;
     settings.wiki_libraries =
@@ -20,6 +27,7 @@ pub async fn settings_set(
 ) -> Result<AppSettings, String> {
     let prev = store::load_settings_async().await;
     let mut settings = settings;
+    settings.token_controls = settings.token_controls.normalized();
     settings.atlas_cloud_site_url =
         crate::store::effective_atlas_cloud_site_url(&settings.atlas_cloud_site_url);
     settings.composer_editor =
@@ -330,6 +338,7 @@ pub async fn settings_set(
         || agent_profile_flip
         || agents_json_flip
         || max_turns_flip
+        || prev.token_controls != settings.token_controls
         || bg_wait_flip
         || sandbox_flip
         || compaction_flip

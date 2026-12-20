@@ -406,6 +406,15 @@ export const GENERAL_ENTRIES: readonly SettingsEntry[] = [
     keywords: ["max turns", "turns", "最大轮数", "最大輪數", "轮数上限", "輪數上限"],
   },
   {
+    id: "general.tokenControls",
+    section: "general",
+    tab: "agent",
+    anchorId: "settings-anchor-tokenControls",
+    labelKey: "settings.tokenControls",
+    descKeys: ["settings.tokenHint", "settings.skipSummary", "settings.skipTitle", "settings.compactPercent", "settings.mcpBytes"],
+    keywords: ["token", "summary", "title", "MCP", "context", "压缩", "摘要", "标题", "节流"],
+  },
+  {
     id: "general.backgroundWaitPolicy",
     section: "general",
     tab: "agent",

@@ -6,6 +6,7 @@ mod complete;
 mod export_issue;
 mod frontmatter;
 mod gate;
+mod index;
 mod ingest;
 mod lint;
 pub(crate) mod mcp;
@@ -76,10 +77,30 @@ pub fn wiki_remove_page(project: String, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn wiki_list(project: String) -> Result<Vec<String>, String> {
-    let root = PathBuf::from(&project);
-    scaffold::ensure_root_guides(root.as_path())?;
-    lint::list_pages(root.as_path())
+pub async fn wiki_list(project: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(&project);
+        scaffold::ensure_root_guides(root.as_path())?;
+        lint::list_pages(root.as_path())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn wiki_graph_pages(project: String) -> Result<Vec<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || index::graph(std::path::Path::new(&project)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn wiki_graph_matches(project: String, query: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        index::graph_matches(std::path::Path::new(&project), &query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -101,7 +122,10 @@ pub fn wiki_scaffold(parent: String, name: String, template: String) -> Result<S
 #[tauri::command]
 pub fn wiki_init(project: String, template: String) -> Result<String, String> {
     scaffold::init_existing(PathBuf::from(project).as_path(), &template)
-        .map(|path| path::user_path(&path))
+        .map(|path| {
+            index::invalidate(&path);
+            path::user_path(&path)
+        })
 }
 
 #[tauri::command]
@@ -124,12 +148,14 @@ pub fn wiki_remove_raw(project: String, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn wiki_lint(project: String) -> Result<WikiLint, String> {
-    lint::lint(PathBuf::from(project).as_path())
+pub async fn wiki_lint(project: String) -> Result<WikiLint, String> {
+    tauri::async_runtime::spawn_blocking(move || lint::lint(PathBuf::from(project).as_path()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn wiki_search(
+pub async fn wiki_search(
     project: String,
     query: String,
     limit: Option<u32>,
@@ -137,16 +163,20 @@ pub fn wiki_search(
     page_type: Option<String>,
     include_stale: Option<bool>,
 ) -> Result<Vec<WikiHit>, String> {
-    search::search(
-        PathBuf::from(project).as_path(),
-        search::WikiQuery {
-            text: &query,
-            limit: limit.unwrap_or(8) as usize,
-            cwd: cwd.as_deref(),
-            page_type: page_type.as_deref(),
-            include_stale: include_stale.unwrap_or(false),
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        search::search(
+            PathBuf::from(project).as_path(),
+            search::WikiQuery {
+                text: &query,
+                limit: limit.unwrap_or(8) as usize,
+                cwd: cwd.as_deref(),
+                page_type: page_type.as_deref(),
+                include_stale: include_stale.unwrap_or(false),
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub(crate) struct DefaultLibrary {
@@ -172,19 +202,24 @@ pub(crate) fn agent_default_dir() -> Result<DefaultLibrary, String> {
     })
 }
 
-pub(crate) fn list_page_meta(project: &std::path::Path) -> Result<Vec<WikiPageMeta>, String> {
+pub(crate) fn list_page_meta(
+    project: &std::path::Path,
+    offset: usize,
+    limit: usize,
+) -> Result<(Vec<WikiPageMeta>, usize), String> {
+    if let Ok(result) = index::list(project, offset, limit) {
+        return Ok(result);
+    }
     let pages = lint::list_pages(project)?;
+    let count = pages.len();
     let mut out = Vec::new();
-    for page in pages {
-        if out.len() >= 400 {
-            break;
-        }
+    for page in pages.into_iter().skip(offset).take(limit) {
         let content = gate::read(project, &page)
             .map(|text| text.content)
             .unwrap_or_default();
         out.push(frontmatter::meta_for(&page, &content));
     }
-    Ok(out)
+    Ok((out, count))
 }
 
 pub(crate) fn read_wiki_only(project: &std::path::Path, rel: &str) -> Result<WikiText, String> {

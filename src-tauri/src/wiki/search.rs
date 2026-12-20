@@ -1,4 +1,4 @@
-//! Keyword search over `wiki/*.md`. No vector index.
+//! Indexed search with a file-scan fallback for unavailable caches.
 
 use std::fs;
 use std::path::Path;
@@ -37,6 +37,10 @@ pub struct WikiQuery<'a> {
 }
 
 pub fn search(project: &Path, query: WikiQuery<'_>) -> Result<Vec<WikiHit>, String> {
+    super::index::search(project, &query).or_else(|_| scan(project, query))
+}
+
+fn scan(project: &Path, query: WikiQuery<'_>) -> Result<Vec<WikiHit>, String> {
     let root = require_project(project)?;
     let tokens = tokenize(query.text);
     if tokens.is_empty() {
@@ -119,7 +123,7 @@ pub fn search(project: &Path, query: WikiQuery<'_>) -> Result<Vec<WikiHit>, Stri
     Ok(hits)
 }
 
-fn type_matches(want: Option<&str>, page_type: &str, rel: &str) -> bool {
+pub(super) fn type_matches(want: Option<&str>, page_type: &str, rel: &str) -> bool {
     let Some(want) = want else {
         return true;
     };
@@ -166,7 +170,7 @@ fn collect_pages(dir: &Path, wiki: &Path, out: &mut Vec<String>) -> Result<(), S
     Ok(())
 }
 
-fn snippet(content: &str, at: usize) -> String {
+pub(super) fn snippet(content: &str, at: usize) -> String {
     let start = at.saturating_sub(40);
     let end = (at + 120).min(content.len());
     let mut start = floor_char(content, start);
@@ -177,7 +181,7 @@ fn snippet(content: &str, at: usize) -> String {
     content[start..end].replace('\n', " ")
 }
 
-fn floor_char(text: &str, mut i: usize) -> usize {
+pub(super) fn floor_char(text: &str, mut i: usize) -> usize {
     if i >= text.len() {
         return text.len();
     }
@@ -225,7 +229,7 @@ pub fn tokenize(query: &str) -> Vec<String> {
     out
 }
 
-fn is_cjk(ch: char) -> bool {
+pub(super) fn is_cjk(ch: char) -> bool {
     matches!(ch,
         '\u{4E00}'..='\u{9FFF}'
             | '\u{3400}'..='\u{4DBF}'
@@ -251,6 +255,190 @@ mod tests {
             page_type: None,
             include_stale,
         }
+    }
+
+    #[test]
+    fn index_pages_cross_batch_links_deep_text_and_updates() {
+        use super::super::{gate, index};
+        let dir = scratch();
+        for i in 0..401 {
+            fs::write(
+                dir.join(format!("wiki/pitfalls/{i:03}.md")),
+                format!("# Page {i}\n[[000]]"),
+            )
+            .unwrap();
+        }
+        let path = "wiki/pitfalls/400.md";
+        let update = |content: String| {
+            gate::write_pages(
+                &dir,
+                &[gate::WikiPageInput {
+                    path: path.into(),
+                    content,
+                }],
+                true,
+            )
+            .unwrap();
+        };
+        update(format!(
+            "---\ntitle: 设备\ntype: concept\nrelated: [001]\n---\n{}\n## 维护\n专用水泵 [[000]]",
+            "资料".repeat(3000)
+        ));
+        let (pages, count) = index::list(&dir, 400, 400).unwrap();
+        assert_eq!(count, 401);
+        assert_eq!(pages[0].path, path);
+        let graph = index::graph(&dir).unwrap();
+        assert_eq!(graph.len(), 401);
+        assert_eq!(graph[400]["links"], serde_json::json!(["000", "001"]));
+        assert_eq!(index::graph_matches(&dir, "专用水泵").unwrap(), [path]);
+        let result = index::search(&dir, &query("专用水泵", None, false)).unwrap();
+        assert_eq!(result.len(), 1);
+        assert!(result[0].snippet.contains("专用水泵"));
+        update("# New name\ncompressor".into());
+        assert!(index::search(&dir, &query("专用水泵", None, false))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            index::search(&dir, &query("compressor", None, false))
+                .unwrap()
+                .len(),
+            1
+        );
+        fs::rename(dir.join(path), dir.join("wiki/new.md")).unwrap();
+        index::invalidate(&dir.canonicalize().unwrap());
+        assert_eq!(
+            index::search(&dir, &query("compressor", None, false)).unwrap()[0].path,
+            "wiki/new.md"
+        );
+        gate::remove_page(&dir, "wiki/new.md").unwrap();
+        assert!(index::search(&dir, &query("compressor", None, false))
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compare_top_ten_on_ambiguous_titles() {
+        use super::super::index;
+        let dir = scratch();
+        let queries = [
+            "认证失败",
+            "模型路由",
+            "任务编排",
+            "增量索引",
+            "服务发现",
+            "缓存失效",
+            "worker timeout",
+            "session replay",
+            "token refresh",
+            "retry policy",
+        ];
+        for (i, term) in queries.iter().enumerate() {
+            for j in 0..12 {
+                fs::write(
+                    dir.join(format!("wiki/pitfalls/{i}-{j}.md")),
+                    format!("# {term} 案例 {j}\n其他内容"),
+                )
+                .unwrap();
+            }
+            fs::write(
+                dir.join(format!("wiki/pitfalls/target{i}.md")),
+                format!("# {term}\n定义"),
+            )
+            .unwrap();
+        }
+        let mut counts = [0, 0];
+        for (i, term) in queries.iter().enumerate() {
+            let q = || WikiQuery {
+                limit: 10,
+                ..query(term, None, false)
+            };
+            for (engine, hits) in [scan(&dir, q()).unwrap(), index::search(&dir, &q()).unwrap()]
+                .into_iter()
+                .enumerate()
+            {
+                if hits
+                    .iter()
+                    .any(|h| h.path == format!("wiki/pitfalls/target{i}.md"))
+                {
+                    counts[engine] += 1;
+                }
+            }
+        }
+        println!(
+            "exact title recall@10 (of {}): scan={} indexed={}",
+            queries.len(),
+            counts[0],
+            counts[1]
+        );
+        assert_eq!(counts[1], queries.len());
+        assert!(counts[1] > counts[0]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "synthetic disk benchmark, run with --ignored --nocapture"]
+    fn wiki_retrieval_baseline() {
+        use super::super::index;
+        use std::time::Instant;
+        let dir = scratch();
+        let size: usize = std::env::var("WIKI_BENCH_SIZE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000)
+            .max(20);
+        for i in 0..size {
+            fs::write(
+                dir.join(format!("wiki/pitfalls/{i:05}.md")),
+                format!(
+                    "# Token {i} context\n## Deployment\n[[00000]]\n{}\nError code ATLAS{i}",
+                    "部署与调试，运维文档\n".repeat(20)
+                ),
+            )
+            .unwrap();
+        }
+        let start = Instant::now();
+        let pages = index::graph(&dir).unwrap();
+        assert_eq!(pages.len(), size);
+        println!("pages {size} build+graph {:?}", start.elapsed());
+        for indexed in [false, true] {
+            if !indexed && std::env::var_os("WIKI_BENCH_INDEX_ONLY").is_some() {
+                continue;
+            }
+            if indexed {
+                index::invalidate(&dir.canonicalize().unwrap());
+                let start = Instant::now();
+                index::search(&dir, &query("ATLAS9999", None, false)).unwrap();
+                println!("index refresh + query {:?}", start.elapsed());
+            }
+            let mut times = vec![];
+            let mut correct = 0;
+            for i in 0..20 {
+                let target = size - 1 - i;
+                let term = format!("ATLAS{target}");
+                let q = query(&term, None, false);
+                let start = Instant::now();
+                let hits = if indexed {
+                    index::search(&dir, &q)
+                } else {
+                    scan(&dir, q)
+                }
+                .unwrap();
+                times.push(start.elapsed());
+                if hits
+                    .first()
+                    .is_some_and(|h| h.path == format!("wiki/pitfalls/{target:05}.md"))
+                {
+                    correct += 1;
+                }
+            }
+            times.sort();
+            println!(
+                "indexed={indexed} p50={:?} p95={:?} hit@1={correct}/20",
+                times[9], times[18]
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

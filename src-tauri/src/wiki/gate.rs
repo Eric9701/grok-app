@@ -104,6 +104,7 @@ pub fn write_pages(
         let tmp = dest.with_extension("md.wiki-tmp");
         fs::write(&tmp, content.as_bytes()).map_err(|e| format!("wiki_io:{e}"))?;
         fs::rename(&tmp, &dest).map_err(|e| format!("wiki_io:{e}"))?;
+        super::index::invalidate(&root);
         written.push(rel);
     }
     Ok(written)
@@ -115,6 +116,7 @@ pub fn remove_page(project: &Path, rel: &str) -> Result<(), String> {
     let dest = path::resolve_inside(&root, &rel)?;
     if dest.is_file() {
         fs::remove_file(&dest).map_err(|e| format!("wiki_io:{e}"))?;
+        super::index::invalidate(&root);
     }
     Ok(())
 }

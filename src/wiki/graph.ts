@@ -1,5 +1,7 @@
 /** Read-only knowledge graph. Edges come from page text, never from a second model call. */
 
+import type { WikiGraphSummary } from "@/lib/api/wiki";
+
 export type WikiGraphPage = {
   path: string;
   content: string;
@@ -108,35 +110,39 @@ export function wikiGraphEdgeKey(a: string, b: string): string {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
 
-export function buildWikiGraph(pages: WikiGraphPage[]): WikiGraph {
+export function buildWikiGraph(pages: (WikiGraphPage | WikiGraphSummary)[]): WikiGraph {
   const drafts = new Map<string, Draft>();
   for (const page of pages) {
     const path = page.path.trim().replace(/\\/g, "/");
     if (!path.startsWith("wiki/") || !path.endsWith(".md") || AGGREGATE.has(path.toLowerCase())) continue;
-    const frontmatter = frontmatterBlock(page.content);
-    const type = scalar(frontmatter, "type").toLowerCase();
+    const summary = "title" in page ? page : null;
+    const content = "content" in page ? page.content : "";
+    const frontmatter = frontmatterBlock(content);
+    const type = (summary?.pageType ?? scalar(frontmatter, "type")).toLowerCase();
     if (type === "query") continue;
     const id = path.slice("wiki/".length, -".md".length);
     if (!id || drafts.has(id)) continue;
-    const label = pageLabel(frontmatter, page.content, id);
+    const label = summary?.title ?? pageLabel(frontmatter, content, id);
     const folder = id.includes("/") ? id.slice(0, id.indexOf("/")) : "";
-    const excerpt = extractExcerpt(page.content);
-    const bodyPlain = extractPlainSearchText(page.content);
+    const excerpt = summary?.excerpt ?? extractExcerpt(content);
+    const bodyPlain = summary?.excerpt ?? extractPlainSearchText(content);
     drafts.set(id, {
       id,
       path,
       label,
       type: type || "other",
       folder,
-      sources: list(frontmatter, "sources"),
-      links: Array.from(new Set([...wikilinkTargets(page.content), ...relatedStems(frontmatter)])),
+      sources: summary?.sources ?? list(frontmatter, "sources"),
+      links: summary?.links ?? Array.from(new Set([...wikilinkTargets(content), ...relatedStems(frontmatter)])),
       excerpt,
       searchText: `${label}\n${id}\n${folder}\n${type}\n${bodyPlain}`.toLowerCase(),
     });
   }
 
   const stems = new Map<string, string[]>();
+  const foldedIds = new Map<string, string>();
   for (const id of drafts.keys()) {
+    if (!foldedIds.has(id.toLowerCase())) foldedIds.set(id.toLowerCase(), id);
     const stem = id.split("/").pop()?.toLowerCase() ?? "";
     const listForStem = stems.get(stem) ?? [];
     listForStem.push(id);
@@ -151,7 +157,7 @@ export function buildWikiGraph(pages: WikiGraphPage[]): WikiGraph {
   }
   for (const draft of drafts.values()) {
     for (const raw of draft.links) {
-      const target = resolveTarget(raw, drafts, stems);
+      const target = resolveTarget(raw, drafts, stems, foldedIds);
       if (!target || target === draft.id) continue;
       outgoing.get(draft.id)?.add(target);
       incoming.get(target)?.add(draft.id);
@@ -160,6 +166,8 @@ export function buildWikiGraph(pages: WikiGraphPage[]): WikiGraph {
 
   const seen = new Set<string>();
   const edges: WikiGraphEdge[] = [];
+  const adjacency = new Map<string, Set<string>>();
+  for (const [id, out] of outgoing) adjacency.set(id, new Set([...out, ...(incoming.get(id) ?? [])]));
   for (const [source, targets] of outgoing) {
     for (const target of targets) {
       const key = wikiGraphEdgeKey(source, target);
@@ -180,7 +188,7 @@ export function buildWikiGraph(pages: WikiGraphPage[]): WikiGraph {
       edges.push({
         source: left,
         target: right,
-        weight: relevance(left, right, drafts, outgoing, incoming),
+        weight: relevance(left, right, drafts, outgoing, incoming, adjacency),
         direction,
         sharedSources,
       });
@@ -218,6 +226,7 @@ export function searchWikiGraph(
   query: string,
   options?: {
     hiddenFolders?: ReadonlySet<string>;
+    indexedPaths?: ReadonlySet<string>;
     hideIsolated?: boolean;
     limit?: number;
   },
@@ -235,7 +244,7 @@ export function searchWikiGraph(
   for (const node of graph.nodes) {
     if (hiddenFolders?.has(node.folder)) continue;
     if (hideIsolated && node.linkCount === 0) continue;
-    if (!tokens.every((token) => node.searchText.includes(token))) continue;
+    if (!options?.indexedPaths?.has(node.path) && !tokens.every((token) => node.searchText.includes(token))) continue;
 
     const labelLower = node.label.toLowerCase();
     const idLower = node.id.toLowerCase();
@@ -295,8 +304,8 @@ export function collectNeighborhood(
   const distances = new Map<string, number>([[focusId, 0]]);
   const queue: string[] = [focusId];
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
     const dist = distances.get(current) ?? 0;
     if (dist >= maxHops) continue;
     for (const neighbor of adjacency.get(current) ?? []) {
@@ -450,11 +459,12 @@ export function findWikiGraphRelations(
   // First find shortest distance via BFS so we can bound multi-path search cleanly.
   const distFromStart = new Map<string, number>([[fromId, 0]]);
   const bfsQueue: string[] = [fromId];
+  const previous = new Map<string, string>();
   let shortestDist: number | null = null;
   const maxDepth = options?.maxDepth ?? 6;
 
-  while (bfsQueue.length > 0) {
-    const current = bfsQueue.shift()!;
+  for (let i = 0; i < bfsQueue.length; i++) {
+    const current = bfsQueue[i];
     const dist = distFromStart.get(current) ?? 0;
     if (shortestDist !== null && dist >= shortestDist) continue;
     if (dist >= maxDepth) continue;
@@ -462,6 +472,7 @@ export function findWikiGraphRelations(
       if (distFromStart.has(next)) continue;
       const nextDist = dist + 1;
       distFromStart.set(next, nextDist);
+      previous.set(next, current);
       if (next === toId) {
         shortestDist = nextDist;
         break;
@@ -518,6 +529,13 @@ export function findWikiGraphRelations(
   };
 
   dfs(fromId, 0);
+  // Dense graphs can exhaust the alternative-path budget before DFS reaches
+  // the target. Keep the shortest path already established by BFS.
+  if (!rawPaths.some(path => path.length === shortestDist + 1)) {
+    const shortest = [toId];
+    while (shortest[0] !== fromId) shortest.unshift(previous.get(shortest[0])!);
+    rawPaths.push(shortest);
+  }
 
   const builtPaths: WikiGraphPath[] = rawPaths
     .map((nodeIds) => {
@@ -568,6 +586,7 @@ function relevance(
   drafts: Map<string, Draft>,
   outgoing: Map<string, Set<string>>,
   incoming: Map<string, Set<string>>,
+  adjacency: Map<string, Set<string>>,
 ): number {
   const left = drafts.get(source);
   const right = drafts.get(target);
@@ -575,15 +594,12 @@ function relevance(
   const forward = outgoing.get(source)?.has(target) ? 1 : 0;
   const backward = outgoing.get(target)?.has(source) ? 1 : 0;
   const shared = right.sources.filter((item) => left.sources.includes(item)).length;
-  const neighborsOf = (id: string) => {
-    const found = new Set<string>(outgoing.get(id) ?? []);
-    for (const item of incoming.get(id) ?? []) found.add(item);
-    return found;
-  };
   const degreeOf = (id: string) => (outgoing.get(id)?.size ?? 0) + (incoming.get(id)?.size ?? 0);
   let adamic = 0;
-  const leftNeighbors = neighborsOf(source);
-  for (const neighbor of neighborsOf(target)) {
+  let leftNeighbors = adjacency.get(source)!;
+  let rightNeighbors = adjacency.get(target)!;
+  if (rightNeighbors.size > leftNeighbors.size) [leftNeighbors, rightNeighbors] = [rightNeighbors, leftNeighbors];
+  for (const neighbor of rightNeighbors) {
     if (!leftNeighbors.has(neighbor)) continue;
     adamic += 1 / Math.log(Math.max(degreeOf(neighbor), 2));
   }
@@ -591,14 +607,13 @@ function relevance(
   return forward * 3 + backward * 3 + shared * 4 + adamic * 1.5 + affinity;
 }
 
-function resolveTarget(raw: string, drafts: Map<string, Draft>, stems: Map<string, string[]>): string | null {
+function resolveTarget(raw: string, drafts: Map<string, Draft>, stems: Map<string, string[]>, foldedIds: Map<string, string>): string | null {
   const target = raw.trim().replace(/\\/g, "/").replace(/\.md$/i, "").replace(/^wiki\//i, "");
   if (!target) return null;
   if (drafts.has(target)) return target;
   const folded = target.toLowerCase();
-  for (const id of drafts.keys()) {
-    if (id.toLowerCase() === folded) return id;
-  }
+  const exact = foldedIds.get(folded);
+  if (exact) return exact;
   if (target.includes("/")) return null;
   const matches = stems.get(folded) ?? [];
   return matches.length === 1 ? matches[0] : null;
@@ -681,7 +696,7 @@ function extractExcerpt(content: string): string {
 
 function extractPlainSearchText(content: string): string {
   const body = stripFrontmatter(content).replace(/```[\s\S]*?```/g, " ");
-  return cleanMarkdownInline(body).slice(0, 2000);
+  return cleanMarkdownInline(body);
 }
 
 function wikilinkTargets(content: string): string[] {

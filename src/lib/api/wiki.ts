@@ -103,6 +103,23 @@ export function wikiRead(project: string, path: string) {
   return invoke<WikiText>("wiki_read", { project, path });
 }
 
+export type WikiGraphSummary = {
+  path: string;
+  title: string;
+  pageType: string;
+  sources: string[];
+  links: string[];
+  excerpt: string;
+};
+
+export function wikiGraphPages(project: string) {
+  return invoke<WikiGraphSummary[]>("wiki_graph_pages", { project });
+}
+
+export function wikiGraphMatches(project: string, query: string) {
+  return invoke<string[]>("wiki_graph_matches", { project, query });
+}
+
 export function wikiReadPages(project: string, paths: string[]) {
   return invoke<WikiText[]>("wiki_read_pages", { project, paths });
 }

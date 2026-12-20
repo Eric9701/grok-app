@@ -4,7 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createT } from "@/i18n";
 
-const { mockCamera, mockHandlers, mockReadPages } = vi.hoisted(() => ({
+const { mockCamera, mockHandlers, mockReadPages, mockGraphPages, mockGraphMatches } = vi.hoisted(() => ({
+  mockGraphPages: vi.fn(),
+  mockGraphMatches: vi.fn(),
   mockCamera: {
     ratio: 1,
     animate: vi.fn(async () => undefined),
@@ -17,6 +19,8 @@ const { mockCamera, mockHandlers, mockReadPages } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api/wiki", () => ({
+  wikiGraphPages: mockGraphPages,
+  wikiGraphMatches: mockGraphMatches,
   wikiReadPages: (...args: unknown[]) => mockReadPages(...args),
 }));
 
@@ -86,7 +90,39 @@ describe("WikiGraph interactions", () => {
     mockCamera.zoomIn.mockClear();
     mockCamera.zoomOut.mockClear();
     mockCamera.reset.mockClear();
-    mockReadPages.mockResolvedValue(SAMPLE_PAGES);
+    mockReadPages.mockClear().mockResolvedValue(SAMPLE_PAGES);
+    mockGraphPages.mockRejectedValue(new Error("offline"));
+    mockGraphMatches.mockResolvedValue([]);
+  });
+
+  it("finds indexed body text outside the excerpt without fetching Markdown", async () => {
+    const path = "wiki/concepts/late.md";
+    mockGraphPages.mockResolvedValue([{
+      path, title: "设备", pageType: "concept", excerpt: "摘要", links: [], sources: [],
+    }]);
+    mockGraphMatches.mockResolvedValue([path]);
+    render(<WikiGraph projectPath="E:/indexed" pages={[path]} tr={tr} onOpen={vi.fn()} />);
+    const input = await screen.findByPlaceholderText(tr("wiki.graphSearchPlaceholder"));
+    fireEvent.change(input, {target: {value:"专用水泵"}});
+    expect(await screen.findByText("1/1")).toBeInTheDocument();
+    fireEvent.keyDown(input, {key:"Enter"});
+    expect(await screen.findByRole("heading", {name:"设备"})).toBeInTheDocument();
+    expect(mockReadPages).not.toHaveBeenCalled();
+  });
+
+  it("loads every fallback batch, pages through the overview and selects an offscreen hit", async () => {
+    const pages = Array.from({length: 1201}, (_,i) => "wiki/concepts/node" + i + ".md");
+    mockReadPages.mockImplementation(async (_,paths: string[]) =>
+      paths.map(path => ({path, content: "# " + path.slice(14,-3)})));
+    render(<WikiGraph projectPath="E:/large" pages={pages} tr={tr} onOpen={vi.fn()} />);
+    const next = await screen.findByRole("button", {name: tr("office.nextPage")});
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    fireEvent.click(next);
+    expect(screen.getByText("2 / 3")).toBeInTheDocument();
+    const input = screen.getByPlaceholderText(tr("wiki.graphSearchPlaceholder"));
+    fireEvent.change(input, {target: {value:"node1200"}});
+    fireEvent.keyDown(input, {key:"Enter"});
+    expect(await screen.findByRole("heading", {name:"node1200"})).toBeInTheDocument();
   });
 
   afterEach(() => {

@@ -29,7 +29,26 @@ export interface WikiLibraryRecord {
   agentDefault?: boolean;
 }
 
+export interface TokenControls {
+  suppressTurnSummary: boolean;
+  suppressTitleRefresh: boolean;
+  autoCompactPercent: number | null;
+  mcpOutputBytes: number | null;
+}
+
+export interface EffectiveTokenControls {
+  version: 1;
+  maxTurns: number | null;
+  turnSummary: boolean;
+  titleRefresh: boolean;
+}
+
+export function activeTokenControls() {
+  return invoke<EffectiveTokenControls | null>("active_token_controls");
+}
+
 export interface AppSettings {
+  tokenControls?: TokenControls;
   wallpaperXSearchMode?: string;
   theme: string;
   locale: string;
@@ -441,6 +460,11 @@ export interface AtlasModelEditView {
 
 export async function providersAtlasModelGet(id: string) {
   return invoke<AtlasModelEditView>("providers_atlas_model_get", { id });
+}
+
+/** Read the stored plaintext API key of one non-managed section on explicit reveal. */
+export async function providersAtlasModelRevealKey(id: string) {
+  return invoke<string>("providers_atlas_model_reveal_key", { id });
 }
 
 export async function providersAtlasModelUpdate(body: {

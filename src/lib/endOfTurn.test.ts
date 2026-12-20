@@ -14,6 +14,8 @@ describe("endOfTurn continue chip", () => {
     expect(endOfTurnChipShowsContinue("host_exit")).toBe(true);
     expect(endOfTurnChipShowsContinue("agent_exit")).toBe(true);
     expect(endOfTurnChipShowsContinue("user_stop")).toBe(true);
+    expect(endOfTurnChipShowsContinue("max_turns_reached")).toBe(true);
+    expect(mapEndOfTurnReason("max_turns_reached").messageKey).toBe("endOfTurn.maxTurns");
     expect(endOfTurnChipShowsContinue("stall")).toBe(false);
     expect(endOfTurnChipShowsContinue("error")).toBe(false);
   });
@@ -92,6 +94,7 @@ describe("endOfTurn", () => {
   it("history parses hard-end reasons same as live reasonOverride", () => {
     const cases: Array<[string, string]> = [
       ["turn_cancelled|cli_upgrade", "cli_upgrade"],
+      ["turn_cancelled|max_turns_reached", "max_turns_reached"],
       ["turn_cancelled|permission_denied", "permission_denied"],
       ["turn_cancelled|cancelled", "cancelled"],
       ["turn_cancelled|account_auth", "account_auth"],

@@ -755,6 +755,7 @@ export function WikiGraphToolbar({
 }
 
 export function WikiGraphLegendBar({
+  page, pageCount, totalNodes, totalEdges, onPage,
   legend,
   hiddenFolders,
   hideIsolated,
@@ -765,6 +766,11 @@ export function WikiGraphLegendBar({
   onResetFilters,
 }: {
   legend: WikiGraphLegendItem[];
+  page: number;
+  pageCount: number;
+  totalNodes: number;
+  totalEdges: number;
+  onPage: (page: number) => void;
   hiddenFolders: ReadonlySet<string>;
   hideIsolated: boolean;
   visibleNodeCount: number;
@@ -810,6 +816,13 @@ export function WikiGraphLegendBar({
         </div>
       ) : null}
       <div className="wiki-graph__status">
+        {pageCount > 1 && <>
+          <button className="wiki-graph__tool-btn" type="button" disabled={page === 0}
+            aria-label={tr("office.prevPage")} onClick={() => onPage(page - 1)}>‹</button>
+          <span>{page + 1} / {pageCount}</span>
+          <button className="wiki-graph__tool-btn" type="button" disabled={page + 1 === pageCount}
+            aria-label={tr("office.nextPage")} onClick={() => onPage(page + 1)}>›</button>
+        </>}
         <span>
           {tr("wiki.graphStats", {
             nodes: visibleNodeCount,
@@ -819,7 +832,7 @@ export function WikiGraphLegendBar({
         <span className="wiki-graph__status-sep" aria-hidden>
           ·
         </span>
-        <span>{tr("wiki.graphHintDoubleClick")}</span>
+        <span>{pageCount > 1 ? "Σ " + tr("wiki.graphStats", {nodes: totalNodes, edges: totalEdges}) : tr("wiki.graphHintDoubleClick")}</span>
       </div>
     </div>
   );

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Graph from "graphology";
 import Sigma from "sigma";
 import { IconMinimize, IconPlus, IconSideExpand } from "@/components/icons";
-import { wikiReadPages, type WikiText } from "@/lib/api/wiki";
+import { wikiGraphMatches, wikiGraphPages, wikiReadPages, type WikiGraphSummary, type WikiText } from "@/lib/api/wiki";
+import { graphWindow, overview, PAGE_SIZE } from "./graphWindow";
 import {
   buildWikiGraph,
   collectNeighborhood,
@@ -28,8 +29,6 @@ import {
 } from "./WikiGraphControls";
 import { WikiGraphInspector } from "./WikiGraphInspector";
 
-const LAYOUT_CAP = 400;
-const LAYOUT_VERSION = "layout-v4";
 const LAYOUT_STORAGE_KEY = "atlas.wikiGraph.layout";
 const NODE_SCALE_STORAGE_KEY = "atlas.wikiGraph.nodeScale";
 const NODE_SCALE_MIN = 0.5;
@@ -99,7 +98,9 @@ export function WikiGraph({
   tr: WikiGraphT;
   onOpen: (path: string) => void;
 }) {
-  const [rows, setRows] = useState<WikiText[] | null>(null);
+  const [rows, setRows] = useState<WikiText[] | WikiGraphSummary[] | null>(null);
+  const [page, setPage] = useState(0);
+  const [matches, setMatches] = useState<{query: string; paths: Set<string>} | null>(null);
   const [failed, setFailed] = useState(false);
   const [palette, setPalette] = useState<GraphPalette>(() => readGraphPalette());
 
@@ -125,11 +126,9 @@ export function WikiGraph({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const rendererRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graph | null>(null);
-  const layoutModeRef = useRef<WikiGraphLayoutMode>(layoutMode);
   const layoutAnimRef = useRef<number | null>(null);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
-  layoutModeRef.current = layoutMode;
 
   const handleLayoutChange = useCallback((nextMode: WikiGraphLayoutMode) => {
     setLayoutMode(nextMode);
@@ -165,8 +164,7 @@ export function WikiGraph({
   const wikiPages = useMemo(
     () =>
       pages
-        .filter((path) => path.startsWith("wiki/") && path.endsWith(".md"))
-        .slice(0, LAYOUT_CAP),
+        .filter((path) => path.startsWith("wiki/") && path.endsWith(".md")),
     [pages],
   );
   const model = useMemo(() => buildWikiGraph(rows ?? []), [rows]);
@@ -174,6 +172,8 @@ export function WikiGraph({
   // Reset per-library transient selection when switching knowledge bases.
   useEffect(() => {
     setSearchQuery("");
+    setPage(0);
+    setMatches(null);
     setActiveSearchIndex(0);
     setSelectedId("");
     setHoveredId(null);
@@ -192,7 +192,18 @@ export function WikiGraph({
       setRows([]);
       return;
     }
-    wikiReadPages(projectPath, wikiPages)
+    const load = async () => {
+      try {
+        return await wikiGraphPages(projectPath);
+      } catch {
+        const all: WikiText[] = [];
+        for (let i = 0; !stop && i < wikiPages.length; i += 100) {
+          all.push(...await wikiReadPages(projectPath, wikiPages.slice(i, i+100)));
+        }
+        return all;
+      }
+    };
+    load()
       .then((loaded) => {
         if (!stop) setRows(loaded);
       })
@@ -224,13 +235,25 @@ export function WikiGraph({
     if (relationToId && !nodeById.has(relationToId)) setRelationToId("");
   }, [nodeById, relationFromId, relationToId, selectedId]);
 
+  useEffect(() => {
+    if (!searchQuery.trim() || !rows?.length || !("title" in rows[0])) return;
+    let stop = false;
+    const timer = window.setTimeout(() => {
+      void wikiGraphMatches(projectPath, searchQuery).then(paths => {
+        if (!stop) setMatches({ query: searchQuery, paths: new Set(paths) });
+      }).catch(() => { if (!stop) setMatches(null); });
+    }, 140);
+    return () => { stop = true; window.clearTimeout(timer); };
+  }, [projectPath, rows, searchQuery]);
+
   const searchHits = useMemo(
     () =>
       searchWikiGraph(model, searchQuery, {
+        indexedPaths: matches?.query === searchQuery ? matches.paths : undefined,
         hiddenFolders,
         hideIsolated,
       }),
-    [hiddenFolders, hideIsolated, model, searchQuery],
+    [hiddenFolders, hideIsolated, model, searchQuery, matches],
   );
 
   useEffect(() => {
@@ -291,9 +314,20 @@ export function WikiGraph({
     () => (selectedId ? collectNeighborhood(model, selectedId, hopDepth) : null),
     [hopDepth, model, selectedId],
   );
+  const ordered = useMemo(() => overview(model.nodes.filter(n =>
+    !hiddenFolders.has(n.folder) && !(hideIsolated && !n.linkCount))),
+    [model, hiddenFolders, hideIsolated]);
+  const pageCount = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const view = useMemo(() => {
+    const pinned = new Set([...relationEndpointIds, ...relationPathNodeIds]);
+    if (activeSearchId) pinned.add(activeSearchId);
+    if (selectedId) pinned.add(selectedId);
+    return graphWindow(model, ordered, currentPage, pinned, selectedNeighborhood?.distances.keys());
+  }, [model, ordered, currentPage, relationEndpointIds, relationPathNodeIds, activeSearchId, selectedId, selectedNeighborhood]);
   const hoveredNeighborhood = useMemo(
-    () => (hoveredId ? collectNeighborhood(model, hoveredId, 1) : null),
-    [hoveredId, model],
+    () => (hoveredId ? collectNeighborhood(view, hoveredId, 1) : null),
+    [hoveredId, view],
   );
   const activeNeighborhood = hoveredNeighborhood ?? selectedNeighborhood;
 
@@ -426,15 +460,17 @@ export function WikiGraph({
     }
   }, [activeRelationPath, focusNodesCamera, relationActive, relationFromId, relationToId]);
 
+  const coords = useLayoutCoordinates(view, layoutMode, projectPath);
+
   // Build Sigma instance once per graph topology change; visual state updates only refresh().
   useEffect(() => {
     const host = canvasRef.current;
-    if (!host || failed || model.nodes.length === 0) return;
+    if (!host || failed || view.nodes.length === 0) return;
     const graph = new Graph();
     const initialPalette = renderStateRef.current.palette;
-    const coords = getCachedLayout(model, layoutModeRef.current, projectPath);
-    for (const node of model.nodes) {
-      const pt = coords.get(node.id) ?? { x: 0, y: 0 };
+    const initial = computeWikiGraphLayout(view, "cluster");
+    for (const node of view.nodes) {
+      const pt = initial.get(node.id) ?? { x: 0, y: 0 };
       graph.addNode(node.id, {
         x: pt.x,
         y: pt.y,
@@ -446,7 +482,7 @@ export function WikiGraph({
         colorKey: node.color,
       });
     }
-    for (const edge of model.edges) {
+    for (const edge of view.edges) {
       if (!graph.hasNode(edge.source) || !graph.hasNode(edge.target)) continue;
       graph.addEdge(edge.source, edge.target, {
         size: Math.min(2.2, 0.55 + edge.weight / 6),
@@ -713,15 +749,14 @@ export function WikiGraph({
       if (rendererRef.current === renderer) rendererRef.current = null;
       if (graphRef.current === graph) graphRef.current = null;
     };
-  }, [failed, model, projectPath]);
+  }, [failed, view, projectPath]);
 
   // Smoothly animate nodes to their new positions whenever the user switches layout mode.
   useEffect(() => {
     const graph = graphRef.current;
     const renderer = rendererRef.current;
-    if (!graph || !renderer || model.nodes.length === 0) return;
-
-    const targetCoords = getCachedLayout(model, layoutMode, projectPath);
+    if (!graph || !renderer || !coords) return;
+    const targetCoords = coords;
     if (layoutAnimRef.current !== null) {
       cancelAnimationFrame(layoutAnimRef.current);
       layoutAnimRef.current = null;
@@ -744,7 +779,7 @@ export function WikiGraph({
     const duration = 260;
     const startTime = typeof performance !== "undefined" ? performance.now() : 0;
 
-    if (typeof requestAnimationFrame !== "function") {
+    if (view !== model || typeof requestAnimationFrame !== "function") {
       for (const [id, dst] of targetCoords) {
         if (graph.hasNode(id)) graph.mergeNodeAttributes(id, dst);
       }
@@ -774,7 +809,13 @@ export function WikiGraph({
 
     layoutAnimRef.current = requestAnimationFrame(step);
     void renderer.getCamera().reset({ duration: 280 });
-  }, [layoutMode, model, projectPath]);
+  }, [coords, view, model]);
+
+  useEffect(() => {
+    if (model === view) return;
+    if (activeRelationPath) focusNodesCamera(activeRelationPath.nodeIds);
+    else if (selectedId || activeSearchId) focusNodeCamera(selectedId || activeSearchId!);
+  }, [coords, view, model, activeRelationPath, selectedId, activeSearchId, focusNodeCamera, focusNodesCamera]);
 
   // Refresh renderer whenever any interactive state or theme palette changes.
   useEffect(() => {
@@ -851,7 +892,7 @@ export function WikiGraph({
 
   const { visibleNodeCount, visibleEdgeCount } = useMemo(() => {
     const visibleIds = new Set<string>();
-    for (const node of model.nodes) {
+    for (const node of view.nodes) {
       const forceKeep =
         node.id === selectedId ||
         relationEndpointIds.has(node.id) ||
@@ -863,15 +904,14 @@ export function WikiGraph({
       visibleIds.add(node.id);
     }
     let edges = 0;
-    for (const edge of model.edges) {
+    for (const edge of view.edges) {
       if (visibleIds.has(edge.source) && visibleIds.has(edge.target)) edges += 1;
     }
     return { visibleNodeCount: visibleIds.size, visibleEdgeCount: edges };
   }, [
     hiddenFolders,
     hideIsolated,
-    model.edges,
-    model.nodes,
+    view,
     relationEndpointIds,
     relationPathNodeIds,
     selectedId,
@@ -1031,6 +1071,11 @@ export function WikiGraph({
           ) : null}
 
           <WikiGraphLegendBar
+            page={currentPage}
+            pageCount={pageCount}
+            totalNodes={model.nodes.length}
+            totalEdges={model.edges.length}
+            onPage={(next) => { setPage(next); setSelectedId(""); setHoveredId(null); }}
             legend={legend}
             hiddenFolders={hiddenFolders}
             hideIsolated={hideIsolated}
@@ -1048,22 +1093,36 @@ export function WikiGraph({
   );
 }
 
-function getCachedLayout(
+function useLayoutCoordinates(
   model: WikiGraphModel,
   mode: WikiGraphLayoutMode,
   projectPath: string,
-): Map<string, Point2D> {
-  const key = `${LAYOUT_VERSION}\0${mode}\0${projectPath}\0${model.nodes
-    .map((node) => node.id)
-    .sort()
-    .join("\0")}`;
-  const cached = layoutMemory.get(key);
-  if (cached && model.nodes.every((node) => cached.has(node.id))) {
-    return cached;
-  }
-  const computed = computeWikiGraphLayout(model, mode, { layoutCap: LAYOUT_CAP });
-  layoutMemory.set(key, computed);
-  return computed;
+): Map<string, Point2D> | null {
+  const [result, setResult] = useState<{key: string; points: Map<string, Point2D>} | null>(null);
+  const key = useMemo(() => JSON.stringify([projectPath, mode,
+    model.nodes.map(n => [n.id,n.linkCount]), model.edges.map(e => [e.source,e.target,e.weight])]),
+    [model, mode, projectPath]);
+  useEffect(() => {
+    if (!model.nodes.length) return;
+    const save = (points: Map<string, Point2D>) => {
+      if (layoutMemory.size >= 12) layoutMemory.delete(layoutMemory.keys().next().value!);
+      layoutMemory.set(key, points);
+      setResult({key, points});
+    };
+    const cached = layoutMemory.get(key);
+    if (cached) { setResult({key,points:cached}); return; }
+    if (mode === "force" && typeof Worker !== "undefined") {
+      try {
+        const worker = new Worker(new URL("./graphLayout.worker.ts", import.meta.url), {type:"module"});
+        worker.onmessage = event => { worker.terminate(); save(event.data); };
+        worker.onerror = () => { worker.terminate(); save(computeWikiGraphLayout(model,"cluster")); };
+        worker.postMessage(model);
+        return () => worker.terminate();
+      } catch { /* Restricted WebViews may disable workers. */ }
+    }
+    save(computeWikiGraphLayout(model, mode === "force" && model.nodes.length > 150 ? "cluster" : mode));
+  }, [key, model, mode]);
+  return result?.key === key ? result.points : null;
 }
 
 function readGraphPalette(): GraphPalette {

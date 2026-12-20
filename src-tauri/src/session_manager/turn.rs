@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 use crate::acp_client::{AcpClient, AskUserOutcome, PermissionOutcome};
-use crate::error::{AgentError, AgentErrorCode};
+use crate::error::AgentErrorCode;
 use crate::journal_throttle::is_paragraph_break;
 use crate::mock_acp::{self, StreamChunk};
 use crate::session_fsm::SessionState;
@@ -101,6 +101,25 @@ impl SessionManager {
             return Err("no active session".into());
         };
 
+        // A rewind or deferred flag change can invalidate an otherwise live
+        // session. Reopen once, before journal append or any model dispatch.
+        let reconnect = self.with_session_mut(&app_sid, |s| {
+            s.backend != "mock_acp" && !AcpClient::use_mock()
+                && !Self::live_session_is_busy(s)
+                && Self::binding_for_prompt(s).is_none()
+        }).unwrap_or(false);
+        let _focus_guard = if reconnect && self.is_live_session(&app_sid) {
+            drop(_focus_guard);
+            let snap = self.connect(app.clone(), None, Some(app_sid.clone()), None, None).await?;
+            if snap.session_id.as_deref() != Some(app_sid.as_str()) {
+                return Err(format!("{}: chat changed during reconnect", AgentErrorCode::ConnectFailed.as_str()));
+            }
+            self.try_lock_connect(Duration::from_secs(CONNECT_WALL_CLOCK_SECS)).await
+                .ok_or_else(|| connect_gave_up_reason(false).to_string())?
+        } else {
+            _focus_guard
+        };
+
         // A delayed reconcile from the preceding turn performs a journal
         // read-modify-write. Keep this user append mutually exclusive with
         // each reconcile attempt so neither can overwrite the other's rows.
@@ -130,6 +149,14 @@ impl SessionManager {
                 ));
             }
 
+            let binding = match Self::binding_for_prompt(s) {
+                Some(id) => id,
+                None if s.backend == "mock_acp" || AcpClient::use_mock() => String::new(),
+                None => return Err(format!(
+                    "{}: chat {app_sid} has no live agent process — reconnect and retry",
+                    AgentErrorCode::ConnectFailed.as_str()
+                )),
+            };
             let mut agent_prompt = crate::session_attach::agent_prompt_after_attach(
                 &request_text,
                 &attached,
@@ -244,7 +271,7 @@ impl SessionManager {
                 s.backend.clone(),
                 s.app_session_id.clone(),
                 s.acp.clone(),
-                s.meta.agent_session_id.clone(),
+                binding,
                 agent_prompt,
                 mid,
                 turn_id,
@@ -539,13 +566,7 @@ impl SessionManager {
             // Explicit session id: on a shared process the CLI's “recently
             // bound” id may belong to another App session — prompts must
             // target this chat's own agent session.
-            let outcome = match agent_sid {
-                Some(sid) => acp.prompt_for(&sid, &agent_prompt, Some(&turn_id)).await,
-                None => Err(AgentError::new(
-                    AgentErrorCode::AgentCrashed,
-                    "chat has no agent session id (reconnect)",
-                )),
-            };
+            let outcome = acp.prompt_for(&agent_sid, &agent_prompt, Some(&turn_id)).await;
             match outcome {
                 Err(e) => {
                     // Route by session id: this chat may have been demoted to

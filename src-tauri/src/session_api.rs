@@ -2336,15 +2336,34 @@ fn wiki_library_or_response(
     crate::wiki::agent_default_dir().map_err(|err| bad_request(&err).into_response())
 }
 
-async fn get_wiki_list(State(state): State<HttpState>, headers: HeaderMap) -> impl IntoResponse {
+#[derive(Deserialize)]
+struct WikiListQuery {
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+async fn get_wiki_list(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(query): Query<WikiListQuery>,
+) -> impl IntoResponse {
     let library = match wiki_library_or_response(&headers, &state.token) {
         Ok(library) => library,
         Err(resp) => return resp,
     };
-    match crate::wiki::list_page_meta(&library.path) {
-        Ok(pages) => Json(serde_json::json!({
+    let offset = query.offset.unwrap_or(0);
+    let limit = query.limit.unwrap_or(400).clamp(1, 400);
+    let path = library.path.clone();
+    match tokio::task::spawn_blocking(move || crate::wiki::list_page_meta(&path, offset, limit))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+    {
+        Ok((pages, total)) => Json(serde_json::json!({
             "name": library.name,
             "path": crate::wiki::user_path(&library.path),
+            "total": total,
+            "nextOffset": (offset.saturating_add(pages.len()) < total).then(|| offset + pages.len()),
             "pages": pages,
         }))
         .into_response(),
@@ -2381,7 +2400,9 @@ async fn get_wiki_search(
             Some(query.page_type)
         },
         Some(include_stale),
-    ) {
+    )
+    .await
+    {
         Ok(hits) => Json(hits).into_response(),
         Err(err) => bad_request(&err).into_response(),
     }

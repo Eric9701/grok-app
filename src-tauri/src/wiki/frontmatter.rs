@@ -74,7 +74,7 @@ pub fn is_stale_status(status: &str) -> bool {
     status.trim().eq_ignore_ascii_case("stale")
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WikiPageMeta {
     pub path: String,
@@ -110,9 +110,20 @@ pub fn meta_for(path: &str, content: &str) -> WikiPageMeta {
     }
 }
 
+pub(super) fn without_header(content: &str) -> &str {
+    let Some(header) = frontmatter_body(content) else {
+        return content;
+    };
+    let text = content.trim_start_matches('\u{feff}');
+    let start = if text.starts_with("---\r\n") { 5 } else { 4 };
+    text[start + header.len() + 4..].trim_start_matches(['\r', '\n'])
+}
+
 fn frontmatter_body(content: &str) -> Option<&str> {
     let text = content.trim_start_matches('\u{feff}');
-    let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
+    let rest = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
     let end = rest.find("\n---")?;
     Some(&rest[..end])
 }
@@ -194,7 +205,10 @@ mod tests {
         assert_eq!(front.page_type, "pitfall");
         assert_eq!(front.status, "stale");
         assert_eq!(front.updated, "2026-01-01");
-        assert_eq!(front.projects, vec!["owner/repo".to_string(), "E:/notes".into()]);
+        assert_eq!(
+            front.projects,
+            vec!["owner/repo".to_string(), "E:/notes".into()]
+        );
         assert_eq!(front.sources, vec!["raw/issues/T-1.md".to_string()]);
         assert_eq!(front.related, vec!["decisions/one".to_string()]);
         assert!(is_stale_status(&front.status));

@@ -243,12 +243,13 @@ export function WikiPage({
     setLoading(true);
     void (async () => {
       try {
-        const [listed, lint] = await Promise.all([
-          api.wikiList(projectPath),
-          api.wikiLint(projectPath),
-        ]);
+        const listed = await api.wikiList(projectPath);
         if (stop) return;
         setPages(listed);
+        setLoading(false);
+        setIssues([]);
+        const lint = await api.wikiLint(projectPath);
+        if (stop) return;
         setIssues([
           ...lint.broken.map((item) => ({
             key: `broken:${item.path}:${item.target}`,
@@ -358,6 +359,7 @@ export function WikiPage({
     };
   }, [projectPath, tr, onToast]);
 
+  const hitByPath = useMemo(() => new Map(hitRecords?.map(hit => [hit.path, hit])), [hitRecords]);
   const visible = hitRecords ? hitRecords.map((hit) => hit.path) : pages;
   const compile = async (force = false, explicit?: string) => {
     if (!projectPath || busy) return;
@@ -767,12 +769,15 @@ export function WikiPage({
                                 onClick={() => setSelected(path)}
                               >
                                 {pageTitle(path)}
-                                {hitRecords?.find((hit) => hit.path === path)?.projectMatched
+                                {hitByPath.get(path)?.projectMatched
                                   ? ` · ${tr("wiki.searchProjectMatch")}`
                                   : ""}
-                                {hitRecords?.find((hit) => hit.path === path)?.status === "stale"
+                                {hitByPath.get(path)?.status === "stale"
                                   ? ` · ${tr("wiki.searchStale")}`
                                   : ""}
+                                {query.trim() && hitByPath.get(path)?.snippet && (
+                                  <span className="wiki-search-snippet">{hitByPath.get(path)?.snippet}</span>
+                                )}
                               </button>
                             </li>
                           ))}

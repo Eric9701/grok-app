@@ -9,6 +9,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[path = "agent_usage_index.rs"]
+pub(crate) mod agent_usage_index;
+
 use crate::paths::{
     automations_file, ensure_app_dirs, projects_file, session_dir, sessions_index_file,
     settings_file,
@@ -548,6 +551,8 @@ pub struct AppSettings {
     /// `None` or `0` = omit the flag (CLI default / unlimited).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_agent_turns: Option<u32>,
+    #[serde(default)]
+    pub token_controls: crate::acp_client::TokenControls,
     /// Headless background-wait policy after the first agent turn
     /// (`wait` | `no_wait` | `timeout`). CLI 0.2.117+; default `wait`
     /// (omit flags). Affects headless `-p` / automations-like paths;
@@ -1084,6 +1089,7 @@ impl Default for AppSettings {
             compaction_detail: default_compaction_detail(),
             two_pass_compaction_enabled: false,
             max_agent_turns: None,
+            token_controls: Default::default(),
             background_wait_policy: default_background_wait_policy(),
             wallpaper_x_search_mode: default_wallpaper_x_search_mode(),
             background_wait_timeout_sec: default_background_wait_timeout_sec(),
@@ -2380,6 +2386,7 @@ pub fn update_sessions_index<R>(
         let mut list: Vec<SessionMeta> = read_json_recover(&path);
         sort_sessions_by_pin_then_updated(&mut list);
         let before = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
+        let bindings = agent_usage_index::snapshot(&list);
         let result = mutate(&mut list)?;
         sort_sessions_by_pin_then_updated(&mut list);
         let serialized = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
@@ -2389,6 +2396,7 @@ pub fn update_sessions_index<R>(
         let after = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
         if before != after {
             crate::store_lock::write_bytes_replace(&path, serialized.as_bytes())?;
+            agent_usage_index::committed(&bindings, &list);
         }
         Ok(result)
     })

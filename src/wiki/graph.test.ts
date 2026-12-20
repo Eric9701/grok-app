@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { graphWindow, overview, PAGE_SIZE } from "./graphWindow";
 import {
   buildWikiGraph,
   collectNeighborhood,
@@ -11,6 +12,20 @@ function page(path: string, content: string) {
 }
 
 describe("wiki graph", () => {
+  it.each([400,401,1000,5000,10000,50000])("makes all %i nodes reachable in bounded views", count => {
+    const graph = buildWikiGraph(Array.from({length:count},(_,i) => ({
+      path: "wiki/concepts/n"+i+".md", content: "[[n"+((i+1)%count)+"]]",
+    })));
+    const ordered = overview(graph.nodes);
+    expect(graph.edges).toHaveLength(count);
+    const visited = new Set<string>();
+    for (let i=0; i<Math.ceil(count/PAGE_SIZE); i++) {
+      const view = graphWindow(graph,ordered,i,new Set(["concepts/n0"]));
+      expect(view.nodes.length).toBeLessThanOrEqual(PAGE_SIZE+1);
+      view.nodes.forEach(n => visited.add(n.id));
+    }
+    expect(visited.size).toBe(count);
+  }, 20000);
   it("links a relative path and a unique short name", () => {
     const graph = buildWikiGraph([
       page(
@@ -218,4 +233,15 @@ describe("wiki graph", () => {
     const same = findWikiGraphRelations(graph, "concepts/alpha", "concepts/alpha");
     expect(same?.sameNode).toBe(true);
   });
+});
+
+it("keeps cross-batch edges and resolves a case-insensitive link beyond page 400", () => {
+  const pages = Array.from({ length: 401 }, (_, i) => ({
+    path: `wiki/concepts/p${i}.md`,
+    content: i === 0 ? "[[P400]]" : i === 400 ? "[[concepts/p1]]" : "",
+  }));
+  const graph = buildWikiGraph(pages);
+  expect(graph.nodes).toHaveLength(401);
+  expect(findWikiGraphRelations(graph, "concepts/p0", "concepts/p1")?.paths[0]?.nodeIds)
+    .toEqual(["concepts/p0", "concepts/p400", "concepts/p1"]);
 });

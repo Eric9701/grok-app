@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { IconClose, IconExternalLink, IconLink, IconTarget } from "@/components/icons";
 import type {
   WikiGraphColor,
@@ -7,6 +8,7 @@ import type {
 import { wikiGraphFolderLabel, type WikiGraphT } from "./WikiGraphControls";
 
 function RelationGroup({
+  tr,
   title,
   glyph,
   nodes,
@@ -15,12 +17,15 @@ function RelationGroup({
   onHover,
 }: {
   title: string;
+  tr: WikiGraphT;
   glyph: string;
   nodes: WikiGraphNode[];
   colors: Record<WikiGraphColor, string>;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }) {
+  const [offset, setOffset] = useState(0);
+  const start = offset < nodes.length ? offset : 0;
   if (nodes.length === 0) return null;
   return (
     <section className="wiki-graph__rel-group">
@@ -29,7 +34,7 @@ function RelationGroup({
         <span className="wiki-graph__rel-count">{nodes.length}</span>
       </h4>
       <ul className="wiki-graph__rel-list">
-        {nodes.map((node) => (
+        {nodes.slice(start, start + 50).map((node) => (
           <li key={node.id}>
             <button
               type="button"
@@ -52,6 +57,15 @@ function RelationGroup({
           </li>
         ))}
       </ul>
+      {nodes.length > 50 && (
+        <div className="wiki-graph__rel-title">
+          <button type="button" className="wiki-graph__tool-btn" disabled={!start}
+            onClick={() => setOffset(start - 50)}>{tr("office.prevPage")}</button>
+          {start + 1}–{Math.min(nodes.length, start + 50)}
+          <button type="button" className="wiki-graph__tool-btn" disabled={start + 50 >= nodes.length}
+            onClick={() => setOffset(start + 50)}>{tr("office.nextPage")}</button>
+        </div>
+      )}
     </section>
   );
 }
@@ -178,12 +192,13 @@ export function WikiGraphInspector({
         </button>
       </div>
 
-      <div className="wiki-graph__inspector-body">
+      <div key={focus.id} className="wiki-graph__inspector-body">
         {!hasDirect && sharedSourceNodes.length === 0 ? (
           <p className="wiki-graph__inspector-empty">{tr("wiki.graphNoLinks")}</p>
         ) : null}
 
         <RelationGroup
+          tr={tr}
           title={tr("wiki.graphMutual")}
           glyph="↔"
           nodes={mutual}
@@ -192,6 +207,7 @@ export function WikiGraphInspector({
           onHover={onHoverNode}
         />
         <RelationGroup
+          tr={tr}
           title={tr("wiki.graphOutgoing")}
           glyph="→"
           nodes={outgoing}
@@ -200,6 +216,7 @@ export function WikiGraphInspector({
           onHover={onHoverNode}
         />
         <RelationGroup
+          tr={tr}
           title={tr("wiki.graphIncoming")}
           glyph="←"
           nodes={incoming}
@@ -209,6 +226,7 @@ export function WikiGraphInspector({
         />
         {hopDepth === 2 ? (
           <RelationGroup
+            tr={tr}
             title={tr("wiki.graphSecondHop")}
             glyph="··"
             nodes={secondHop}

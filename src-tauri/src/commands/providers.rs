@@ -51,6 +51,17 @@ pub async fn providers_atlas_model_get(
     .map_err(|e| e.to_string())?
 }
 
+/// Reveal the stored plaintext key of one non-managed `[model.<id>]` section.
+/// Managed (`ENC(...)` / `hidden` / `managed = true`) sections are refused.
+#[tauri::command]
+pub async fn providers_atlas_model_reveal_key(id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::cc_switch_import::reveal_atlas_catalog_model_key(&id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn providers_atlas_model_update(
     body: crate::cc_switch_import::AtlasModelUpdateRequest,

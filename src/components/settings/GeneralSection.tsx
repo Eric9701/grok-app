@@ -90,6 +90,7 @@ import { CodebaseSearchPanel } from "@/components/CodebaseSearchPanel";
 import { AgentConfigTomlPanel } from "@/components/AgentConfigTomlPanel";
 import { CliSessionsPanel } from "./CliSessionsPanel";
 import { SettingsTabStrip, UiCheck } from "./shared";
+import { TokenControlsRow } from "./TokenControlsRow";
 import { catalogFromAvailableModels } from "@/lib/availableModelsCatalog";
 import { ModelListQuota } from "@/components/settings/ModelListQuota";
 import { resolveLocale } from "@/i18n";
@@ -1045,6 +1046,7 @@ export function GeneralSection() {
                   />
                 </div>
               ) : null}
+              <TokenControlsRow />
               {onBackgroundWaitPolicy ? (
                 <div
                   className={

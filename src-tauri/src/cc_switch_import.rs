@@ -1237,6 +1237,24 @@ pub(crate) fn get_atlas_catalog_model_in(
     })
 }
 
+/// Read the stored plaintext API key of one non-managed section on explicit reveal.
+pub fn reveal_atlas_catalog_model_key(id: &str) -> Result<String, String> {
+    let text = fs::read_to_string(atlas_config_path()).unwrap_or_default();
+    reveal_atlas_catalog_model_key_in(&text, id)
+}
+
+pub(crate) fn reveal_atlas_catalog_model_key_in(text: &str, id: &str) -> Result<String, String> {
+    let section = find_atlas_section(text, id)?;
+    if is_locked_atlas_section(&section.fields) {
+        return Err(ATLAS_MODEL_ADD_MANAGED.into());
+    }
+    Ok(section
+        .fields
+        .get("api_key")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default())
+}
+
 pub fn update_atlas_catalog_model(req: AtlasModelUpdateRequest) -> Result<(), String> {
     crate::agent_home_config::with_config_write_lock(|| {
         update_atlas_catalog_model_at(&atlas_config_path(), req)
@@ -1957,6 +1975,35 @@ api_backend = \"responses\"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         assert!(!editable_section_ids(original).contains("arch-kimi-code-eric"));
+    }
+
+    #[test]
+    fn reveal_returns_plaintext_key_only_for_non_managed_sections() {
+        let text = "[models]\ndefault = \"arch-kimi-new\"\n\n[model.arch-kimi-new]\nmodel = \"kimi-for-coding\"\nname = \"Kimi\"\nbase_url = \"https://api.kimi.com/coding/v1\"\napi_key = \"sk-plain-secret\"\n\n[model.enc-only]\nmodel = \"enc\"\nname = \"ENC\"\napi_key = \"ENC(secret)\"\n\n[model.hidden-only]\nmodel = \"hid\"\nname = \"Hidden\"\napi_key = \"sk-hidden\"\nhidden = true\n\n[model.managed-flag]\nmodel = \"mgr\"\nname = \"Managed\"\napi_key = \"sk-managed\"\nmanaged = true\n";
+        assert_eq!(
+            reveal_atlas_catalog_model_key_in(text, "ARCH-KIMI-NEW").unwrap(),
+            "sk-plain-secret"
+        );
+        let view = get_atlas_catalog_model_in(text, "arch-kimi-new").unwrap();
+        assert!(view.has_api_key);
+        assert!(!serde_json::to_string(&view)
+            .unwrap()
+            .contains("sk-plain-secret"));
+
+        for locked in ["enc-only", "hidden-only", "managed-flag"] {
+            assert_eq!(
+                reveal_atlas_catalog_model_key_in(text, locked).unwrap_err(),
+                ATLAS_MODEL_ADD_MANAGED
+            );
+        }
+        assert_eq!(
+            reveal_atlas_catalog_model_key_in(text, "missing").unwrap_err(),
+            ATLAS_MODEL_ADD_NOT_FOUND
+        );
+        assert_eq!(
+            reveal_atlas_catalog_model_key_in(text, "  ").unwrap_err(),
+            ATLAS_MODEL_ADD_NOT_FOUND
+        );
     }
 
     #[test]

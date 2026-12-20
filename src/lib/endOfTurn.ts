@@ -9,6 +9,7 @@ export type EndOfTurnReason =
   | "user_stop"
   | "agent_exit"
   | "stall"
+  | "max_turns_reached"
   | "permission_denied"
   | "cli_upgrade"
   | "app_update"
@@ -21,7 +22,7 @@ export type EndOfTurnReason =
   | "unknown";
 
 export function endOfTurnChipShowsContinue(reason: EndOfTurnReason): boolean {
-  return reason === "host_exit" || reason === "agent_exit" || reason === "user_stop";
+  return reason === "max_turns_reached" || reason === "host_exit" || reason === "agent_exit" || reason === "user_stop";
 }
 
 export interface EndOfTurnChipModel {
@@ -32,6 +33,7 @@ export interface EndOfTurnChipModel {
     | "activity.cancelledAgentExit"
     | "activity.cancelled"
     | "endOfTurn.stall"
+    | "endOfTurn.maxTurns"
     | "endOfTurn.permissionDenied"
     | "endOfTurn.cliUpgrade"
     | "endOfTurn.appUpdate"
@@ -88,6 +90,13 @@ export function mapEndOfTurnReason(
       reason: "permission_denied",
       messageKey: "endOfTurn.permissionDenied",
       tone: "error",
+    };
+  }
+  if (r === "max_turns_reached") {
+    return {
+      reason: "max_turns_reached",
+      messageKey: "endOfTurn.maxTurns",
+      tone: "warning",
     };
   }
   if (r === "cli_upgrade") {

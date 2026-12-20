@@ -103,18 +103,22 @@ export function AtlasModelAddDialog({
   const [apiKey, setApiKey] = useState("");
   const [supportsVision, setSupportsVision] = useState(true);
   const [showKey, setShowKey] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<ReadonlySet<FieldId>>(new Set());
   const tRef = useRef(t);
   tRef.current = t;
+  const revealSeqRef = useRef(0);
 
   useEffect(() => {
+    revealSeqRef.current += 1;
     if (!open) return;
     setError(null);
     setInvalid(new Set());
     setShowKey(false);
+    setRevealing(false);
     if (!editing) {
       setId("");
       setModel("");
@@ -156,8 +160,48 @@ export function AtlasModelAddDialog({
       });
     return () => {
       cancel = true;
+      revealSeqRef.current += 1;
     };
   }, [open, editing, editId]);
+
+  const toggleShowKey = () => {
+    if (showKey) {
+      setShowKey(false);
+      return;
+    }
+    if (!editing || apiKey.trim() || revealing) {
+      setShowKey(true);
+      return;
+    }
+    const target = id.trim();
+    if (!target) {
+      setShowKey(true);
+      return;
+    }
+    const seq = ++revealSeqRef.current;
+    setRevealing(true);
+    setError(null);
+    void api
+      .providersAtlasModelRevealKey(target)
+      .then((key) => {
+        if (seq !== revealSeqRef.current) return;
+        setApiKey((current) => (current.trim() ? current : key));
+        setShowKey(true);
+      })
+      .catch((err: unknown) => {
+        if (seq !== revealSeqRef.current) return;
+        const detail = err instanceof Error ? err.message : String(err ?? "");
+        const known = ERROR_KEYS[detail.trim()];
+        setError(
+          known
+            ? tRef.current(known)
+            : `${tRef.current("settings.availableModelsRevealFailed")} ${detail}`.trim(),
+        );
+      })
+      .finally(() => {
+        if (seq === revealSeqRef.current) setRevealing(false);
+      });
+  };
 
   const clearInvalid = (field: FieldId) => {
     setInvalid((prev) => {
@@ -299,7 +343,7 @@ export function AtlasModelAddDialog({
           <button
             type="button"
             className="btn btn--solid"
-            disabled={locked}
+            disabled={locked || revealing}
             onClick={submit}
           >
             {busy
@@ -477,10 +521,15 @@ export function AtlasModelAddDialog({
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
-                  disabled={locked}
-                  onClick={() => setShowKey((v) => !v)}
+                  disabled={locked || revealing}
+                  aria-busy={revealing || undefined}
+                  onClick={toggleShowKey}
                 >
-                  {showKey ? t("prov.keyHide") : t("prov.keyShow")}
+                  {revealing
+                    ? t("settings.availableModelsRevealing")
+                    : showKey
+                      ? t("prov.keyHide")
+                      : t("prov.keyShow")}
                 </button>
               </div>
             </div>

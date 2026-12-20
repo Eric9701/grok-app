@@ -528,6 +528,7 @@ impl SessionManager {
                         .map(str::to_string);
                     let runtime_ok = live_runtime.as_deref() == want_runtime.as_deref();
                     let ready_match = matches!(s.fsm.state(), SessionState::Ready)
+                        && Self::binding_for_prompt(s).is_some()
                         && !Self::live_session_is_busy(s)
                         && s.project_path == project_path
                         && s.effort.as_deref() == Some(prefs.effort.as_str())
@@ -575,7 +576,10 @@ impl SessionManager {
                         .as_ref()
                         .is_none_or(|acp| acp.runtime_profile_id() == want_runtime.as_deref())
                 });
-                if runtime_ok {
+                let bound_or_busy = self.inner.lock().as_ref().is_some_and(|s| {
+                    Self::live_session_is_busy(s) || Self::binding_for_prompt(s).is_some()
+                });
+                if runtime_ok && bound_or_busy {
                     self.emit_live_pending_stream(&app);
                     let snap = self.snapshot();
                     Self::emit_state(&app, &snap);
@@ -610,7 +614,7 @@ impl SessionManager {
                     .acp
                     .as_ref()
                     .is_none_or(|acp| acp.runtime_profile_id() == want_runtime.as_deref());
-                if !effort_ok || !policy_ok || !route_ok || !runtime_ok {
+                if !effort_ok || !policy_ok || !route_ok || !runtime_ok || Self::binding_for_prompt(&live).is_none() {
                     tracing::info!(
                         session = %meta.id,
                         parked_effort = ?live.effort,
@@ -750,11 +754,13 @@ impl SessionManager {
                     if preserve {
                         None
                     } else {
-                        guard.take().and_then(|mut s| s.acp.take())
+                        guard.take().and_then(|s| s.acp.map(|acp| (acp, s.process_id)))
                     }
                 };
-                if let Some(acp) = leftover {
-                    Self::kill_acp_bounded(&acp).await;
+                if let Some((acp, process_id)) = leftover {
+                    if !self.has_other_process_tenant(&process_id, &meta.id) {
+                        Self::kill_acp_bounded(&acp).await;
+                    }
                 }
             }
             Self::emit_state(&app, &self.snapshot());
@@ -1001,6 +1007,7 @@ impl SessionManager {
                                         rejected.push("prewarm: started before this chat".into());
                                         None
                                     } else if p.acp.route_provider_id() == route
+                                        && p.acp.token_controls_match(&settings, meta.max_agent_turns)
                                         && gate(
                                             p.acp.is_alive(),
                                             p.policy,
@@ -1156,6 +1163,7 @@ impl SessionManager {
                                 meta = s.meta.clone();
                             }
                         }
+                        acp_align.bind_chat(&meta.id, &agent_sid);
                         self.persist_connect_meta(&mut meta);
                         let snap = self.snapshot();
                         Self::emit_state(&app, &snap);
@@ -1725,6 +1733,7 @@ impl SessionManager {
                         meta = s.meta.clone();
                     }
                 }
+                client.bind_chat(&meta.id, &agent_sid);
                 self.persist_connect_meta(&mut meta);
                 let snap = self.snapshot();
                 Self::emit_state(&app, &snap);
@@ -2931,6 +2940,20 @@ mod connect_preserve_tests {
             stream_emit_flush_gen: 0,
             last_tool_heartbeat_emit: None,
         }
+    }
+
+    #[test]
+    fn binding_for_prompt_rejects_a_ready_agent_after_last_turn_rewind() {
+        let mut live = ready_live_for_snapshot_lock("chat");
+        live.acp = Some(crate::acp_client::AcpClient::test_stub(true));
+        assert_eq!(SessionManager::binding_for_prompt(&live).as_deref(), Some("agent-1"));
+        live.meta.agent_session_id = None;
+        assert_eq!(live.fsm.state(), SessionState::Ready);
+        assert!(SessionManager::binding_for_prompt(&live).is_none());
+        live.meta.agent_session_id = Some(" ".into());
+        assert!(SessionManager::binding_for_prompt(&live).is_none());
+        live.meta.agent_session_id = Some("new".into());
+        assert_eq!(SessionManager::binding_for_prompt(&live).as_deref(), Some("new"));
     }
 
     #[test]

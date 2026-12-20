@@ -231,32 +231,67 @@ fn summarize_events_jsonl(path: &Path) -> String {
     };
     let mut turn_started = 0u64;
     let mut turn_completed = 0u64;
+    let mut tool_failures = 0u64;
     let mut errors = 0u64;
     let mut lines = 0u64;
     let mut stop_reasons: BTreeMap<String, u64> = BTreeMap::new();
     let mut open: HashMap<String, (String, i64)> = HashMap::new();
     let mut gaps: Vec<serde_json::Value> = Vec::new();
-    for line in BufReader::new(file).lines() {
-        let Ok(line) = line else { continue };
+    let mut invalid = 0u64;
+    let mut truncated = false;
+    let mut reader = BufReader::new(file);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let read = Read::by_ref(&mut reader)
+            .take(MAX_AGENT_FILE_BYTES + 1)
+            .read_until(b'\n', &mut buf);
+        match read {
+            Ok(0) => break,
+            Err(_) => {
+                invalid += 1;
+                break;
+            }
+            Ok(n) if n as u64 > MAX_AGENT_FILE_BYTES => {
+                invalid += 1;
+                if buf.last() != Some(&b'\n') && reader.skip_until(b'\n').is_err() {
+                    break;
+                }
+                continue;
+            }
+            Ok(_) => {}
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            invalid += 1;
+            continue;
+        };
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        lines += 1;
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            invalid += 1;
             continue;
         };
+        lines += 1;
         let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match kind {
             "turn_started" => turn_started += 1,
-            "turn_completed" => {
+            "turn_completed" | "turn_ended" => {
                 turn_completed += 1;
                 if let Some(reason) = value
                     .get("stop_reason")
                     .or_else(|| value.get("stopReason"))
+                    .or_else(|| value.get("outcome"))
                     .and_then(|v| v.as_str())
                 {
-                    *stop_reasons.entry(reason.to_string()).or_default() += 1;
+                    if reason.len() <= 128
+                        && (stop_reasons.len() < 128 || stop_reasons.contains_key(reason))
+                    {
+                        *stop_reasons.entry(reason.to_string()).or_default() += 1;
+                    } else {
+                        truncated = true;
+                    }
                 }
             }
             "error" => errors += 1,
@@ -268,10 +303,19 @@ fn summarize_events_jsonl(path: &Path) -> String {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-                    open.insert(id, (name, ts));
+                    if id.len() <= 256 && name.len() <= 256 && open.len() < 4096 {
+                        open.insert(id, (name, ts));
+                    } else {
+                        truncated = true;
+                    }
                 }
             }
             "tool_completed" | "tool_call_update" => {
+                if kind == "tool_completed"
+                    && matches!(value["outcome"].as_str(), Some("error" | "failed"))
+                {
+                    tool_failures += 1;
+                }
                 let Some(id) = event_tool_id(&value) else {
                     continue;
                 };
@@ -302,8 +346,11 @@ fn summarize_events_jsonl(path: &Path) -> String {
     let summary = serde_json::json!({
         "source": path.file_name().and_then(|s| s.to_str()).unwrap_or("events.jsonl"),
         "lines": lines,
+        "invalidLines": invalid,
+        "truncated":truncated,
         "turnStarted": turn_started,
         "turnCompleted": turn_completed,
+        "toolFailures": tool_failures,
         "errors": errors,
         "stopReasons": stop_reasons,
         "longToolGaps": gaps,
@@ -311,9 +358,9 @@ fn summarize_events_jsonl(path: &Path) -> String {
     });
     let text = serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".into());
     if text.len() > 64 * 1024 {
-        let mut capped: String = text.chars().take(16_000).collect();
-        capped.push_str("\n…\n");
-        capped
+        serde_json::json!({"lines":lines,"invalidLines":invalid,"turnStarted":turn_started,
+            "turnCompleted":turn_completed,"errors":errors,"truncated":true})
+        .to_string()
     } else {
         text
     }
@@ -345,6 +392,99 @@ fn event_unix_secs(value: &serde_json::Value) -> Option<i64> {
 const MAX_AGENT_FILES: usize = 24;
 const MAX_AGENT_FILE_BYTES: u64 = 768 * 1024;
 const MAX_AGENT_TOTAL_BYTES: u64 = 6 * 1024 * 1024;
+
+/// Only aggregate top-level totals once per observed agent. Parent totals
+/// already include child requests. Never export historical prompts or paths.
+fn session_inference_summary(
+    history: &serde_json::Value,
+    mut lookup: impl FnMut(&str) -> Option<PathBuf>,
+) -> serde_json::Value {
+    use serde_json::json;
+    const KEYS: [&str; 8] = [
+        "attempts",
+        "logicalCalls",
+        "inputTotal",
+        "outputTotal",
+        "cacheRead",
+        "missingInput",
+        "missingOutput",
+        "failed",
+    ];
+    let mut totals = [0u64; KEYS.len()];
+    let mut seen = std::collections::HashSet::new();
+    let mut generations = Vec::new();
+    let mut counted = 0;
+    let mut incomplete = history["history"]["truncated"] != false;
+    for row in history["history"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+    {
+        let Some(id) = row["agentSessionId"].as_str() else {
+            continue;
+        };
+        if !seen.insert(id) {
+            continue;
+        }
+        let summary = (|| {
+            if id.is_empty()
+                || id.len() > 128
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return None;
+            }
+            let dir = lookup(id)?;
+            if !fs::symlink_metadata(&dir).ok()?.is_dir() {
+                return None;
+            }
+            let path = dir.join("inference_summary.json");
+            let meta = fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > MAX_AGENT_FILE_BYTES {
+                return None;
+            }
+            let v: serde_json::Value = serde_json::from_reader(BufReader::new(
+                fs::File::open(path).ok()?.take(MAX_AGENT_FILE_BYTES),
+            ))
+            .ok()?;
+            if v["schemaVersion"] != 1 {
+                return None;
+            }
+            let mut values = [0u64; KEYS.len()];
+            for (i, k) in KEYS.iter().enumerate() {
+                values[i] = v["totals"][*k].as_u64()?;
+            }
+            Some((
+                values,
+                v["incomplete"] != false || v["droppedEvents"].as_u64() != Some(0),
+            ))
+        })();
+        if let Some((values, partial)) = summary {
+            let mut row_totals = json!({});
+            for (i, k) in KEYS.iter().enumerate() {
+                totals[i] = totals[i].saturating_add(values[i]);
+                row_totals[*k] = json!(values[i]);
+            }
+            counted += 1;
+            incomplete |= partial;
+            generations.push(json!({"agentSessionId":id,"totals":row_totals,"incomplete":partial}));
+        } else {
+            incomplete = true;
+            generations.push(json!({"agentSessionId":id,"status":"unavailable"}));
+        }
+    }
+    let mut combined = json!(null);
+    if counted > 0 {
+        for (i, k) in KEYS.iter().enumerate() {
+            combined[*k] = json!(totals[i]);
+        }
+    }
+    json!({"schemaVersion":1,"scope":"observed_agent_generations","coverage":"partial",
+        "incomplete":incomplete || counted == 0,"countedAgents":counted,
+        "totals":combined,"generations":generations})
+}
 
 /// Full session diagnostic zip for bug reports (messages, meta, logs, agent trail).
 /// Never includes secrets.json, auth tokens, or raw API keys.
@@ -493,8 +633,38 @@ pub fn write_session_bundle(
     append_app_logs(&mut zip, opts)?;
 
     // ── agent/ — Grok Build session trail ──────────────────────────────────
+    let history = store::agent_usage_index::export(session_id, meta.agent_session_id.as_deref());
+    write_zip_str(
+        &mut zip,
+        opts,
+        "agent/agent_generations.json",
+        &store::redact_text(&history.to_string()),
+    )?;
+    let usage = session_inference_summary(&history, |id| {
+        paths::find_agent_session_dir(id, project_path.as_deref(), &settings.session_data_mode)
+    });
+    write_zip_str(
+        &mut zip,
+        opts,
+        "agent/session_inference_summary.json",
+        &store::redact_text(&pretty_json(&usage)?),
+    )?;
+    let controls = serde_json::json!({"requested":settings.token_controls,
+        "maxAgentTurns":settings.max_agent_turns,
+        "lastHandshake":store::agent_usage_index::last_controls(session_id,meta.agent_session_id.as_deref())});
+    write_zip_str(
+        &mut zip,
+        opts,
+        "host/token_controls.json",
+        &pretty_json(&controls)?,
+    )?;
+    append_agent_session_files(
+        &mut zip,
+        opts,
+        agent_dir.as_deref(),
+        meta.agent_session_id.is_some(),
+    )?;
     if let Some(dir) = agent_dir.as_ref() {
-        append_agent_session_files(&mut zip, opts, dir)?;
         let note = serde_json::json!({
             "pathExists": true,
             // Path is useful for maintainers; home prefix is fine, no secrets.
@@ -681,75 +851,202 @@ fn append_app_logs(zip: &mut ZipWriter<fs::File>, opts: SimpleFileOptions) -> Re
     Ok(())
 }
 
+const CORE: [&str; 4] = [
+    "inference_summary.json",
+    "usage.json",
+    "signals.json",
+    "events_summary.json",
+];
+
+// Cut on byte boundaries before decoding. A truncated or malformed record
+// cannot turn the rest of the exported stream into invalid JSONL.
+fn agent_text(path: &Path, name: &str, len: u64) -> Result<(String, usize, usize), &'static str> {
+    let json = name.ends_with(".json");
+    let jsonl = name.ends_with(".jsonl");
+    if !json && !jsonl {
+        return read_capped_text(path, MAX_AGENT_FILE_BYTES)
+            .map(|s| (store::redact_text(&s), 0, 0))
+            .map_err(|_| "read_failed");
+    }
+    if json && len > MAX_AGENT_FILE_BYTES {
+        return Err("budget_exceeded");
+    }
+    let mut file = fs::File::open(path).map_err(|_| "read_failed")?;
+    let start = len.saturating_sub(MAX_AGENT_FILE_BYTES);
+    file.seek(SeekFrom::Start(start.saturating_sub(1)))
+        .map_err(|_| "read_failed")?;
+    let mut raw = Vec::new();
+    file.take(MAX_AGENT_FILE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| "read_failed")?;
+    if json {
+        if raw.len() as u64 != len {
+            return Err("in_progress");
+        }
+        let text = store::redact_text(std::str::from_utf8(&raw).map_err(|_| "read_failed")?);
+        serde_json::from_str::<serde_json::Value>(&text).map_err(|_| "in_progress")?;
+        return Ok((text, 1, 0));
+    }
+    let tail = if start == 0 {
+        &raw[..]
+    } else {
+        let offset = raw
+            .iter()
+            .position(|b| *b == b'\n')
+            .ok_or("budget_exceeded")?;
+        &raw[offset + 1..]
+    };
+    let mut output = String::new();
+    let mut valid = 0;
+    let mut invalid = 0;
+    // redact_text loads the local secrets once per invocation.
+    let sanitized = store::redact_text(&String::from_utf8_lossy(tail));
+    for text in sanitized.lines() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if serde_json::from_str::<serde_json::Value>(text).is_err() {
+            invalid += 1;
+            continue;
+        }
+        output.push_str(text);
+        output.push('\n');
+        valid += 1;
+    }
+    Ok((output, valid, invalid))
+}
+
 fn append_agent_session_files(
     zip: &mut ZipWriter<fs::File>,
     opts: SimpleFileOptions,
-    agent_dir: &Path,
+    agent_dir: Option<&Path>,
+    bound: bool,
 ) -> Result<(), String> {
-    let mut files: Vec<(SystemTime, PathBuf, String)> = Vec::new();
-    collect_agent_files(agent_dir, agent_dir, &mut files, 0)?;
-    files.sort_by_key(|b| std::cmp::Reverse(b.0));
-
-    let mut total: u64 = 0;
-    let mut count = 0usize;
-    for (_mtime, path, rel) in files {
-        if count >= MAX_AGENT_FILES {
-            break;
+    use serde_json::json;
+    let mut files = Vec::new();
+    if let Some(dir) = agent_dir {
+        collect_agent_files(dir, dir, &mut files, 0)?;
+    }
+    let reason = match agent_dir {
+        None if !bound => "no_agent_binding",
+        None => "read_failed",
+        Some(dir) if fs::read_dir(dir).is_err() => "read_failed",
+        _ => "not_produced",
+    };
+    let mut entries: BTreeMap<String, serde_json::Value> = CORE
+        .iter()
+        .map(|name| {
+            (
+                name.to_string(),
+                json!({"complete":false,"reason":reason,"exportBytes":0}),
+            )
+        })
+        .collect();
+    // Generate a full-range index before selecting the (possibly capped) tail.
+    let has_summary = files.iter().any(|(_, _, n)| n == "events_summary.json");
+    let mut total = 0u64;
+    let mut count = 0;
+    if !has_summary {
+        if let Some((_, path, _)) = files.iter().find(|(_, _, name)| name == "events.jsonl") {
+            let summary = store::redact_text(&summarize_events_jsonl(path));
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&summary) {
+                write_zip_str(zip, opts, "agent/events_summary.json", &summary)?;
+                total += summary.len() as u64;
+                count += 1;
+                entries.insert("events_summary.json".into(),json!({"source":"events.jsonl",
+                    "complete":value.get("error").is_none() && value["invalidLines"]==0 && value["truncated"]!=true,
+                    "exportBytes":total,"sourceBytes":fs::metadata(path).ok().map(|m|m.len()),
+                    "records":value["lines"],"invalidLines":value["invalidLines"]}));
+            }
         }
-        if total >= MAX_AGENT_TOTAL_BYTES {
-            break;
-        }
+    }
+    files.sort_by_key(|(mtime, _, name)| {
+        let rank = if CORE.contains(&name.as_str()) {
+            0
+        } else if name.starts_with("inference_trace") || name == "events.jsonl" {
+            1
+        } else {
+            2
+        };
+        (rank, std::cmp::Reverse(*mtime))
+    });
+    let mut observed = json!({"legacyModelCalls":null, "mainAttempts":null, "childAttempts":null,
+        "fromMs":null,"toMs":null,"scope":"current_agent","merge":"none"});
+    let mut omitted = 0usize;
+    for (_, path, rel) in files {
         let lower = rel.to_ascii_lowercase();
-        if lower.ends_with(".lock")
-            || lower.contains("secret")
+        if lower.contains("secret")
             || lower.contains("auth.json")
-            || lower.ends_with(".png")
-            || lower.ends_with(".jpg")
-            || lower.ends_with(".jpeg")
-            || lower.ends_with(".gif")
-            || lower.ends_with(".webp")
-            || lower.ends_with(".mp4")
-            || lower.ends_with(".zip")
+            || matches!(
+                lower.as_str(),
+                "manifest.json"
+                    | "resolved.json"
+                    | "agent_generations.json"
+                    | "session_inference_summary.json"
+            )
+            || ![".json", ".jsonl", ".txt", ".log", ".md"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
         {
             continue;
         }
-        // Prefer text-ish agent trail files.
-        let allow = lower.ends_with(".json")
-            || lower.ends_with(".jsonl")
-            || lower.ends_with(".txt")
-            || lower.ends_with(".log")
-            || lower.ends_with(".md");
-        if !allow {
-            continue;
-        }
-        let file_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        let text = match read_capped_text(&path, MAX_AGENT_FILE_BYTES) {
-            Ok(t) => t,
-            Err(_) => continue,
+        let name = rel.replace('\\', "/");
+        let len = fs::metadata(&path).ok().map(|m| m.len());
+        let result = if count >= MAX_AGENT_FILES - 2 || total >= MAX_AGENT_TOTAL_BYTES - 65536 {
+            Err("budget_exceeded")
+        } else {
+            len.ok_or("read_failed")
+                .and_then(|n| agent_text(&path, &lower, n))
         };
-        let bytes = text.len() as u64;
-        if total.saturating_add(bytes) > MAX_AGENT_TOTAL_BYTES && count > 0 {
-            break;
+        let (text, valid, invalid) = match result {
+            Ok((text, v, i))
+                if total + text.len() as u64 <= MAX_AGENT_TOTAL_BYTES - 65536
+                    && text.len() as u64 <= MAX_AGENT_FILE_BYTES =>
+            {
+                (text, v, i)
+            }
+            other => {
+                omitted += 1;
+                if CORE.contains(&name.as_str())
+                    || name == "events.jsonl"
+                    || name.starts_with("inference_trace") && entries.len() < 32
+                {
+                    entries.insert(
+                        name,
+                        json!({"sourceBytes":len,"exportBytes":0,"complete":false,
+                        "reason":other.err().unwrap_or("budget_exceeded")}),
+                    );
+                }
+                continue;
+            }
+        };
+        if matches!(name.as_str(), "usage.json" | "inference_summary.json") {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if name == "usage.json" {
+                    observed["legacyModelCalls"] = json!(value["session"]["modelCalls"].as_u64());
+                } else if value["schemaVersion"] == 1 {
+                    observed["mainAttempts"] =
+                        json!(value["byPurpose"]["main"]["attempts"].as_u64());
+                    observed["childAttempts"] =
+                        json!(value["byPurpose"]["subagent"]["attempts"].as_u64());
+                    observed["fromMs"] = json!(value["firstMs"].as_i64());
+                    observed["toMs"] = json!(value["lastMs"].as_i64());
+                    observed["incomplete"] = json!(value["incomplete"].as_bool());
+                }
+            }
         }
-        let scrubbed = store::redact_text(&text);
-        let zip_rel = rel.replace('\\', "/");
-        let zip_name = format!("agent/{zip_rel}");
-        write_zip_str(zip, opts, &zip_name, &scrubbed)?;
-        total = total.saturating_add(bytes);
+        write_zip_str(zip, opts, &format!("agent/{name}"), &text)?;
+        let capped = len.unwrap_or_default() > MAX_AGENT_FILE_BYTES;
+        entries.insert(name,json!({"sourceBytes":len,"exportBytes":text.len(),
+            "records":valid,"invalidLines":invalid,"complete":!capped && invalid==0,
+            "reason":if capped{Some("budget_exceeded")}else if invalid>0{Some("in_progress")}else{None}}));
+        total += text.len() as u64;
         count += 1;
-        // Tail cap drops the start of a huge events log. Keep a small full-file
-        // index so turn / error / long-tool facts are not lost with the head.
-        if file_len > MAX_AGENT_FILE_BYTES && zip_rel.ends_with("events.jsonl") {
-            let summary_rel = format!(
-                "{}events_summary.json",
-                zip_rel.trim_end_matches("events.jsonl")
-            );
-            let summary = summarize_events_jsonl(&path);
-            write_zip_str(zip, opts, &format!("agent/{summary_rel}"), &summary)?;
-            total = total.saturating_add(summary.len() as u64);
-        }
     }
-    Ok(())
+    let manifest = json!({"schemaVersion":1,"source":"current_agent","files":entries,
+        "coverage":if entries["inference_summary.json"]["complete"]==true{"partial"}else{"unknown"},
+        "observed":observed,"omittedFiles":omitted,"exportBytes":total,"history":"agent_generations.json"});
+    write_zip_str(zip, opts, "agent/manifest.json", &pretty_json(&manifest)?)
 }
 
 fn collect_agent_files(
@@ -766,8 +1063,14 @@ fn collect_agent_files(
         Err(_) => return Ok(()),
     };
     for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if kind.is_dir() {
             collect_agent_files(root, &path, out, depth + 1)?;
             continue;
         }
@@ -898,6 +1201,56 @@ fn remove_dir_all_retry(p: &std::path::Path) -> std::io::Result<()> {
         }
     }
     Err(last.unwrap())
+}
+
+#[cfg(test)]
+mod usage_export {
+    use super::*;
+    #[test]
+    fn usage_wins_over_newer_logs_and_handles_partial_jsonl() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("usage.json"), r#"{"session":{"modelCalls":92}}"#).unwrap();
+        fs::write(
+            dir.join("signals.json"),
+            "x".repeat(MAX_AGENT_FILE_BYTES as usize + 1),
+        )
+        .unwrap();
+        let line = format!(
+            "{}\n{}\n{{",
+            "文".repeat(300_000),
+            r#"{"type":"turn_started"}"#
+        );
+        fs::write(dir.join("events.jsonl"), line).unwrap();
+        for i in 0..28 {
+            fs::write(dir.join(format!("{i}.txt")), "test").unwrap();
+        }
+        let out = dir.join("test.zip");
+        let mut zip = ZipWriter::new(fs::File::create(&out).unwrap());
+        append_agent_session_files(&mut zip, SimpleFileOptions::default(), Some(&dir), true)
+            .unwrap();
+        drop(zip.finish().unwrap());
+        let mut archive = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        let mut read = |name: &str| -> serde_json::Value {
+            serde_json::from_reader(archive.by_name(name).unwrap()).unwrap()
+        };
+        let manifest = read("agent/manifest.json");
+        assert_eq!(
+            manifest["files"]["signals.json"]["reason"],
+            "budget_exceeded"
+        );
+        assert_eq!(
+            manifest["files"]["inference_summary.json"]["reason"],
+            "not_produced"
+        );
+        assert_eq!(manifest["files"]["events.jsonl"]["invalidLines"], 1);
+        assert_eq!(read("agent/usage.json")["session"]["modelCalls"], 92);
+        assert_eq!(manifest["observed"]["legacyModelCalls"], 92);
+        assert_eq!(read("agent/events_summary.json")["turnStarted"], 1);
+        assert_eq!(read("agent/events.jsonl")["type"], "turn_started");
+        drop(archive);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)]

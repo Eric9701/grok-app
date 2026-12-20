@@ -59,6 +59,9 @@ impl SessionManager {
         }
         if let Ok(meta) = store::clear_session_agent_link(app_sid) {
             let _ = self.with_session_mut(app_sid, |s| {
+                if let Some(acp) = &s.acp {
+                    acp.forget_hidden_binding(app_sid);
+                }
                 s.meta.agent_session_id = meta.agent_session_id.clone();
                 s.meta.fork_agent_session = meta.fork_agent_session;
             });
@@ -73,6 +76,10 @@ impl SessionManager {
         if let Some(target) = session_id.as_deref().filter(|s| !s.trim().is_empty()) {
             self.stop_turn_before_rewind(&app, target).await?;
         }
+        // A send must not capture the old id between the rewind RPC and
+        // removal of the final user turn from the journal.
+        let _focus = self.try_lock_connect(REWIND_AGENT_RPC_BUDGET).await
+            .ok_or_else(|| "connect busy during rewind".to_string())?;
         let (backend, app_sid, acp, agent_sid, user_prompt_count) = {
             let guard = self.inner.lock();
             let s = guard.as_ref().ok_or("no active session")?;
@@ -84,6 +91,9 @@ impl SessionManager {
                     ));
                 }
             }
+            if Self::live_session_is_busy(s) {
+                return Err("cannot rewind while a turn is running".into());
+            }
             let msgs = store::load_messages(&s.app_session_id);
             let user_prompt_count = store::user_prompt_count(&msgs);
             if user_prompt_count == 0 {
@@ -93,7 +103,7 @@ impl SessionManager {
                 s.backend.clone(),
                 s.app_session_id.clone(),
                 s.acp.clone(),
-                s.meta.agent_session_id.clone(),
+                Self::binding_for_prompt(s),
                 user_prompt_count,
             )
         };
