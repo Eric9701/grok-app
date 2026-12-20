@@ -11,6 +11,42 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [0.2.56] - 2026-12-20
+
+> **Highlight:** Settings can limit how many tokens a local chat uses.
+>
+> **中文 · 亮点：** 设置可以限制本地对话的 Token 用量。
+
+### Added
+
+- Editing a shared model can show the saved API key. Managed keys stay hidden.
+- Settings can limit tokens for a local Atlas chat. You can skip summaries and title refreshes, set compact and MCP limits, and the change applies after reconnect.
+- A knowledge base list from chat tools can be read in pages.
+
+**中文 · 新增**
+
+- 编辑共享模型时可以显示已保存的 API Key。托管密钥仍不显示。
+- 设置可以限制本地 Atlas 对话的 Token。可以跳过摘要和标题刷新，并设置压缩比例和 MCP 上限，重连后生效。
+- 对话工具读取知识库列表时可以分页。
+
+### Changed
+
+- A large knowledge graph shows nodes one page at a time. Search and a path can still open a node from another page.
+- Knowledge base search prefers a full title match. Chinese text can be found by a short phrase.
+
+**中文 · 变更**
+
+- 很大的知识图谱会分页显示节点。搜索和路径仍能打开另一页上的节点。
+- 知识库搜索会优先匹配完整标题。中文可以用短词找到。
+
+### Fixed
+
+- A chat that reaches the agent turn limit says so.
+
+**中文 · 修复**
+
+- 对话达到 Agent 轮次上限时会说明原因。
+
 ## [0.2.55] - 2026-12-17
 
 > **Highlight:** Atlas can use the side browser and remote terminals after you approve.
