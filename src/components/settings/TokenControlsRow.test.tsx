@@ -51,7 +51,7 @@ describe("TokenControlsRow", () => {
       autoCompactPercent: 55, mcpOutputBytes: 8192 };
     vi.mocked(api.settingsGet).mockResolvedValue({ tokenControls: old } as api.AppSettings);
     vi.mocked(api.activeTokenControls).mockResolvedValue(null);
-    vi.mocked(api.settingsSet).mockImplementation(async next => next as api.AppSettings);
+    vi.mocked(api.settingsSet).mockImplementation(async next => next as unknown as api.AppSettings);
     render(<TokenControlsRow />);
     const upgrade = await screen.findByText("settings.tokenSkipRecommended");
     expect(api.settingsSet).not.toHaveBeenCalled();
