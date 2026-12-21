@@ -11,23 +11,27 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
-## [Unreleased]
+## [0.2.57] - 2026-12-21
+
+> **Highlight:** One chat can use several shared SSH and JumpServer terminals.
+>
+> **中文 · 亮点：** 同一对话可以使用多个已授权的 SSH 和 JumpServer 终端。
 
 ### Added
 
-- Atlas can work across multiple shared SSH and JumpServer terminals in one chat.
+- Atlas can work across multiple shared SSH and JumpServer terminals in one chat. Up to eight authorized terminals can be used together.
 
 **中文 · 新增**
 
-- 同一对话可以并行操作多个已授权的 SSH 和 JumpServer 终端。
+- 同一对话可以并行操作多个已授权的 SSH 和 JumpServer 终端。一次最多八个。
 
 ### Fixed
 
-- Switching terminal tabs keeps SSH and JumpServer sharing active.
+- Switching terminal tabs keeps SSH and JumpServer sharing active. Switching chats or collapsing the panel pauses access.
 
 **中文 · 修复**
 
-- 切换终端标签时，SSH 和 JumpServer 的授权保持有效。
+- 切换终端标签时，SSH 和 JumpServer 的授权保持有效。切换对话或收起面板会暂停共享。
 
 ## [0.2.56] - 2026-12-20
 
