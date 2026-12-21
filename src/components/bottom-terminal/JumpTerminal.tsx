@@ -55,7 +55,27 @@ function control(sid: string, chat: string, viewSeq: number, action: string, ass
   return invoke<View | null>("jump_terminal_control", { request: { sid, chat, viewSeq, action, asset, requestId } });
 }
 
-export function JumpControl({ locale, sid, chat, profile }: Local & { sid: string; chat: string; profile: JumpProfile }) {
+export type TerminalShare = {
+  asset?: string;
+  mode?: Mode;
+  pending: boolean;
+  reviewId?: string;
+  editing: boolean;
+};
+export type ShareReporter = (tabId: string, share: TerminalShare | null) => void;
+type JumpControlProps = Local & {
+  sid: string;
+  chat: string;
+  profile: JumpProfile;
+  tabId?: string;
+  visible?: boolean;
+  reviewId?: string;
+  onShareChange?: ShareReporter;
+};
+
+export function JumpControl({
+  locale, sid, chat, profile, tabId = sid, visible = true, reviewId, onShareChange,
+}: JumpControlProps) {
   const tr = createT(locale as Locale);
   const [view, setView] = useState<View | null>(null);
   const [history, setHistory] = useState<RecordRow[]>([]);
@@ -69,6 +89,18 @@ export function JumpControl({ locale, sid, chat, profile }: Local & { sid: strin
   const grant = view?.grant?.chat === chat ? view.grant : null;
   const pending = grant?.pending?.automatic ? null : grant?.pending;
   const gateway = address(profile);
+  const editing = visible && (dialog === "grant" || dialog === "history");
+  const review = dialog === "review" ? pending?.id : undefined;
+  // Only metadata goes to the tab strip. The command stays in this PTY's control.
+  useLayoutEffect(() => {
+    onShareChange?.(tabId, {
+      asset: grant?.asset, mode: grant?.mode, pending: !!pending, reviewId: review, editing,
+    });
+  }, [onShareChange, tabId, grant?.asset, grant?.mode, pending?.id, review, editing]);
+  useLayoutEffect(() => () => onShareChange?.(tabId, null), [onShareChange, tabId]);
+  useEffect(() => {
+    if (!visible) setDialog(prev => prev === "review" ? prev : null);
+  }, [visible]);
   useLayoutEffect(() => {
     const activeSeq = ++nextViewSeq;
     viewSeq.current = activeSeq;
@@ -100,9 +132,9 @@ export function JumpControl({ locale, sid, chat, profile }: Local & { sid: strin
     };
   }, [sid, chat]);
   useEffect(() => {
-    if (pending) setDialog("review");
-    else setDialog(prev => prev === "review" ? null : prev);
-  }, [pending?.id]);
+    if (pending && !editing) setDialog("review");
+    else if (!pending) setDialog(prev => prev === "review" ? null : prev);
+  }, [pending?.id, editing]);
   async function act(action: string) {
     if (busy) return;
     setBusy(true);
@@ -141,26 +173,28 @@ export function JumpControl({ locale, sid, chat, profile }: Local & { sid: strin
     <button type="button" onClick={() => void terminalPtyWrite(sid, "\x03").catch(() => setError(true))}>Ctrl+C</button>
     <button type="button" onClick={() => void showHistory()}>{tr("jump.history")}</button>
     {error && <span role="alert">{tr("jump.unavailable")}</span>}
-    <GlassModal wrapBody open={dialog === "grant"} title={tr("side.browser.automation.allow")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+    <GlassModal wrapBody open={visible && dialog === "grant"} title={tr("side.browser.automation.allow")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
       footer={<>{(["read","confirm","relaxed"] as const).map(mode => <button type="button" className="btn btn--ghost" key={mode} disabled={!chat || !validAsset || busy} onClick={() => void act(mode)}>{tr(labels[mode])}</button>)}</>}>
       <div className="jump-form">
         <strong>{gateway}</strong>
         <p>{tr("jump.share")}</p>
+        <p>{tr("jump.multiShare")}</p>
         <p className="rp-modal-copy">{tr("jump.policy")}</p>
         <label>{tr("jump.asset")}<input value={asset} autoComplete="off" onChange={e => setAsset(e.target.value)}/></label>
         {!chat && <p>{tr("jump.unavailable")}</p>}
       </div>
     </GlassModal>
-    <GlassModal wrapBody open={dialog === "review" && !!pending} title={tr("jump.confirm")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+    <GlassModal wrapBody key={review} open={!!review && (!onShareChange || reviewId === review)} title={tr("jump.confirm")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
       footer={<>
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void act("reject")}>{tr("side.browser.automation.reject")}</button>
         <button type="button" className="btn btn--primary" disabled={busy || !pending} onClick={() => void act("approve")}>{tr("perm.allowOnce")}</button>
       </>}>
-      <p>{gateway} → <strong>{grant?.asset}</strong></p>
+      <p><strong>{profile.name} · {grant?.asset}</strong></p>
+      <p>{gateway}</p>
       <pre dir="ltr" className="jump-command">{pending?.command}</pre>
       <p>{tr("jump.review")}</p>
     </GlassModal>
-    <GlassModal wrapBody open={dialog === "history"} title={tr("jump.history")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+    <GlassModal wrapBody open={visible && dialog === "history"} title={tr("jump.history")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
       footer={history.length ? <>
         {clear && <button type="button" className="btn btn--ghost" onClick={() => setClear(false)}>{tr("common.cancel")}</button>}
         <button type="button" className="btn btn--ghost" onClick={() => clear ? void showHistory(true) : setClear(true)}>

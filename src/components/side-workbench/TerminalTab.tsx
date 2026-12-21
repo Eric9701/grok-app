@@ -15,7 +15,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { createT, type Locale, type MessageKey } from "@/i18n";
 import * as api from "@/lib/api";
-import { JumpControl, spawnJump } from "@/components/bottom-terminal/JumpTerminal";
+import { JumpControl, spawnJump, type ShareReporter } from "@/components/bottom-terminal/JumpTerminal";
 import type { JumpProfile } from "@/lib/bottomTerminal";
 import { listen } from "@/lib/api/host";
 import type {
@@ -49,6 +49,9 @@ import {
 
 export type TerminalTabProps = {
   jump?: JumpProfile;
+  sharePanelOpen?: boolean;
+  reviewId?: string;
+  onShareChange?: ShareReporter;
   chatId?: string | null;
   locale: Locale | string;
   tabId: string;
@@ -94,6 +97,9 @@ export function TerminalTab({
   projectPath,
   sshAlias = null,
   active = true,
+  sharePanelOpen = active,
+  reviewId,
+  onShareChange,
 }: TerminalTabProps) {
   const tr = useMemo(() => createT(locale as Locale), [locale]);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -131,6 +137,23 @@ export function TerminalTab({
     L.unlistenExit = null;
   }, []);
 
+  // Remember the PTY size across activations. ConPTY can repaint old login
+  // or menu text on resize, which the host must treat as a new auth prompt.
+  const lastSize = useRef<{ sid: string; cols: number; rows: number } | null>(null);
+  const syncPtySize = useCallback((term: Terminal) => {
+    const sid = sessionIdRef.current;
+    if (!sid || !term.cols || !term.rows) return;
+    const cols = Math.max(20, term.cols);
+    const rows = Math.max(5, term.rows);
+    const last = lastSize.current;
+    if (last?.sid === sid && last.cols === cols && last.rows === rows) return;
+    const size = { sid, cols, rows };
+    lastSize.current = size;
+    void api.terminalPtyResize(sid, cols, rows).catch(() => {
+      if (lastSize.current === size) lastSize.current = null;
+    });
+  }, []);
+
   const applyFontPrefs = useCallback(() => {
     const term = termRef.current;
     if (!term) return;
@@ -140,16 +163,11 @@ export function TerminalTab({
         loadTerminalFontFamily(),
       );
       fitRef.current?.fit();
-      const sid = sessionIdRef.current;
-      if (sid && term.cols && term.rows) {
-        void api
-          .terminalPtyResize(sid, term.cols, term.rows)
-          .catch(() => undefined);
-      }
+      syncPtySize(term);
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [syncPtySize]);
 
   // Create xterm once per mount.
   useEffect(() => {
@@ -353,6 +371,7 @@ export function TerminalTab({
         }
         sessionId = spawned.sessionId;
         sessionIdRef.current = sessionId;
+        lastSize.current = { sid: sessionId, cols: spawned.cols, rows: spawned.rows };
         registerTerminalPtySession(tabId, sessionId);
         const bound = normalizeTerminalCwd(spawned.cwd) || spawned.cwd;
         setBoundCwd(bound);
@@ -392,11 +411,7 @@ export function TerminalTab({
         // Apply size once session is live (hidden hosts start at 0×0 sometimes).
         try {
           fit?.fit();
-          if (term.cols && term.rows) {
-            void api
-              .terminalPtyResize(sessionId, term.cols, term.rows)
-              .catch(() => undefined);
-          }
+          syncPtySize(term);
         } catch {
           /* ignore */
         }
@@ -428,7 +443,7 @@ export function TerminalTab({
     };
     // projectPath is read at boot via bootProjectRef; restart picks up latest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabId, restartKey, clearListeners]);
+  }, [tabId, restartKey, clearListeners, syncPtySize]);
 
   // Focus + fit when becoming active / container resizes.
   useEffect(() => {
@@ -437,7 +452,6 @@ export function TerminalTab({
     const fit = fitRef.current;
     const el = hostRef.current;
     if (!term || !el) return;
-    const last = { cols: 0, rows: 0 };
     let raf = 0;
     let cancelSettle: (() => void) | null = null;
 
@@ -447,14 +461,7 @@ export function TerminalTab({
       } catch {
         /* ignore */
       }
-      const sid = sessionIdRef.current;
-      if (!sid || !term.cols || !term.rows) return;
-      if (term.cols === last.cols && term.rows === last.rows) return;
-      last.cols = term.cols;
-      last.rows = term.rows;
-      void api
-        .terminalPtyResize(sid, term.cols, term.rows)
-        .catch(() => undefined);
+      syncPtySize(term);
     };
 
     const apply = () => {
@@ -493,7 +500,7 @@ export function TerminalTab({
       ro?.disconnect();
       window.removeEventListener("resize", schedule);
     };
-  }, [active]);
+  }, [active, syncPtySize]);
 
   useEffect(() => {
     if (!active) return;
@@ -555,8 +562,9 @@ export function TerminalTab({
       data-ssh-alias={sshAlias || ""}
       data-interactive="1"
     >
-      {jump && ready && active && sessionIdRef.current && (
+      {jump && ready && sharePanelOpen && !sessionEnded && sessionIdRef.current && (
         <JumpControl key={sessionIdRef.current + "/" + chatId} locale={locale}
+          tabId={tabId} visible={active} reviewId={reviewId} onShareChange={onShareChange}
           sid={sessionIdRef.current} chat={chatId || ""} profile={jump} />
       )}
       {error ? (

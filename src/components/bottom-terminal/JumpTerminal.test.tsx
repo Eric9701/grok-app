@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { BottomTerminal } from "./BottomTerminal";
+import type { TerminalTabProps } from "@/components/side-workbench/TerminalTab";
 import { JumpConnect, JumpControl } from "./JumpTerminal";
 import { addBottomTerminalTab, emptyBottomTerminalState, takeBottomTerminalProjectSlice } from "@/lib/bottomTerminal";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/lib/api/host", () => ({ invoke, isDesktopHost: () => true }));
+
+// Replace xterm + the SSH process, retaining the real share controls and modal portals.
+vi.mock("@/components/side-workbench/TerminalTab", () => ({
+  TerminalTab: ({ tabId, chatId, jump, active, sharePanelOpen, reviewId, onShareChange }: TerminalTabProps) =>
+    jump && sharePanelOpen ? <JumpControl locale="en" sid={tabId} tabId={tabId} chat={chatId!}
+      profile={jump} visible={active} reviewId={reviewId} onShareChange={onShareChange} /> : null,
+}));
 
 const profile = { name: "demo", host: "gateway.example.org", user: "user", port: 2222 };
 beforeEach(() => {
@@ -40,6 +49,52 @@ describe("JumpServer", () => {
     state = addBottomTerminalTab(state, { id: "old" }, 1);
     state = addBottomTerminalTab(state, { id: "new" }, 1);
     expect(state.tabs.map(t => t.id)).toEqual(["gateway", "new"]);
+  });
+
+  it("keeps two same-profile grants active and queues only one review at a time", async () => {
+    const jump = { ...profile, name: "MY" };
+    const tabs = ["e90", "e91"].map(id => ({ jump, id, chatId: "a", name: jump.name, sessionKey: id }));
+    const pending = new Set(["e90", "e91"]);
+    invoke.mockImplementation(async (_cmd, { request: { sid, action } }) => {
+      if (action === "approve") pending.delete(sid);
+      if (action !== "status") return null;
+      return { grant: { mode: "confirm", chat: "a", asset: sid,
+        pending: pending.has(sid) ? { id: "req-" + sid, command: sid === "e90" ? "pwd" : "uptime" } : null } };
+    });
+    const panel = (activeId: string, chatId = "a", open = true) => (
+      <BottomTerminal locale="en" chatId={chatId}
+        state={{ open, activeId, height: 240, tabs: chatId === "a" ? tabs : [] }}
+        parkedTabs={chatId === "a" ? [] : tabs}
+        onAddTab={vi.fn()} onActivateTab={vi.fn()} onCloseTab={vi.fn()}
+        onCloseAllTabs={vi.fn()} onClosePanel={vi.fn()} onHeightChange={vi.fn()} />
+    );
+    const { rerender } = render(panel("e91"));
+    fireEvent.click(screen.getByText("Remote terminal"));
+    await waitFor(() => expect(screen.getAllByRole("tab").map(t => t.title)).toEqual(["MY · e90", "MY · e91"]));
+    const connection = screen.getByRole("dialog");
+    expect(connection.textContent).toContain("Remote terminal");
+    expect(screen.queryByText("pwd")).toBeNull();
+    fireEvent.click(within(connection).getByRole("button", { name: "Close" }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("MY · e90");
+    expect(screen.getByText("pwd")).toBeTruthy();
+    expect(screen.queryByText("uptime")).toBeNull();
+    rerender(panel("e90"));
+    const requests = (action: string) => invoke.mock.calls.map(([, {request}]) => request)
+      .filter(r => r.action === action);
+    expect(requests("pause")).toHaveLength(0);
+    fireEvent.click(screen.getByText("Allow once"));
+    await screen.findByText("uptime");
+    expect(requests("approve")).toEqual([expect.objectContaining({ sid: "e90", requestId: "req-e90" })]);
+    expect(screen.getByRole("dialog").textContent).toContain("MY · e91");
+    rerender(panel("e90", "b"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requests("pause").map(r => r.sid).sort()).toEqual(["e90", "e91"]);
+    rerender(panel("e90"));
+    await screen.findByText("uptime");
+    rerender(panel("e90", "a", false));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requests("pause")).toHaveLength(4);
+    expect(requests("approve")).toHaveLength(1);
   });
 
   it("requires explicit RSA/SHA-1 opt-in per gateway and resets it for a different address or port", () => {

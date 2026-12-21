@@ -22,7 +22,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { TerminalTab } from "@/components/side-workbench/TerminalTab";
 import { isSideTabMiddleClick } from "@/lib/sideWorkbench";
 import { paneSplitSizeStyle } from "@/lib/paneSplitMotion";
-import { JumpConnect } from "./JumpTerminal";
+import { JumpConnect, type ShareReporter, type TerminalShare } from "./JumpTerminal";
 import type { BottomTerminalState, BottomTerminalTab, JumpProfile } from "@/lib/bottomTerminal";
 
 export type BottomTerminalProps = {
@@ -98,6 +98,20 @@ export function BottomTerminal({
   }, []);
 
   const many = state.tabs.length > 1;
+  const [connecting, setConnecting] = useState(false);
+  const [shares, setShares] = useState(() => new Map<string, TerminalShare>());
+  const reportShare = useCallback<ShareReporter>((id, share) => {
+    setShares(prev => {
+      const next = new Map(prev);
+      // A new review joins the end of the queue, behind any open dialog.
+      if (!share || prev.get(id)?.reviewId !== share.reviewId) next.delete(id);
+      if (share) next.set(id, share);
+      return next;
+    });
+  }, []);
+  const reviewId = connecting || shares.get(state.activeId ?? "")?.editing
+    ? undefined
+    : Array.from(shares.values()).find(s => s.reviewId)?.reviewId;
 
   return (
     <div
@@ -124,7 +138,8 @@ export function BottomTerminal({
             <div className="rp-tabs__scroll bt__tabs" role="tablist">
               {state.tabs.map((tab, i) => {
                 const active = tab.id === state.activeId;
-                const label = tab.jump ? tab.name : many
+                const share = shares.get(tab.id);
+                const label = tab.jump ? [tab.name, share?.asset].filter(Boolean).join(" · ") : many
                   ? `${tr("side.tab.terminal")} ${i + 1}`
                   : tr("side.tab.terminal");
                 return (
@@ -152,6 +167,10 @@ export function BottomTerminal({
                   >
                     <IconTerminal size={14} />
                     <span className="rp-tab__name">{label}</span>
+                    {share?.mode && <span className="bt__share" data-pending={share.pending}>
+                      {tr(share.pending ? "changes.status.pending" : share.mode === "read"
+                        ? "side.browser.automation.readOnly" : share.mode === "confirm" ? "jump.strict" : "jump.relaxed")}
+                    </span>}
                     <span
                       className="rp-tab__x"
                       role="button"
@@ -175,7 +194,7 @@ export function BottomTerminal({
               })}
             </div>
             <div className="rp-chrome__actions">
-              {state.open && <JumpConnect locale={locale} connect={async profile => {
+              {state.open && <JumpConnect locale={locale} onOpenChange={setConnecting} connect={async profile => {
                 const owner = chatId || await ensureChat?.(null);
                 if (!owner) return false;
                 onAddTab(profile, owner);
@@ -236,6 +255,9 @@ export function BottomTerminal({
                 projectPath={projectPath}
                 sshAlias={sshAlias}
                 active={isActive}
+                sharePanelOpen={state.open && !!chatId && tab.chatId === chatId}
+                onShareChange={reportShare}
+                reviewId={reviewId}
               />
             </div>
           );

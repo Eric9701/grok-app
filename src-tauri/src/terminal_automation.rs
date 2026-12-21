@@ -156,7 +156,7 @@ struct State {
     connections: HashMap<String, ConnectionPrompt>,
     // Reconnects in the same chat/window can see previous decisions, without
     // writing commands to disk or including them in the MCP response.
-    histories: HashMap<(String, String, String), History>,
+    histories: HashMap<(String, String, String), Vec<History>>,
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 #[derive(Clone, Default)]
@@ -432,11 +432,28 @@ pub fn register(sid: &str, owner: String, chat: String, profile: &JumpProfile) {
         profile.host.to_ascii_lowercase(),
         profile.port
     );
-    let history = state
-        .histories
+    // Reuse a closed session's log on reconnect, never a live sibling's.
+    let State {
+        terminals,
+        histories,
+        ..
+    } = &mut *state;
+    let logs = histories
         .entry((owner.clone(), chat.clone(), gateway))
-        .or_default()
-        .clone();
+        .or_default();
+    let history = logs
+        .iter()
+        .find(|log| {
+            !terminals
+                .values()
+                .any(|t| Arc::ptr_eq(&t.history.0, &log.0))
+        })
+        .cloned()
+        .unwrap_or_else(|| {
+            let log = History::default();
+            logs.push(log.clone());
+            log
+        });
     state.terminals.insert(
         sid.into(),
         Terminal {
@@ -640,58 +657,63 @@ pub fn control(app: &AppHandle, owner: &str, req: Control) -> Result<Value, Stri
     state.check_view(&sid, owner, &chat, view_seq)?;
     let valid = state.valid(&chat, &ctx);
     let project = ctx.0.as_deref().unwrap_or(crate::store::GENERAL_PROJECT_ID);
-    let t = state.owner(&sid, owner)?;
-    t.expire();
-    match action.as_str() {
-        "revoke" => t.clear(),
-        "pause" => t.pause(),
-        "status" => {
-            if valid && t.grant.as_ref().is_some_and(|g| g.paused) {
-                // Only one PTY can be shared by this chat, including when the
-                // next tab activates before the previous cleanup is processed.
-                state.pause(&chat);
+    state
+        .owner(&sid, owner)?
+        .update(action, asset, valid.then_some(project))
+}
+
+impl Terminal {
+    fn update(
+        &mut self,
+        action: String,
+        asset: Option<String>,
+        project: Option<&str>,
+    ) -> Result<Value, String> {
+        let t = self;
+        t.expire();
+        match action.as_str() {
+            "revoke" => t.clear(),
+            "pause" => t.pause(),
+            "status" => t.status(project),
+            "history" | "clearHistory" => {
+                let mut rows = t.history.0.lock();
+                if action == "clearHistory" {
+                    rows.clear();
+                }
+                return Ok(json!({"history":*rows}));
             }
-            state.owner(&sid, owner)?.status(valid.then_some(project));
-        }
-        "history" | "clearHistory" => {
-            let mut rows = t.history.0.lock();
-            if action == "clearHistory" {
-                rows.clear();
+            "read" | "confirm" | "relaxed" => {
+                let project = project.ok_or("NOT_BOUND")?;
+                let asset = asset.unwrap_or_default();
+                if asset.is_empty()
+                    || asset.len() > 128
+                    || !asset
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:@-".contains(&b))
+                {
+                    return Err("INVALID_ASSET".into());
+                }
+                t.clear();
+                t.history.push(json!({"kind":action,"asset":asset}));
+                t.grant = Some(Grant {
+                    id: uuid(),
+                    project: project.into(),
+                    paused: false,
+                    query_ready: true,
+                    asset,
+                    chat: t.chat.clone(),
+                    mode: action,
+                    cursor: 0,
+                    output: String::new(),
+                    heartbeat: Instant::now(),
+                    pending: None,
+                    decision: "idle",
+                });
             }
-            return Ok(json!({"history":*rows}));
+            _ => return Err("NOT_BOUND".into()),
         }
-        "read" | "confirm" | "relaxed" if valid => {
-            let asset = asset.unwrap_or_default();
-            if asset.is_empty()
-                || asset.len() > 128
-                || !asset
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._:@-".contains(&b))
-            {
-                return Err("INVALID_ASSET".into());
-            }
-            state.pause(&chat);
-            let t = state.owner(&sid, owner)?;
-            t.clear();
-            t.history.push(json!({"kind":action,"asset":asset}));
-            t.grant = Some(Grant {
-                id: uuid(),
-                project: project.into(),
-                paused: false,
-                query_ready: true,
-                asset,
-                chat,
-                mode: action,
-                cursor: 0,
-                output: String::new(),
-                heartbeat: Instant::now(),
-                pending: None,
-                decision: "idle",
-            });
-        }
-        _ => return Err("NOT_BOUND".into()),
+        Ok(t.snapshot())
     }
-    Ok(state.owner(&sid, owner)?.snapshot())
 }
 
 #[derive(Deserialize, Default)]
@@ -821,6 +843,12 @@ impl State {
             }
         }
         if req.action == "terminal_list" {
+            list.sort_by(|a, b| {
+                a["asset"]
+                    .as_str()
+                    .cmp(&b["asset"].as_str())
+                    .then_with(|| a["terminalId"].as_str().cmp(&b["terminalId"].as_str()))
+            });
             Ok(Some(json!({"terminals":list})))
         } else {
             Err("NOT_BOUND".into())
@@ -1377,6 +1405,118 @@ mod tests {
     }
 
     #[test]
+    fn focus_reports_preserve_grant_and_pending_but_keyboard_input_revokes() {
+        use crate::pty_host::{
+            tests::{insert_test_session, remove_test_session},
+            write_bytes,
+        };
+        let sid = uuid();
+        insert_test_session(&sid, Box::new(std::io::sink()));
+        for input in ["p", "\r", "\x03", "\x1b[A", "\x1b[Otext", "\x1b[I\r"] {
+            let (mut st, ctx, req) = setup("confirm");
+            st.action("token", &ctx, &req, false).unwrap();
+            let t = st.terminals.remove("pty").unwrap();
+            let before = t.snapshot();
+            STATE.lock().terminals.insert(sid.clone(), t);
+            for report in ["\x1b[O", "\x1b[I"] {
+                write_bytes(&sid, report).unwrap();
+                assert_eq!(STATE.lock().terminals[&sid].snapshot(), before);
+            }
+            write_bytes(&sid, input).unwrap();
+            assert!(STATE.lock().terminals.remove(&sid).unwrap().grant.is_none());
+        }
+        remove_test_session(&sid);
+    }
+
+    #[test]
+    fn sibling_grants_have_independent_approvals_and_resume_together() {
+        let (mut st, ctx, mut req) = setup("confirm");
+        let (mut second, _, _) = setup("read");
+        st.terminals
+            .insert("second".into(), second.terminals.remove("pty").unwrap());
+        let grant = |st: &mut State, sid: &str, mode: &str, asset: &str| {
+            let t = st.owner(sid, "main").unwrap();
+            t.update(mode.into(), Some(asset.into()), Some("project"))
+                .unwrap();
+            t.grant.as_ref().unwrap().id.clone()
+        };
+        let a = grant(&mut st, "pty", "confirm", "e90");
+        let b = grant(&mut st, "second", "relaxed", "e91");
+        let list = |st: &mut State| {
+            st.action(
+                "token",
+                &ctx,
+                &Request {
+                    action: "terminal_list".into(),
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap()
+            .unwrap()["terminals"]
+                .clone()
+        };
+        assert_eq!(list(&mut st).as_array().unwrap().len(), 2);
+        req.command = Some("pwd".into());
+        req.terminal_id = Some(a.clone());
+        assert_eq!(
+            st.action("token", &ctx, &req, false).unwrap().unwrap()["automatic"],
+            false
+        );
+        req.terminal_id = Some(b.clone());
+        assert_eq!(
+            st.action("token", &ctx, &req, false).unwrap().unwrap()["automatic"],
+            true
+        );
+        let id = st.terminals["second"].snapshot()["grant"]["pending"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(st
+            .owner("pty", "main")
+            .unwrap()
+            .decide("chat", &id, "approve")
+            .is_err());
+        let t = st.owner("second", "main").unwrap();
+        assert_eq!(
+            t.decide("chat", &id, "auto").unwrap().as_deref(),
+            Some("pwd\r")
+        );
+        t.observe("second only");
+        assert!(st.terminals["pty"]
+            .grant
+            .as_ref()
+            .unwrap()
+            .pending
+            .is_some());
+        assert!(st.terminals["pty"]
+            .grant
+            .as_ref()
+            .unwrap()
+            .output
+            .is_empty());
+        st.pause("chat");
+        assert_eq!(list(&mut st), json!([]));
+        for sid in ["pty", "second"] {
+            st.owner(sid, "main")
+                .unwrap()
+                .update("status".into(), None, Some("project"))
+                .unwrap();
+        }
+        let restored = list(&mut st);
+        assert_eq!(restored.as_array().unwrap().len(), 2);
+        assert_ne!(restored[0]["terminalId"], a);
+        assert_ne!(restored[1]["terminalId"], b);
+        assert_eq!(restored[0]["decision"], "idle");
+        req.action = "terminal_status".into();
+        assert!(st.action("token", &ctx, &req, false).is_err());
+        req.action = "terminal_stop".into();
+        req.terminal_id = Some(restored[0]["terminalId"].as_str().unwrap().into());
+        st.action("token", &ctx, &req, false).unwrap();
+        assert_eq!(list(&mut st), json!([restored[1]]));
+    }
+
+    #[test]
     fn history_survives_reconnect_but_is_isolated_and_bounded() {
         let owner = uuid();
         let chat = uuid();
@@ -1396,7 +1536,15 @@ mod tests {
             close(&sid);
             history
         };
-        let history = open(&chat, &profile);
+        let first = uuid();
+        register(&first, owner.clone(), chat.clone(), &profile);
+        let history = STATE.lock().terminals[&first].history.clone();
+        history.push(json!({"n":-1}));
+        let second = open(&chat, &profile);
+        assert!(second.0.lock().is_empty());
+        second.push(json!({"n":-2}));
+        assert_eq!(history.0.lock().len(), 1);
+        close(&first);
         for i in 0..105 {
             history.push(json!({"n":i}));
         }

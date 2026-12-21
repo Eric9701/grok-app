@@ -469,7 +469,12 @@ pub fn spawn(
 }
 
 pub fn write_bytes(session_id: &str, data: &str) -> Result<(), String> {
-    crate::terminal_automation::takeover(session_id);
+    // With DECSET 1004, xterm sends these standalone focus reports via
+    // onData when tabs change. Forward them without treating them as typing.
+    // Mixed data (including a paste with a report prefix) still takes over.
+    if !matches!(data, "\x1b[I" | "\x1b[O") {
+        crate::terminal_automation::takeover(session_id);
+    }
     write_checked(session_id, || Ok(data))
 }
 

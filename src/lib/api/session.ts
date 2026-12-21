@@ -791,11 +791,36 @@ export type JournalPage = {
   after: string | null;
 };
 
-export function sessionMessagePage(
+export async function sessionMessagePage(
   id: string,
   opts: { reconcile?: boolean; before?: JournalCursor; around?: string; after?: string } = {},
 ) {
-  return invoke<JournalPage>("session_message_page", { id, reconcile: false, ...opts });
+  const read = (args: typeof opts) =>
+    invoke<JournalPage>("session_message_page", { id, reconcile: false, ...args });
+  const first = await read(opts);
+  // Physical pages count tool steps. Conversation mode hides standalone
+  // tools, so walk to the nearest dialogue page before publishing a window.
+  // Targeted reads (including expanding one tool) must stay centered.
+  if (opts.around) return first;
+  const forward = !!opts.after;
+  const chunks = [first.rows];
+  const seen = new Set<string>();
+  let page = first;
+  while (page.rows.length && !page.rows.some((m) => m.role === "user" || m.role === "assistant")) {
+    const cursor = forward ? page.after : page.before;
+    if (!cursor) break;
+    const key = JSON.stringify(cursor);
+    if (seen.has(key)) throw new Error("Journal cursor did not advance");
+    seen.add(key);
+    page = await read(forward ? { after: page.after! } : { before: page.before! });
+    chunks.push(page.rows);
+  }
+  if (chunks.length === 1) return first;
+  return {
+    rows: (forward ? chunks : chunks.reverse()).flat(),
+    before: forward ? first.before : page.before,
+    after: forward ? page.after : first.after,
+  };
 }
 
 export function sessionFindMessages(id: string, query: string) {

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { call, tools } from "./atlas-terminal-mcp.mjs";
 
 test("no login, write or approval capability, redirects and malformed inputs rejected", async () => {
-  assert.deepEqual(tools.map(t => t.name), ["terminal_connect", "terminal_list", "terminal_status", "terminal_read", "terminal_wait", "terminal_propose", "terminal_stop"]);
+  assert.deepEqual(tools.map(t => t.name), ["terminal_connect", "terminal_list", "terminal_status", "terminal_read", "terminal_wait", "terminal_propose", "terminal_batch", "terminal_stop"]);
   const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
   let calls = 0;
   const send = () => { calls++; throw Error(); };
@@ -57,7 +57,7 @@ test("stdio bridge carries an explicitly approved command through a simulated ga
     return JSON.parse(res.content[0].text);
   }
   assert.equal((await rpc("initialize", {})).serverInfo.name, "atlas-terminal");
-  assert.equal((await rpc("tools/list", {})).tools.length, 7);
+  assert.equal((await rpc("tools/list", {})).tools.length, 8);
   const proposed = await tool("terminal_propose", { command: "cd /opt && pwd", cursor: 0 });
   assert.equal(proposed.decision, "pending");
   assert.equal(proposed.output, "");
@@ -97,4 +97,42 @@ test("a connection request passes only a saved name, never a host or login data"
   }
   assert.equal((await call("terminal_connect", {name:"test"}, env, send)).status, "pending");
   assert.equal(calls, 1);
+});
+
+test("batch dispatches concurrently, preserves target order and never repeats failures", async () => {
+  const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
+  const targets = ["one", "two", "three"].map((terminalId, cursor) => ({ terminalId, cursor, command: "pwd" }));
+  const calls = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const task = call("terminal_batch", {action:"terminal_propose", targets}, env, async (_url, init) => {
+    const req = JSON.parse(init.body);
+    calls.push(req);
+    if (req.terminalId === "one") await gate;
+    if (req.terminalId === "two") throw Error("timeout");
+    return { json: async () => req.terminalId === "three" ? {error:"NOT_BOUND"} : {decision:"pending"} };
+  });
+  assert.deepEqual(calls, targets.map(t => ({action:"terminal_propose", ...t})));
+  release();
+  const {results} = await task;
+  assert.deepEqual(results.map(r => [r.terminalId, r.error ?? r.decision]),
+    [["one","pending"], ["two","UNAVAILABLE"], ["three","NOT_BOUND"]]);
+  assert.equal(calls.length, 3);
+});
+
+test("invalid batches never dispatch even a valid first proposal", async () => {
+  const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
+  const a = {terminalId:"one", cursor:2, command:"pwd"};
+  const b = {...a, terminalId:"two"};
+  let calls = 0;
+  for (const patch of [
+    {targets:[]}, {targets:[a,a]}, {targets:[a,{...b,command:"ls\n"}]},
+    {targets:[a,{...b,approve:true}]}, {targets:[a,{...b,cursor:-1}]},
+    {targets:Array.from({length:9}, (_,i) => ({...a, terminalId:String(i)}))},
+    {action:"terminal_connect"}, {action:"terminal_batch"}, {action:"terminal_stop",targets:[{terminalId:"one"}]},
+    {action:"terminal_read"}, {approve:true},
+  ]) {
+    await assert.rejects(call("terminal_batch", {action:"terminal_propose",targets:[a,b],...patch}, env, () => { calls++; }));
+  }
+  assert.equal(calls, 0);
 });

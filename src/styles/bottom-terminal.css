@@ -97,6 +97,23 @@
   min-width: 0;
 }
 
+.bt__tabs .rp-tab.rp-tab--named:has(.bt__share) {
+  max-width: min(280px, 65vw);
+}
+
+.bt__share {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.bt__share[data-pending="true"] {
+  font-weight: 600;
+  outline: 1px solid currentColor;
+}
+
 .bt__body {
   flex: 1 1 auto;
   min-height: 0;

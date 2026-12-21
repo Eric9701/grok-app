@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { UiCheck } from "@/components/settings/shared";
 import { GlassModal } from "@/components/GlassModal";
 import { createT, type Locale } from "@/i18n";
@@ -9,13 +9,19 @@ import {
 } from "@/lib/remoteProfiles";
 
 type Props = {
+  onOpenChange?: (open: boolean) => void;
   locale: Locale | string;
   connect: (profile: RemoteProfile) => void | Promise<boolean>;
 };
 
-export function RemoteConnect({ locale, connect }: Props) {
+export function RemoteConnect({ locale, connect, onOpenChange }: Props) {
   const tr = createT(locale as Locale);
   const [page, setPage] = useState<"list" | "edit" | "import" | null>(null);
+  const open = !!page;
+  useLayoutEffect(() => {
+    onOpenChange?.(open);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
   const [saved, setSaved] = useState<RemoteProfile[]>([]);
   const [draft, setDraft] = useState(blankRemote);
   const [editing, setEditing] = useState<string | null>(null);
