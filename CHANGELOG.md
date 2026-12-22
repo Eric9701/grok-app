@@ -11,6 +11,32 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [0.2.58] - 2026-12-22
+
+> **Highlight:** MCP diagnostics show the current chat's servers.
+>
+> **中文 · 亮点：** MCP 诊断会显示当前对话的服务器状态。
+
+### Added
+
+- MCP diagnostics show whether the current chat's servers are running. Tool counts, startup time, and the last call are listed.
+- A long tool call shows how much of its arguments has been generated.
+
+**中文 · 新增**
+
+- MCP 诊断会显示当前对话的服务器是否在运行。还会列出工具数量、启动耗时和最近一次调用。
+- 工具参数还在生成时，对话会显示已经写出的数量。
+
+### Fixed
+
+- An expired question closes and says that no answer was sent. Dismiss stays available while a submit is in progress.
+- A missing final answer can be filled in after the turn ends. The next message waits until the previous reply is saved.
+
+**中文 · 修复**
+
+- 提问过期后会关闭，并说明没有发送回答。提交进行中仍可以忽略。
+- 回合结束后，缺失的最终回答可以补回来。下一条消息会等上一条回复保存后再发出。
+
 ## [0.2.57] - 2026-12-21
 
 > **Highlight:** One chat can use several shared SSH and JumpServer terminals.
