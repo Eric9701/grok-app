@@ -148,6 +148,7 @@ import {
 import { detectAppPlatform } from "@/lib/appPlatform";
 import { IconShield } from "@/components/icons";
 import { Thinking } from "./Thinking";
+import { ToolArgumentProgress } from "./ToolArgumentProgress";
 import { LeadFragmentsStrip } from "./LeadFragmentsStrip";
 import { BackBottom } from "./BackBottom";
 import { InlineUserEdit } from "./InlineUserEdit";
@@ -1548,6 +1549,9 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
                 startedAt={null}
               />
             </div>
+          ) : null}
+          {m.streaming && sessionId ? (
+            <ToolArgumentProgress id={sessionId} locale={locale} />
           ) : null}
           {/* Body-less turn with only attachments */}
           {!contentSegCount && displayAttachments?.length ? (

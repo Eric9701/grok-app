@@ -128,6 +128,7 @@ impl SessionManager {
         let (goal_cmd, request_text) = detach_current_goal_command(&stripped_text);
         let journal_lock = self.post_turn_journal_lock(&app_sid);
         let journal_guard = journal_lock.lock().await;
+        journal_writer::drain(&app_sid).await;
         let open = self.with_session_mut(&app_sid, |s| {
             if let Some(target) = session_id.as_deref() {
                 if s.app_session_id != target {
@@ -567,6 +568,7 @@ impl SessionManager {
             // bound” id may belong to another App session — prompts must
             // target this chat's own agent session.
             let outcome = acp.prompt_for(&agent_sid, &agent_prompt, Some(&turn_id)).await;
+            journal_writer::drain(&turn_sid).await;
             match outcome {
                 Err(e) => {
                     // Route by session id: this chat may have been demoted to

@@ -98,6 +98,7 @@ export const ruChat = {
   "chat.thinkingLabel": "Размышление",
   "chat.thinkingFor": "Размышляет {duration}",
   "chat.waitingFirstToken": "Всё ещё ждём первый ответ…",
+  "chat.toolArguments": "Формирование аргументов инструмента · {bytes} байт · {duration}",
   "chat.providerRetrying": "Повтор провайдера {attempt}/{max}",
   "chat.providerRetryingWithReason": "Повтор провайдера {attempt}/{max}: {reason}",
   "chat.workedFor": "Работал {duration}",

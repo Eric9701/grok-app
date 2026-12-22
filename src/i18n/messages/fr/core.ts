@@ -245,6 +245,7 @@ export const frCore = {
   "perm.hintDeny": "Bloquer cette action et en informer l’agent.",
   "perm.autoDenyCountdown": "Refus automatique dans {seconds} s",
   "perm.expiredClosed": "La demande d’autorisation a expiré ou a été annulée. L’invite a été fermée.",
+  "askUser.expired": "Cette question a expiré. Aucune réponse n’a été envoyée.",
   "askUser.title": "Question de l’agent",
   "askUser.submit": "Envoyer",
   "askUser.cancel": "Masquer",

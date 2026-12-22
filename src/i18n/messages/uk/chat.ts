@@ -98,6 +98,7 @@ export const ukChat = {
   "chat.thinkingLabel": "Міркування",
   "chat.thinkingFor": "Міркував {duration}",
   "chat.waitingFirstToken": "Досі чекаємо першу відповідь…",
+  "chat.toolArguments": "Формування аргументів інструмента · {bytes} байт · {duration}",
   "chat.providerRetrying": "Повтор провайдера {attempt}/{max}",
   "chat.providerRetryingWithReason": "Повтор провайдера {attempt}/{max}: {reason}",
   "chat.workedFor": "Працював {duration}",

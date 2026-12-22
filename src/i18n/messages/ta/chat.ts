@@ -98,6 +98,7 @@ export const taChat = {
   "chat.thinkingLabel": "சிந்தனை",
   "chat.thinkingFor": "{duration}க்கு யோசிக்கிறேன்",
   "chat.waitingFirstToken": "முதல் பதிலுக்காக இன்னும் காத்திருக்கிறோம்…",
+  "chat.toolArguments": "கருவி அளவுருக்கள் உருவாகின்றன · {bytes} பைட்டுகள் · {duration}",
   "chat.providerRetrying": "வழங்குநரை மீண்டும் முயல்கிறது {attempt}/{max}",
   "chat.providerRetryingWithReason": "வழங்குநரை மீண்டும் முயல்கிறது {attempt}/{max}: {reason}",
   "chat.workedFor": "{duration} இல் பணிபுரிந்தார்",

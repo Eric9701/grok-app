@@ -245,6 +245,7 @@ export const jaCore = {
   "perm.hintDeny": "この操作をブロックし、エージェントに伝えます。",
   "perm.autoDenyCountdown": "{seconds} 秒後に自動で拒否",
   "perm.expiredClosed": "権限リクエストはタイムアウトまたはキャンセルされたため、閉じました。",
+  "askUser.expired": "質問の回答期限が切れました。回答は送信されていません。",
   "askUser.title": "エージェントからの質問",
   "askUser.submit": "送信",
   "askUser.cancel": "閉じる",

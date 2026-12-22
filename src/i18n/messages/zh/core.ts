@@ -245,6 +245,7 @@ export const zhCore = {
   "perm.hintDeny": "阻止本次操作并告知 Agent。",
   "perm.autoDenyCountdown": "{seconds} 秒后自动拒绝",
   "perm.expiredClosed": "授权已超时或已取消，弹框已关闭。",
+  "askUser.expired": "提问已过期，未发送回答。",
   "askUser.title": "Agent 提问",
   "askUser.submit": "提交",
   "askUser.cancel": "忽略",

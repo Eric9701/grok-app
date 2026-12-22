@@ -6,6 +6,7 @@
 import * as api from "@/lib/api";
 import type { Locale, MessageKey } from "@/i18n";
 import { createT } from "@/i18n";
+import { SessionMcpRuntime } from "./SessionMcpRuntime";
 import { GlassModal } from "@/components/GlassModal";
 import { shortPathLabel } from "@/lib/extensionsUi";
 import { IconRefresh } from "@/components/icons";
@@ -284,6 +285,15 @@ export function ExtensionsPanelMcpModals(p: ExtensionsPanelMcpModalsProps) {
           </>
         }
       >
+        {doctorOpen && !doctorFocus && (
+          <>
+            <SessionMcpRuntime locale={locale} rerunning={doctorLoading} />
+            <h3 className="ext-runtime__title">
+              {tr("ext.mcp.runtime.config")}
+              {!doctorLoading && doctorReport && ` · ${doctorReport.summary.total}`}
+            </h3>
+          </>
+        )}
         {doctorLoading && (
           <p className="ext-empty">{tr("ext.mcp.doctorRunning")}</p>
         )}

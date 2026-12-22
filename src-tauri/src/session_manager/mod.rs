@@ -25,6 +25,7 @@ mod events;
 mod events_bg;
 mod fork_trim;
 mod journal;
+mod journal_writer;
 mod post_turn_reconcile;
 mod process;
 mod stream;

@@ -42,38 +42,48 @@ export function useAskUserQuestionnaire(
     setFreeText({});
     setBusy(false);
     timedOutRef.current = false;
-  }, [payload?.rpcId]);
+  }, [payload?.sessionId, payload?.rpcId, payload?.toolCallId]);
 
   const open = Boolean(payload && questions.length > 0);
   useEffect(() => {
-    if (!open || !payload || !(timeoutSec > 0)) {
+    if (!open || !payload || (!(timeoutSec > 0) && payload.expiresAtMs == null)) {
       setCountdownSec(null);
       return;
     }
     const clockKey = gateClockKey(payload.sessionId, payload.rpcId);
     const startedAt = resumeGateClock(getAskUserClocks(), clockKey);
+    const deadline = Math.min(
+      timeoutSec > 0 ? startedAt + timeoutSec * 1000 : Infinity,
+      payload.expiresAtMs ?? Infinity,
+    );
+    const budget = (deadline - startedAt) / 1000;
     timedOutRef.current = false;
-    setCountdownSec(askUserTimeoutRemainingSec(startedAt, timeoutSec));
+    setCountdownSec(askUserTimeoutRemainingSec(startedAt, budget));
     const tick = window.setInterval(() => {
       setCountdownSec(
-        askUserTimeoutRemainingSec(startedAt, timeoutSec, Date.now()),
+        askUserTimeoutRemainingSec(startedAt, budget, Date.now()),
       );
     }, 250);
-    const t = window.setTimeout(
-      () => {
-        if (timedOutRef.current || busyRef.current) return;
-        timedOutRef.current = true;
-        dropAskUserClock(clockKey);
-        void onCancelRef.current();
-      },
-      Math.max(0, timeoutSec * 1000 - (Date.now() - startedAt)),
-    );
+    // Browser timers overflow above 2^31-1 ms. Recheck the deadline on long waits.
+    let t: number;
+    const expire = () => {
+      const delay = deadline - Date.now();
+      if (delay > 0) {
+        t = window.setTimeout(expire, Math.min(delay, 2_147_483_647));
+        return;
+      }
+      if (timedOutRef.current || busyRef.current) return;
+      timedOutRef.current = true;
+      dropAskUserClock(clockKey);
+      void onCancelRef.current();
+    };
+    t = window.setTimeout(expire, Math.max(0, Math.min(deadline - Date.now(), 2_147_483_647)));
     return () => {
       window.clearTimeout(t);
       window.clearInterval(tick);
       setCountdownSec(null);
     };
-  }, [open, payload?.sessionId, payload?.rpcId, timeoutSec]);
+  }, [open, payload?.sessionId, payload?.rpcId, payload?.expiresAtMs, timeoutSec]);
 
   const canSubmit = useMemo(
     () => askUserCanSubmit(questions, selected, freeText),

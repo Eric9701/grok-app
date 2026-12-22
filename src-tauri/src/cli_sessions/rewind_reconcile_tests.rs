@@ -291,3 +291,120 @@ fn merged_stream_repair_requires_exact_history_and_unique_row() {
     );
     assert_eq!(turn[0].content, "progress\n\npar");
 }
+
+#[test]
+fn restarted_turn_recovers_missing_tail_and_tools_once() {
+    let mut journal = vec![
+        reconcile_test_message("u0", "user", "earlier"),
+        reconcile_test_message("a0", "assistant", "previous answer"),
+        reconcile_test_message("u1", "user", "current"),
+        reconcile_test_message("a1", "assistant", ""),
+    ];
+    journal[3].thought = Some("partial thinking".into());
+    let prompt = format!(
+        "{BOOTSTRAP_HEAD}User: earlier\nAssistant: previous answer\n{BOOTSTRAP_END}\ncurrent"
+    );
+    let mut rows = reconcile_test_rows(&[("user", &prompt)]);
+    for i in 1..=47 {
+        rows.push(("tool".into(), "done".into(), Some(format!("call-{i}"))));
+        if i <= 36 {
+            journal.push(reconcile_test_message(
+                &format!("tool-call-{i}"),
+                "tool",
+                "tool_step|completed|read_file|done\ndone",
+            ));
+        }
+    }
+    rows.push(("assistant".into(), "final answer".into(), None));
+    let fence = rewind_fence::RewindFence::default();
+    assert!(reconcile_history_rows(&mut journal, &rows, &HashMap::new(), &fence) >= 12);
+    assert_eq!(
+        reconcile_history_rows(&mut journal, &rows, &HashMap::new(), &fence),
+        0
+    );
+    assert_eq!(journal.len(), 51);
+    assert_eq!(journal[1].content, "previous answer");
+    assert_eq!(journal[3].id, "a1");
+    assert_eq!(journal[3].thought.as_deref(), Some("partial thinking"));
+    assert_eq!(journal[3].content, "final answer");
+    for i in 1..=47 {
+        assert_eq!(journal[3 + i].id, format!("tool-call-{i}"));
+    }
+}
+
+#[test]
+fn restarted_turn_rejects_ambiguous_prompts_and_partial_envelopes() {
+    let mut journal = vec![reconcile_test_message("u1", "user", "current")];
+    let fence = rewind_fence::RewindFence::default();
+    let wrapped = format!("{BOOTSTRAP_HEAD}history{BOOTSTRAP_END}\ncurrent");
+    for malformed in [
+        format!("history{BOOTSTRAP_END}\ncurrent"),
+        format!("{BOOTSTRAP_HEAD}history\ncurrent"),
+        format!("{wrapped} with edits"),
+    ] {
+        let rows = reconcile_test_rows(&[("user", &malformed), ("assistant", "stale")]);
+        assert_eq!(
+            reconcile_history_rows(&mut journal, &rows, &HashMap::new(), &fence),
+            0
+        );
+    }
+    journal.push(reconcile_test_message("u2", "user", "current"));
+    let rows = reconcile_test_rows(&[("user", &wrapped), ("assistant", "stale")]);
+    assert_eq!(
+        reconcile_history_rows(&mut journal, &rows, &HashMap::new(), &fence),
+        0
+    );
+}
+
+// Optional local regression check. Never unpack a bundle or write its contents
+// to the real journal. No prompt text, result text or tool input is logged.
+#[test]
+#[ignore = "set ATLAS_REPLAY_ZIP to a session bundle with a missing final answer"]
+fn replay_missing_answer_in_memory() {
+    use std::io::Read;
+    let file = std::fs::File::open(std::env::var_os("ATLAS_REPLAY_ZIP").unwrap()).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut read = |path: &str| {
+        let mut s = String::new();
+        zip.by_name(path)
+            .unwrap()
+            .take(32 * 1024 * 1024)
+            .read_to_string(&mut s)
+            .unwrap();
+        s
+    };
+    let mut journal: Vec<ChatMessageStored> =
+        serde_json::from_str(&read("host/messages.json")).unwrap();
+    let history = parse_history_rows_text(&read("agent/chat_history.jsonl")).unwrap();
+    let answer = &history.iter().rev().find(|r| r.0 == "assistant").unwrap().1;
+    let expected: std::collections::HashSet<_> = history
+        .iter()
+        .filter_map(|r| r.2.as_ref().map(|id| format!("tool-{id}")))
+        .collect();
+    let count_tools =
+        |rows: &[ChatMessageStored]| rows.iter().filter(|m| expected.contains(&m.id)).count();
+    let before = count_tools(&journal);
+    let fence = rewind_fence::RewindFence::default();
+    let tools = HashMap::new();
+    assert!(!journal
+        .iter()
+        .any(|m| m.role == "assistant" && m.content == *answer));
+    assert!(reconcile_history_rows(&mut journal, &history, &tools, &fence) > 0);
+    assert_eq!(
+        journal
+            .iter()
+            .filter(|m| m.role == "assistant" && m.content == *answer)
+            .count(),
+        1
+    );
+    assert_eq!(count_tools(&journal), expected.len());
+    assert_eq!(
+        reconcile_history_rows(&mut journal, &history, &tools, &fence),
+        0
+    );
+    println!(
+        "tool rows {before} -> {}, recovered {} chars, second pass unchanged",
+        expected.len(),
+        answer.chars().count()
+    );
+}

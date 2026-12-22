@@ -245,6 +245,7 @@ export const esCore = {
   "perm.hintDeny": "Bloquear esta acción e informar al agente.",
   "perm.autoDenyCountdown": "Denegación automática en {seconds} s",
   "perm.expiredClosed": "La solicitud de permiso expiró o se canceló, así que se cerró el aviso.",
+  "askUser.expired": "La pregunta ha caducado. No se ha enviado ninguna respuesta.",
   "askUser.title": "Pregunta del agente",
   "askUser.submit": "Enviar",
   "askUser.cancel": "Descartar",

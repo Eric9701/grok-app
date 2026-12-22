@@ -245,6 +245,7 @@ export const itCore = {
   "perm.hintDeny": "Blocca questa azione e comunicalo all’agente.",
   "perm.autoDenyCountdown": "Rifiuto automatico tra {seconds} s",
   "perm.expiredClosed": "La richiesta di permesso è scaduta o è stata annullata. La finestra è stata chiusa.",
+  "askUser.expired": "La domanda è scaduta. Nessuna risposta inviata.",
   "askUser.title": "Domanda dell’agente",
   "askUser.submit": "Invia",
   "askUser.cancel": "Ignora",

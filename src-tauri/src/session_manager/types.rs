@@ -185,10 +185,19 @@ pub struct UiPermissionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiAskUserRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
     pub rpc_id: u64,
     pub session_id: String,
     pub tool_call_id: Option<String>,
     pub questions: Vec<crate::acp_client::AskUserQuestionItem>,
+}
+
+impl UiAskUserRequest {
+    pub(super) fn expired(&self) -> bool {
+        self.expires_at_ms
+            .is_some_and(|ms| ms <= chrono::Utc::now().timestamp_millis() as u64)
+    }
 }
 
 /// Identity for routing ACP event pumps when multiple processes are warm.
@@ -410,14 +419,9 @@ pub(super) fn build_history_bootstrap(app_session_id: &str) -> Option<String> {
         crate::session_attach::NestedAttach::Expand,
         &crate::session_attach::StoreAttachJournal,
     )?;
-    let mut body = String::from(
-        "[Prior conversation context — this chat continues an existing Atlas session. \
-The agent process was restarted; use the following transcript for continuity ONLY. \
-Rules: do NOT re-greet; do NOT restate, quote, or re-answer prior assistant turns; \
-do NOT reprint the transcript in your reply; answer ONLY the new user message below.]\n\n",
-    );
+    let mut body = String::from(crate::cli_sessions::BOOTSTRAP_HEAD);
     body.push_str(&turns);
-    body.push_str("---\n\n[End of prior context. Continue with the user's new message below.]\n");
+    body.push_str(crate::cli_sessions::BOOTSTRAP_END);
     Some(body)
 }
 
@@ -964,85 +968,8 @@ type ToolJournalPersistTestHook = Box<dyn Fn(&PendingCompletedToolJournal) + Sen
 static TOOL_JOURNAL_PERSIST_TEST_HOOK: parking_lot::Mutex<Option<ToolJournalPersistTestHook>> =
     parking_lot::Mutex::new(None);
 
-/// Disk RMW for a terminal tool_step row (live + background paths).
-pub(super) fn persist_completed_tool_journal(
-    app_sid: String,
-    tool_call_id: String,
-    mid: String,
-    content: String,
-    is_error: bool,
-) {
-    persist_completed_tool_journal_job(PendingCompletedToolJournal {
-        app_sid,
-        tool_call_id,
-        mid,
-        content,
-        is_error,
-    });
-}
-
-pub(super) fn persist_completed_tool_journal_job(job: PendingCompletedToolJournal) {
-    #[cfg(test)]
-    {
-        if let Some(ref hook) = *TOOL_JOURNAL_PERSIST_TEST_HOOK.lock() {
-            hook(&job);
-        }
-    }
-    let PendingCompletedToolJournal {
-        app_sid,
-        tool_call_id,
-        mid,
-        content,
-        is_error,
-    } = job;
-    let mut msgs = store::load_messages(&app_sid);
-    if let Some(slot) = msgs.iter_mut().find(|m| m.id == mid) {
-        if tool_journal_richer(&slot.content, &content) {
-            slot.content = content;
-            slot.marker = Some("tool_step".into());
-            if let Err(e) = store::save_messages(&app_sid, &msgs) {
-                tracing::error!(
-                    session = %app_sid,
-                    tool = %tool_call_id,
-                    "tool journal update failed: {e}"
-                );
-            }
-        }
-        return;
-    }
-    if let Err(e) = store::append_message(
-        &app_sid,
-        ChatMessageStored {
-            id: mid,
-            role: "tool".into(),
-            content,
-            thought: None,
-            created_at: chrono::Utc::now(),
-            is_error,
-            attachments: None,
-            marker: Some("tool_step".into()),
-        },
-    ) {
-        tracing::error!(
-            session = %app_sid,
-            tool = %tool_call_id,
-            "tool journal append failed: {e}"
-        );
-    }
-}
-
-/// Schedule completed-tool journal RMW off the caller thread (and off any
-/// session-map lock the caller just dropped).
 pub(super) fn schedule_completed_tool_journal_persist(job: PendingCompletedToolJournal) {
-    tauri::async_runtime::spawn_blocking(move || {
-        persist_completed_tool_journal(
-            job.app_sid,
-            job.tool_call_id,
-            job.mid,
-            job.content,
-            job.is_error,
-        );
-    });
+    super::journal_writer::tool(job);
 }
 
 /// Test-only: invoke the persist hook without disk RMW.

@@ -1231,6 +1231,10 @@ pub fn parse_acp_updates_text(raw: &str) -> Vec<(String, String)> {
 /// position (and with real names from `events.jsonl`), not just user/assistant.
 fn parse_chat_history_rows(path: &Path) -> Result<Vec<(String, String, Option<String>)>, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("read chat_history: {e}"))?;
+    parse_history_rows_text(&raw)
+}
+
+fn parse_history_rows_text(raw: &str) -> Result<Vec<(String, String, Option<String>)>, String> {
     let mut out = Vec::new();
     for line in raw.lines() {
         let line = line.trim();
@@ -1407,6 +1411,23 @@ fn is_sole_line_at_attachment_path(path: &str) -> bool {
         return false;
     }
     p.split('/').filter(|s| !s.is_empty()).count() >= 2
+}
+
+pub(crate) const BOOTSTRAP_HEAD: &str = "[Prior conversation context — this chat continues an existing Atlas session. \
+The agent process was restarted; use the following transcript for continuity ONLY. \
+Rules: do NOT re-greet; do NOT restate, quote, or re-answer prior assistant turns; \
+do NOT reprint the transcript in your reply; answer ONLY the new user message below.]\n\n";
+pub(crate) const BOOTSTRAP_END: &str = "---\n\n[End of prior context. Continue with the user's new message below.]\n";
+
+// Only the first prompt of a restarted agent gets this exact host envelope.
+// Never use a general suffix match: old branches and repeated prompts can
+// otherwise silently attach an unrelated answer to the current turn.
+fn bootstrapped_query(content: &str) -> Option<&str> {
+    let rest = content.strip_prefix(BOOTSTRAP_HEAD)?;
+    let (history, tail) = rest.split_once(BOOTSTRAP_END)?;
+    let query = tail.strip_prefix('\n')?.trim();
+    (!history.trim().is_empty() && !query.is_empty() && !query.contains(BOOTSTRAP_END))
+        .then_some(query)
 }
 
 fn user_body_key(content: &str) -> String {
@@ -1814,14 +1835,24 @@ fn reconcile_history_rows(
             if fence.blocks_prompt(content) {
                 continue;
             }
-            if let Some(offset) = prompts[next_prompt..]
+            let wrapped = bootstrapped_query(content);
+            let query = wrapped.unwrap_or(content);
+            if wrapped.is_some() && fence.blocks_prompt(query) {
+                continue;
+            }
+            let key = user_body_key(query);
+            let mut candidates = prompts[next_prompt..]
                 .iter()
-                .position(|(_, body)| user_body_key(body) == user_body_key(content))
-            {
+                .enumerate()
+                .filter(|(_, (_, body))| user_body_key(body) == key);
+            if let Some((offset, _)) = candidates.next() {
+                if wrapped.is_some() && (key.is_empty() || candidates.next().is_some()) {
+                    continue;
+                }
                 let at = next_prompt + offset;
                 active_prompt = Some(prompts[at].0.clone());
                 next_prompt = at + 1;
-                matched_pairs.push((role.clone(), content.clone()));
+                matched_pairs.push((role.clone(), query.to_string()));
             }
             continue;
         }
@@ -1857,7 +1888,25 @@ fn reconcile_history_rows(
                     anchor = Some(idx);
                 }
                 CoverKind::Missing => {
-                    if let Some(idx) = extend_merged_assistant(
+                    // A thought-only live placeholder already owns the row id.
+                    // Keep its thought and do not create a second answer bubble.
+                    let turn = &journal[start + 1..end];
+                    let mut assistants = turn
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.role == "assistant");
+                    let empty = assistants.next().filter(|(_, row)| {
+                        prior_assistant.is_empty()
+                            && row.content.is_empty()
+                            && row.marker.is_none()
+                            && row.thought.is_some()
+                            && assistants.next().is_none()
+                            && !turn.iter().any(|m| m.is_error || m.role == "user")
+                    });
+                    if let Some((idx, _)) = empty {
+                        journal[start + 1 + idx].content = content.clone();
+                        anchor = Some(start + 1 + idx);
+                    } else if let Some(idx) = extend_merged_assistant(
                         &mut journal[start + 1..end],
                         &prior_assistant,
                         content,
@@ -1935,7 +1984,10 @@ fn reconcile_history_rows(
                 );
             }
         }
-        if let Some(slot) = journal.iter_mut().find(|m| m.id == mid) {
+        if let Some(idx) = journal[start + 1..end].iter().position(|m| m.id == mid) {
+            let idx = start + 1 + idx;
+            anchor = Some(idx);
+            let slot = &mut journal[idx];
             // Upgrade sparse rows (tool_step|…|tool|tool) to named rows; never
             // downgrade richer rows (tool_journal_richer guard).
             if tool_journal_richer(&slot.content, &row_content) {
@@ -1943,7 +1995,7 @@ fn reconcile_history_rows(
                 slot.marker = Some("tool_step".into());
                 changed += 1;
             }
-        } else {
+        } else if !journal.iter().any(|m| m.id == mid) {
             let row = ChatMessageStored {
                 id: mid,
                 role: "tool".into(),

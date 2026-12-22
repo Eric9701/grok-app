@@ -284,6 +284,13 @@ pub async fn mcp_oauth_status(
     Ok(crate::mcp_oauth::mcp_oauth_status(&name))
 }
 
+#[tauri::command]
+pub async fn session_mcp_runtime(
+    mgr: State<'_, Arc<SessionManager>>,
+) -> Result<Option<serde_json::Value>, String> {
+    mgr.focused_mcp_runtime().await
+}
+
 /// Run `grok mcp doctor --json` (optional server name) under the active GROK_HOME.
 #[tauri::command]
 pub async fn mcp_doctor(

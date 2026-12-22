@@ -232,6 +232,21 @@ impl SessionManager {
             return;
         }
 
+        // Older CLIs may only report terminal tool status.
+        let resolved = match &ev {
+            AcpEvent::InteractionResolved { tool_call_id } => Some(tool_call_id),
+            AcpEvent::ToolCall { tool_call_id, status, .. }
+                if crate::permission::tool_status_ends_permission_wait(status) => Some(tool_call_id),
+            _ => None,
+        };
+        if let Some(id) = resolved {
+            let closed = self.inner.lock().as_mut()
+                .filter(|s| s.process_id == process_id)
+                .and_then(|s| Self::take_finished_question(s, id));
+            if let Some(question) = closed {
+                self.notify_question_closed(app, question);
+            }
+        }
         match ev {
             AcpEvent::Stream {
                 kind,
@@ -350,7 +365,7 @@ impl SessionManager {
                 };
                 Self::emit_stream_payloads(app, pending_emits);
                 if let Some(pending) = pending_journal {
-                    Self::commit_stream_journal_flush(pending);
+                    journal_writer::stream(pending);
                 }
                 if let Some((sid, gen, delay_ms)) = need_schedule {
                     self.schedule_stream_emit_flush(app.clone(), sid, gen, delay_ms);
@@ -411,7 +426,7 @@ impl SessionManager {
                     }
                 };
                 Self::emit_stream_payloads(app, pending_emits);
-                Self::commit_session_persists(Some(app), pending_persists);
+                journal_writer::finish(app, pending_persists).await;
                 Self::emit_state(app, &self.snapshot());
                 Self::emit_empty_run_if_any(app, empty_run);
             }
@@ -523,7 +538,7 @@ impl SessionManager {
                             }
                         };
                         Self::emit_stream_payloads(app, pending_emits);
-                        Self::commit_session_persists(Some(app), pending_persists);
+                        journal_writer::finish(app, pending_persists).await;
                         Self::emit_empty_run_if_any(app, empty);
                     }
                 } else if auto_deny {
@@ -556,7 +571,7 @@ impl SessionManager {
                             }
                         };
                         Self::emit_stream_payloads(app, pending_emits);
-                        Self::commit_session_persists(Some(app), pending_persists);
+                        journal_writer::finish(app, pending_persists).await;
                         Self::emit_empty_run_if_any(app, empty);
                     }
                 } else {
@@ -782,7 +797,7 @@ impl SessionManager {
                     }
                 }
                 Self::emit_stream_payloads(app, pending_emits);
-                Self::commit_session_persists(Some(app), pending_persists);
+                journal_writer::finish(app, pending_persists).await;
                 Self::emit_empty_run_if_any(app, empty_run.clone().flatten());
                 // Live ToolCall used to flatten away Some(None)=finished, so
                 // Ready never reached the UI and the composer stayed on Stop.
@@ -965,7 +980,7 @@ impl SessionManager {
                     }
                 };
                 Self::emit_stream_payloads(app, pending_emits);
-                Self::commit_session_persists(Some(app), pending_persists);
+                journal_writer::finish(app, pending_persists).await;
                 Self::emit_empty_run_if_any(app, empty_run);
                 Self::emit_state(app, &self.snapshot());
             }
@@ -1019,11 +1034,12 @@ impl SessionManager {
                     }),
                 );
             }
+            AcpEvent::InteractionResolved { .. } => {}
             AcpEvent::AskUserQuestion {
                 rpc_id,
                 tool_call_id,
                 questions,
-                raw: _,
+                raw,
             } => {
                 let pending = {
                     let mut guard = self.inner.lock();
@@ -1034,6 +1050,7 @@ impl SessionManager {
                         }
                         s.pending_ask_user_rpc_id = Some(rpc_id);
                         let pending = UiAskUserRequest {
+                            expires_at_ms: raw.get("expiresAtMs").and_then(serde_json::Value::as_u64),
                             rpc_id,
                             session_id: s.app_session_id.clone(),
                             tool_call_id,
@@ -1068,7 +1085,7 @@ impl SessionManager {
                     }
                 }
                 Self::emit_stream_payloads(app, pending_emits);
-                Self::commit_session_persists(Some(app), pending_persists);
+                journal_writer::finish(app, pending_persists).await;
                 Self::emit_state(app, &self.snapshot());
             }
             AcpEvent::ProcessExited { code } => {
@@ -1135,7 +1152,7 @@ impl SessionManager {
                     }
                 }
                 Self::emit_stream_payloads(app, pending_emits);
-                Self::commit_session_persists(Some(app), pending_persists);
+                journal_writer::finish(app, pending_persists).await;
                 // Also drop any parked entry with this process id (defensive).
                 self.parked.lock().retain(|_, p| p.process_id != process_id);
                 Self::emit_gates_invalidated(app, "agent_exit", gate_invalidations);
@@ -1280,6 +1297,21 @@ impl SessionManager {
                     self.handle_workflow_followup(app, &app_sid, wire);
                 }
             }
+            AcpEvent::ToolArgumentProgress { bytes } => {
+                let sid = {
+                    let mut guard = self.inner.lock();
+                    let Some(s) = guard.as_mut() else { return };
+                    if !s.prompt_in_flight {
+                        return;
+                    }
+                    Self::touch_stream_progress_locked(s);
+                    s.app_session_id.clone()
+                };
+                let _ = app.emit(
+                    "session://tool_arguments",
+                    serde_json::json!({ "sessionId": sid, "bytes": bytes }),
+                );
+            }
             AcpEvent::RetryState {
                 attempt,
                 max_retries,
@@ -1354,7 +1386,7 @@ impl SessionManager {
                         }
                     };
                     Self::emit_stream_payloads(app, pending_emits);
-                    Self::commit_session_persists(Some(app), pending_persists);
+                    journal_writer::finish(app, pending_persists).await;
                     if let Some(acp) = acp {
                         let abort_msg = provider_retry_abort_rpc_message(&reason);
                         acp.abort_pending_prompts(&abort_msg);

@@ -98,6 +98,7 @@ export const frChat = {
   "chat.thinkingLabel": "Réflexion",
   "chat.thinkingFor": "Réflexion pendant {duration}",
   "chat.waitingFirstToken": "Toujours en attente de la première réponse…",
+  "chat.toolArguments": "Génération des arguments de l’outil · {bytes} octets · {duration}",
   "chat.providerRetrying": "Nouvel essai fournisseur {attempt}/{max}",
   "chat.providerRetryingWithReason": "Nouvel essai fournisseur {attempt}/{max} : {reason}",
   "chat.workedFor": "A travaillé pendant {duration}",

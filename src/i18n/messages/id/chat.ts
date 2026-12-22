@@ -98,6 +98,7 @@ export const idChat = {
   "chat.thinkingLabel": "Berpikir",
   "chat.thinkingFor": "Berpikir selama {duration}",
   "chat.waitingFirstToken": "Masih menunggu balasan pertama…",
+  "chat.toolArguments": "Membuat argumen alat · {bytes} bita · {duration}",
   "chat.providerRetrying": "Mencoba ulang penyedia {attempt}/{max}",
   "chat.providerRetryingWithReason": "Mencoba ulang penyedia {attempt}/{max}: {reason}",
   "chat.workedFor": "Bekerja selama {duration}",

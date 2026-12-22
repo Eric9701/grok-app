@@ -99,6 +99,7 @@ export const enChat = {
   /** Live bare-thought chrome with wall-clock (matches Working for …). */
   "chat.thinkingFor": "Thinking for {duration}",
   "chat.waitingFirstToken": "Still waiting for the first reply…",
+  "chat.toolArguments": "Generating tool arguments · {bytes} bytes · {duration}",
   "chat.providerRetrying": "Retrying provider {attempt}/{max}",
   "chat.providerRetryingWithReason": "Retrying provider {attempt}/{max}: {reason}",
   /** Finished work phase with duration (matches Thought for …). */

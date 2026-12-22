@@ -1,5 +1,6 @@
 import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 import * as api from "@/lib/api";
+import { clearMatchingAskUser, matchesAskUser } from "@/lib/askUser/askUserSettle";
 import { isValidAskUserPayload } from "@/lib/askUser/askUserPayload";
 import { sessionTitleWithoutAutomationSetupLeak } from "@/lib/automationSetup";
 import { mapSessionListRow } from "@/lib/app/sidebarModels";
@@ -172,12 +173,24 @@ export function registerGateAndMetaSubscriptions(
         );
         // Host stop / interject auto-cancels pending questionnaires — drop the modal.
        track(
-          listenWithRetry<{ sessionId?: string; reason?: string }>(
+          listenWithRetry<{ sessionId?: string; rpcId?: number; toolCallId?: string; reason?: string }>(
             "session://ask_user_cleared",
             (p) => {
               if (isCancelled()) return;
               const sid = p?.sessionId?.trim();
               if (!sid) return;
+              if (p.rpcId != null) {
+                const closed = { sessionId: sid, rpcId: p.rpcId, toolCallId: p.toolCallId };
+                const removed = clearMatchingAskUser(c.pendingAskUserBySessionRef.current, closed);
+                if (sid === c.viewingSessionIdRef.current) {
+                  c.setAskUser((cur) => matchesAskUser(cur, closed) ? null : cur);
+                  if (removed && p.reason === "expired") {
+                    c.setToast(c.trRef.current("askUser.expired"));
+                    window.setTimeout(() => c.setToast(null), 4500);
+                  }
+                }
+                return;
+              }
               c.clearPendingGatesRef.current(sid);
               if (sid === c.viewingSessionIdRef.current) {
                 c.setAskUser(null);

@@ -433,6 +433,48 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 
+.ext-runtime {
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ext-runtime__head, .ext-runtime__details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.ext-runtime__head {
+  justify-content: space-between;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ext-runtime__title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ext-runtime__head .ext-runtime__title { margin: 0; }
+
+.ext-runtime__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ext-runtime__row { padding: 7px 0; }
+
+.ext-runtime__details {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 3px;
+}
+
 .ext-doctor {
   display: flex;
   flex-direction: column;

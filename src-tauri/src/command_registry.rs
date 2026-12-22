@@ -333,6 +333,7 @@ pub fn app_invoke_handler(
         commands::mcp_oauth_start,
         commands::mcp_oauth_status,
         commands::mcp_remove,
+        commands::session_mcp_runtime,
         commands::mcp_doctor,
         // ── Plugins & plugin MCP auth ──
         commands::plugins_list,

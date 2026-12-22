@@ -245,6 +245,7 @@ export interface AskUserQuestionItem {
 
 /** Payload for `session://ask_user` (`_x.ai/ask_user_question`). */
 export interface AskUserPayload {
+  expiresAtMs?: number | null;
   rpcId: number;
   sessionId: string;
   toolCallId?: string | null;

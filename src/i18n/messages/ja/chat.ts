@@ -98,6 +98,7 @@ export const jaChat = {
   "chat.thinkingLabel": "思考",
   "chat.thinkingFor": "{duration} 考え中",
   "chat.waitingFirstToken": "最初の応答を待っています…",
+  "chat.toolArguments": "ツールの引数を生成中 · {bytes} バイト · {duration}",
   "chat.providerRetrying": "プロバイダー再試行 {attempt}/{max}",
   "chat.providerRetryingWithReason": "プロバイダー再試行 {attempt}/{max}: {reason}",
   "chat.workedFor": "{duration} 作業しました",

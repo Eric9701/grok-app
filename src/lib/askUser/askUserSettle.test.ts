@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   askUserDismissLocked,
   canClaimAskUserSettle,
+  clearMatchingAskUser,
   settleAskUserDecision,
   shouldClearAskUserGate,
   shouldRestoreAskUserOnError,
@@ -141,5 +142,42 @@ describe("settleAskUserDecision", () => {
       resolve: vi.fn().mockRejectedValue(new Error("gone")),
     });
     expect(out).toEqual({ kind: "dismiss" });
+  });
+});
+
+describe("CLI questionnaire expiry", () => {
+  it("does not send late answers or an automatic cancellation", async () => {
+    const resolve = vi.fn();
+    for (const decision of ["accepted", "cancelled"] as const) {
+      expect(await settleAskUserDecision({
+        payload: { ...payload, expiresAtMs: Date.now() - 1 },
+        decision,
+        viewingSessionId: () => "s1",
+        currentRpcId: () => null,
+        resolve,
+      })).toEqual({ kind: "expired" });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("does not restore an answer rejected by the host as stale", async () => {
+    const resolve = vi.fn().mockRejectedValue(new Error("ask_user_expired"));
+    expect(await settleAskUserDecision({
+      payload: { ...payload, toolCallId: "t1" },
+      decision: "accepted",
+      viewingSessionId: () => "s1",
+      currentRpcId: () => null,
+      resolve,
+    })).toEqual({ kind: "expired" });
+    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "t1" }));
+  });
+
+  it("only removes the matching background question even when RPC zero is reused", () => {
+    const q = { sessionId: "s1", rpcId: 0, toolCallId: "new" };
+    const pending = new Map([["s1", q], ["s2", { ...q, sessionId: "s2" }]]);
+    expect(clearMatchingAskUser(pending, { ...q, toolCallId: "old" })).toBe(false);
+    expect(clearMatchingAskUser(pending, { ...q, rpcId: 1 })).toBe(false);
+    expect(clearMatchingAskUser(pending, q)).toBe(true);
+    expect([...pending.keys()]).toEqual(["s2"]);
   });
 });

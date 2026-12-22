@@ -245,6 +245,7 @@ export const trCore = {
   "perm.hintDeny": "Bu işlemi engelle ve ajana bildir.",
   "perm.autoDenyCountdown": "{seconds} sn içinde otomatik reddedilecek",
   "perm.expiredClosed": "İzin isteği zaman aşımına uğradı veya iptal edildi, bu yüzden pencere kapatıldı.",
+  "askUser.expired": "Sorunun süresi doldu. Yanıt gönderilmedi.",
   "askUser.title": "Ajan sorusu",
   "askUser.submit": "Gönder",
   "askUser.cancel": "Kapat",

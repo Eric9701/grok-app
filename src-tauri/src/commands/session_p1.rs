@@ -262,8 +262,9 @@ pub async fn session_resolve_ask_user(
     answers: Option<serde_json::Value>,
     rpc_id: Option<u64>,
     session_id: Option<String>,
+    tool_call_id: Option<String>,
 ) -> Result<SessionSnapshot, String> {
-    mgr.resolve_ask_user(app, decision, answers, rpc_id, session_id)
+    mgr.resolve_ask_user(app, decision, answers, rpc_id, session_id, tool_call_id)
         .await
 }
 

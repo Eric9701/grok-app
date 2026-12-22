@@ -245,6 +245,7 @@ export const ukCore = {
   "perm.hintDeny": "Заблокувати цю дію та повідомити агента.",
   "perm.autoDenyCountdown": "Автовідхилення через {seconds} с",
   "perm.expiredClosed": "Запит дозволу минув або скасовано, тому вікно закрито.",
+  "askUser.expired": "Час для відповіді минув. Відповідь не надіслано.",
   "askUser.title": "Запитання агента",
   "askUser.submit": "Надіслати",
   "askUser.cancel": "Приховати",

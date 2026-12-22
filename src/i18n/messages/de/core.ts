@@ -245,6 +245,7 @@ export const deCore = {
   "perm.hintDeny": "Diese Aktion blockieren und dem Agenten mitteilen.",
   "perm.autoDenyCountdown": "Automatische Ablehnung in {seconds} s",
   "perm.expiredClosed": "Die Freigabeanfrage ist abgelaufen oder wurde abgebrochen. Der Dialog wurde geschlossen.",
+  "askUser.expired": "Die Frage ist abgelaufen. Es wurde keine Antwort gesendet.",
   "askUser.title": "Frage des Agenten",
   "askUser.submit": "Senden",
   "askUser.cancel": "Ausblenden",

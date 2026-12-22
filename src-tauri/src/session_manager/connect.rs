@@ -2248,8 +2248,10 @@ impl SessionManager {
             AcpEvent::ToolOpenReleased { .. } => "tool_open_released",
             AcpEvent::Plan { .. } => "plan",
             AcpEvent::AskUserQuestion { .. } => "ask_user",
+            AcpEvent::InteractionResolved { .. } => "interaction_resolved",
             AcpEvent::PermissionRequest { .. } => "permission",
             AcpEvent::PromptComplete { .. } => "prompt_complete",
+            AcpEvent::ToolArgumentProgress { .. } => "tool_argument_progress",
             AcpEvent::RetryState { .. } => "retry_state",
             AcpEvent::ContextCompact { .. } => "context_compact",
             AcpEvent::UsageReported { .. } => "usage",
@@ -2275,6 +2277,7 @@ impl SessionManager {
                 | AcpEvent::PermissionRequest { .. }
                 | AcpEvent::Plan { .. }
                 | AcpEvent::AskUserQuestion { .. }
+                | AcpEvent::InteractionResolved { .. }
                 | AcpEvent::Error { .. }
                 | AcpEvent::ProcessExited { .. }
                 | AcpEvent::WorkflowFollowup(_)

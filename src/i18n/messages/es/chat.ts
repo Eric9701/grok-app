@@ -98,6 +98,7 @@ export const esChat = {
   "chat.thinkingLabel": "Pensando",
   "chat.thinkingFor": "Pensando durante {duration}",
   "chat.waitingFirstToken": "Aún esperando la primera respuesta…",
+  "chat.toolArguments": "Generando argumentos de la herramienta · {bytes} bytes · {duration}",
   "chat.providerRetrying": "Reintentando proveedor {attempt}/{max}",
   "chat.providerRetryingWithReason": "Reintentando proveedor {attempt}/{max}: {reason}",
   "chat.workedFor": "Trabajó durante {duration}",

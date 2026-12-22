@@ -56,6 +56,7 @@ import {
 } from "@/lib/permissionOptions";
 import {
   canClaimAskUserSettle,
+  clearMatchingAskUser,
   settleAskUserDecision,
 } from "@/lib/askUser/askUserSettle";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
@@ -173,7 +174,7 @@ export type WorkbenchComposerColumnProps = {
   openWorktreeGc: () => void;
   askUser: AskUserPayload | null;
   askUserTimeoutSec: number;
-  clearPendingGates: (sessionId?: string | null | undefined) => void;
+  pendingAskUserBySessionRef: RefObject<Map<string, AskUserPayload>>;
   perm: PermissionPayload | null;
   /** True while the viewed chat is blocked on a permission the card lost. */
   permRestorePending?: boolean;
@@ -330,7 +331,7 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
     openWorktreeGc,
     askUser,
     askUserTimeoutSec,
-    clearPendingGates,
+    pendingAskUserBySessionRef,
     perm,
     permRestorePending = false,
     onRetryPermRestore,
@@ -530,7 +531,9 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                     setAskUser(payload);
                     showToast(String(settled.error), 4500);
                   } else {
-                    clearPendingGates(payload.sessionId);
+                    if (clearMatchingAskUser(pendingAskUserBySessionRef.current, payload) && settled.kind === "expired") {
+                      showToast(tr("askUser.expired"), 4500);
+                    }
                   }
                   if (askUserSettlingRpcRef.current === payload.rpcId) {
                     askUserSettlingRpcRef.current = null;
@@ -549,14 +552,16 @@ export function WorkbenchComposerColumn(p: WorkbenchComposerColumnProps) {
                   const payload = askUser;
                   askUserSettlingRpcRef.current = payload.rpcId;
                   setAskUser(null);
-                  await settleAskUserDecision({
+                  const settled = await settleAskUserDecision({
                     payload,
                     decision: "cancelled",
                     viewingSessionId: () => session.sessionId,
                     currentRpcId: () => askUserLiveRef.current?.rpcId ?? null,
                     resolve: (args) => api.sessionResolveAskUser(args),
                   });
-                  clearPendingGates(payload.sessionId);
+                  if (clearMatchingAskUser(pendingAskUserBySessionRef.current, payload) && settled.kind === "expired") {
+                    showToast(tr("askUser.expired"), 4500);
+                  }
                   if (askUserSettlingRpcRef.current === payload.rpcId) {
                     askUserSettlingRpcRef.current = null;
                   }

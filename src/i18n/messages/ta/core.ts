@@ -245,6 +245,7 @@ export const taCore = {
   "perm.hintDeny": "இந்தச் செயலைத் தடுத்து முகவரிடம் தெரிவி.",
   "perm.autoDenyCountdown": "{seconds} வினாடிகளில் தானாக மறுக்கப்படும்",
   "perm.expiredClosed": "அனுமதி கோரிக்கை நேரம் முடிந்தது அல்லது ரத்து செய்யப்பட்டது, எனவே சாளரம் மூடப்பட்டது.",
+  "askUser.expired": "கேள்விக்கான நேரம் முடிந்தது. பதில் அனுப்பப்படவில்லை.",
   "askUser.title": "முகவரின் கேள்வி",
   "askUser.submit": "அனுப்பு",
   "askUser.cancel": "நிராகரி",

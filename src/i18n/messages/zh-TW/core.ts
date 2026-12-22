@@ -245,6 +245,7 @@ export const zhTWCore = {
   "perm.hintDeny": "阻止本次操作並告知 Agent。",
   "perm.autoDenyCountdown": "{seconds} 秒後自動拒絕",
   "perm.expiredClosed": "授權已逾時或已取消，提示已關閉。",
+  "askUser.expired": "提問已過期，未傳送回答。",
   "askUser.title": "Agent 提問",
   "askUser.submit": "提交",
   "askUser.cancel": "略過",

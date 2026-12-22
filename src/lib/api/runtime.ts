@@ -432,3 +432,31 @@ export async function configTomlRepair(mode?: string): Promise<ConfigTomlRepairR
   });
 }
 
+
+export type SessionMcpServer = {
+  name: string;
+  state: "running" | "deferred" | "starting" | "failed" | "auth"
+    | "spawnFailed" | "handshakeFailed" | "closed" | "timeout";
+  pid: number | null;
+  startupMs: number | null;
+  toolCount: number;
+  calls: number;
+  lastCallMs: number | null;
+  lastCallFailed: boolean;
+};
+
+/** null means there is no live chat. This query never opens a session. */
+export async function sessionMcpRuntime(): Promise<SessionMcpServer[] | null> {
+  const rows = await invoke<SessionMcpServer[] | null>("session_mcp_runtime");
+  if (rows === null) return null;
+  if (!Array.isArray(rows) || !rows.every((row) =>
+    row && typeof row.name === "string" && typeof row.state === "string" &&
+    Number.isSafeInteger(row.calls) && Number.isSafeInteger(row.toolCount) &&
+    (row.pid == null || Number.isSafeInteger(row.pid)) &&
+    (row.startupMs == null || Number.isSafeInteger(row.startupMs)) &&
+    (row.lastCallMs == null || (Number.isSafeInteger(row.lastCallMs) &&
+      Number.isFinite(new Date(row.lastCallMs).getTime()))) &&
+    typeof row.lastCallFailed === "boolean"
+  )) throw new Error("Invalid MCP runtime response");
+  return rows;
+}

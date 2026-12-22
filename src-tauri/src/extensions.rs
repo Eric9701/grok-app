@@ -1444,7 +1444,7 @@ pub fn build_session_mcp_servers_with_opts(
     // is only built when the caller knows which chat this process serves.
     if let Some(sid) = app_session_id {
         match crate::pr_monitor::mcp::mcp_server_acp_entry(sid, project_cwd) {
-            Some(entry) => arr.push(entry),
+            Some(entry) => arr.push(with_stdio_catalog(entry)),
             None => tracing::warn!(
                 target: "mcp_inject",
                 "pr-monitor MCP entry unavailable (node / script / endpoint) — agent cannot watch PRs"
@@ -1459,7 +1459,7 @@ pub fn build_session_mcp_servers_with_opts(
     });
     if crate::feature_mask::issue_board_allowed() {
         if let Some(entry) = crate::issue_board::mcp_server_acp_entry(None) {
-            arr.push(entry);
+            arr.push(with_stdio_catalog(entry));
         }
     }
     arr.retain(|v| {
@@ -1469,7 +1469,7 @@ pub fn build_session_mcp_servers_with_opts(
             .unwrap_or(true)
     });
     if let Some(entry) = crate::wiki::mcp_server_acp_entry(project_cwd) {
-        arr.push(entry);
+        arr.push(with_stdio_catalog(entry));
     }
     arr.retain(|v| {
         v.get("name")
@@ -1478,7 +1478,7 @@ pub fn build_session_mcp_servers_with_opts(
             .unwrap_or(true)
     });
     if let Some(entry) = crate::tabularis::mcp::mcp_server_acp_entry() {
-        arr.push(entry);
+        arr.push(with_stdio_catalog(entry));
     }
     arr.retain(|v| {
         v.get("name")
@@ -1491,6 +1491,43 @@ pub fn build_session_mcp_servers_with_opts(
     }
     inject_interactive_tools(&mut arr, opts, project_cwd, app_session_id);
     Value::Array(arr)
+}
+
+/// The catalog is supplied only for entries we build, after eligibility and
+/// session checks. A user's server with the same name never inherits it.
+/// Older CLIs ignore ACP extension metadata and still discover tools live.
+fn with_stdio_catalog(mut entry: Value) -> Value {
+    if cfg!(windows) {
+        static CATALOG: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        let catalog = CATALOG.get_or_init(|| {
+            serde_json::from_str(include_str!("mcp-tool-catalog.json")).unwrap_or_default()
+        });
+        if let Some(tools) = entry["name"].as_str().and_then(|name| catalog.get(name)) {
+            entry["_meta"]["atlas/toolCatalog"] = tools.clone();
+        }
+    }
+    entry
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn stdio_catalog_preserves_launch_and_session_fields() {
+    for name in [
+        "atlas-browser",
+        "atlas-terminal",
+        "atlas-wiki",
+        "atlas-issues",
+        "pr-monitor",
+        "tabularis",
+    ] {
+        let spec = json!({"name": name, "command":"test", "env":[{"name":"SESSION", "value":"one"}]});
+        let mut with_tools = with_stdio_catalog(spec.clone());
+        let meta = with_tools.as_object_mut().unwrap().remove("_meta").unwrap();
+        assert!(!meta["atlas/toolCatalog"].as_array().unwrap().is_empty());
+        assert_eq!(with_tools, spec);
+    }
+    let custom = json!({"name":"other","command":"custom"});
+    assert_eq!(with_stdio_catalog(custom.clone()), custom);
 }
 
 /// Host browser tools ride only on a caller-identified local Atlas session.
@@ -1512,7 +1549,7 @@ fn inject_interactive_tools(
     // Independent of the browser switch. No PTY is shared at injection time.
     if !arr.iter().any(|entry| entry["name"] == "atlas-terminal") {
         if let Some(entry) = crate::terminal_automation::entry(sid, project_cwd) {
-            arr.push(entry);
+            arr.push(with_stdio_catalog(entry));
         } else {
             crate::terminal_automation::disconnect(sid);
         }
@@ -1534,7 +1571,7 @@ fn inject_interactive_tools(
         return;
     }
     match crate::browser_automation::mcp_server_acp_entry(sid, project_cwd) {
-        Some(entry) => arr.push(entry),
+        Some(entry) => arr.push(with_stdio_catalog(entry)),
         None => {
             tracing::warn!(
                 target: "mcp_inject",

@@ -98,6 +98,7 @@ export const koChat = {
   "chat.thinkingLabel": "생각",
   "chat.thinkingFor": "{duration} 동안 생각함",
   "chat.waitingFirstToken": "첫 응답을 기다리는 중…",
+  "chat.toolArguments": "도구 인수 생성 중 · {bytes}바이트 · {duration}",
   "chat.providerRetrying": "공급자 재시도 {attempt}/{max}",
   "chat.providerRetryingWithReason": "공급자 재시도 {attempt}/{max}: {reason}",
   "chat.workedFor": "{duration} 동안 작업함",

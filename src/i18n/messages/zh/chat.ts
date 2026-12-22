@@ -99,6 +99,7 @@ export const zhChat = {
   /** 进行中裸思考折叠头：思考中 + 计时（与工作中对称）。 */
   "chat.thinkingFor": "思考中 {duration}",
   "chat.waitingFirstToken": "仍在等待模型首个输出…",
+  "chat.toolArguments": "正在生成工具参数 · {bytes} 字节 · {duration}",
   "chat.providerRetrying": "中转重试 {attempt}/{max}",
   "chat.providerRetryingWithReason": "中转重试 {attempt}/{max}：{reason}",
   /** 已完成工作阶段 + 时长（与思考了对称）。 */

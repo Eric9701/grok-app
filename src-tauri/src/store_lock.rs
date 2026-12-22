@@ -47,9 +47,11 @@ impl Drop for ExclusiveLock {
 
 /// Acquire exclusive lock for `target` (creates `target.lock`).
 pub fn lock_exclusive(target: &Path) -> Result<ExclusiveLock, String> {
+    let started = Instant::now();
     let process_guard = PROCESS_STORE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let process_ms = started.elapsed().as_millis() as u64;
     let path = lock_path_for(target);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("lock dir: {e}"))?;
@@ -66,6 +68,12 @@ pub fn lock_exclusive(target: &Path) -> Result<ExclusiveLock, String> {
     loop {
         match file.try_lock_exclusive() {
             Ok(()) => {
+                let lock_ms = started.elapsed().as_millis() as u64;
+                if lock_ms >= 250 {
+                    tracing::warn!(target: "session", process_ms, lock_ms,
+                        file_ms = lock_ms.saturating_sub(process_ms),
+                        journal = target.ends_with("messages.json"), "slow store lock");
+                }
                 return Ok(ExclusiveLock {
                     _process_guard: process_guard,
                     _file: file,
@@ -75,6 +83,9 @@ pub fn lock_exclusive(target: &Path) -> Result<ExclusiveLock, String> {
                 thread::sleep(LOCK_POLL);
             }
             Err(e) => {
+                tracing::warn!(target: "session", process_ms,
+                    lock_ms = started.elapsed().as_millis() as u64,
+                    journal = target.ends_with("messages.json"), "store lock timed out");
                 return Err(format!(
                     "LOCK_BUSY: could not lock {} within {}ms ({e})",
                     path.display(),
@@ -90,8 +101,16 @@ pub fn with_exclusive_lock<T>(
     target: &Path,
     body: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let _lock = lock_exclusive(target)?;
-    body()
+    let lock = lock_exclusive(target)?;
+    let start = Instant::now();
+    let result = body();
+    drop(lock);
+    let persist_ms = start.elapsed().as_millis() as u64;
+    if persist_ms >= 250 {
+        tracing::warn!(target: "session", persist_ms, journal = target.ends_with("messages.json"),
+            ok = result.is_ok(), "slow store transaction");
+    }
+    result
 }
 
 /// Write bytes to `path` via temp file + rename (caller must hold the lock).

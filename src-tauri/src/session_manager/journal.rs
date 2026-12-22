@@ -108,6 +108,7 @@ impl SessionManager {
             )
         };
 
+        super::journal_writer::drain(&app_sid).await;
         let rewind_fence = crate::cli_sessions::rewind_fence::RewindFence::capture(
             &app_sid,
             user_prompt_count.saturating_sub(1),

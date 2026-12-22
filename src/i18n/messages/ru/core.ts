@@ -245,6 +245,7 @@ export const ruCore = {
   "perm.hintDeny": "Запретить это действие и сообщить агенту.",
   "perm.autoDenyCountdown": "Автозапрет через {seconds} с",
   "perm.expiredClosed": "Запрос разрешения истёк или отменён, поэтому окно закрыто.",
+  "askUser.expired": "Время ответа истекло. Ответ не отправлен.",
   "askUser.title": "Вопрос агента",
   "askUser.submit": "Отправить",
   "askUser.cancel": "Закрыть",

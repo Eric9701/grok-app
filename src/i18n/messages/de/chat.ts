@@ -98,6 +98,7 @@ export const deChat = {
   "chat.thinkingLabel": "Denken",
   "chat.thinkingFor": "Denkt nach {duration}",
   "chat.waitingFirstToken": "Warte noch auf die erste Antwort…",
+  "chat.toolArguments": "Werkzeugargumente werden erstellt · {bytes} Byte · {duration}",
   "chat.providerRetrying": "Anbieter-Wiederholung {attempt}/{max}",
   "chat.providerRetryingWithReason": "Anbieter-Wiederholung {attempt}/{max}: {reason}",
   "chat.workedFor": "Gearbeitet {duration}",

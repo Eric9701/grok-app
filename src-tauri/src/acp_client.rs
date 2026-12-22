@@ -18,11 +18,70 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::{AgentError, AgentErrorCode};
 
+type RoutedEvent = (Option<String>, AcpEvent);
+
+#[derive(Clone)]
+struct AcpEventSender(mpsc::UnboundedSender<(Instant, RoutedEvent)>);
+
+impl AcpEventSender {
+    fn send(&self, event: RoutedEvent) -> Result<(), ()> {
+        self.0.send((Instant::now(), event)).map_err(|_| ())
+    }
+}
+
+pub struct AcpEventReceiver {
+    queue: mpsc::UnboundedReceiver<(Instant, RoutedEvent)>,
+    last_warning: Option<Instant>,
+    peak_depth: usize,
+    max_wait_ms: u64,
+}
+
+fn acp_event_channel() -> (AcpEventSender, AcpEventReceiver) {
+    let (tx, queue) = mpsc::unbounded_channel();
+    (
+        AcpEventSender(tx),
+        AcpEventReceiver {
+            queue,
+            last_warning: None,
+            peak_depth: 0,
+            max_wait_ms: 0,
+        },
+    )
+}
+
+impl AcpEventReceiver {
+    pub async fn recv(&mut self) -> Option<RoutedEvent> {
+        let (queued, event) = self.queue.recv().await?;
+        let depth = self.queue.len() + 1;
+        let wait_ms = queued.elapsed().as_millis() as u64;
+        self.peak_depth = self.peak_depth.max(depth);
+        self.max_wait_ms = self.max_wait_ms.max(wait_ms);
+        let completed = matches!(event.1, AcpEvent::PromptComplete { authoritative: true, .. });
+        let slow = (wait_ms >= 500 || depth >= 128)
+            && self.last_warning.is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+        if completed || slow {
+            // Summaries are per process queue (a shared CLI can serve several
+            // sessions). Never put message text or raw tool data in this log.
+            tracing::info!(target: "session", agent_session = ?event.0,
+                depth, wait_ms, peak_depth = self.peak_depth,
+                max_wait_ms = self.max_wait_ms, completed, "ACP queue latency");
+            if slow {
+                self.last_warning = Some(Instant::now());
+            }
+            if completed {
+                self.peak_depth = 0;
+                self.max_wait_ms = 0;
+            }
+        }
+        Some(event)
+    }
+}
+
 // A successful RPC only means stdout has been read. The session pump may
 // still be persisting earlier chunks. Use the lifetime of the FIFO event as
 // a barrier before #522 recovery and history reconciliation. No locks held.
 async fn enqueue_prompt_complete(
-    events: &mpsc::UnboundedSender<(Option<String>, AcpEvent)>,
+    events: &AcpEventSender,
     session_id: String,
     stop_reason: String,
     turn_id: Option<&str>,
@@ -96,6 +155,9 @@ pub enum AcpEvent {
         rpc_id: Option<u64>,
         tool_call_id: Option<String>,
     },
+    InteractionResolved {
+        tool_call_id: String,
+    },
     /// Agent reverse-request `_x.ai/ask_user_question` (questionnaire / choices).
     AskUserQuestion {
         rpc_id: u64,
@@ -123,6 +185,8 @@ pub enum AcpEvent {
         authoritative: bool,
         turn: Option<PromptTurn>,
     },
+    /// Transient progress only. Do not retain or emit raw tool arguments.
+    ToolArgumentProgress { bytes: usize },
     /// Provider/API retry loop (sessionUpdate = retry_state). Host caps retries.
     RetryState {
         attempt: u32,
@@ -488,7 +552,7 @@ pub struct AcpClient {
     stdin: AsyncMutex<Option<Box<dyn AsyncWrite + Unpin + Send>>>,
     next_id: AtomicU64,
     pending: ParkingMutex<HashMap<u64, Pending>>,
-    event_tx: mpsc::UnboundedSender<(Option<String>, AcpEvent)>,
+    event_tx: AcpEventSender,
     agent_session_id: ParkingMutex<Option<String>>,
     // Runtimes that hide ids from disk still need a per-chat routing key.
     hidden_bindings: ParkingMutex<HashMap<String, String>>,
@@ -664,7 +728,7 @@ impl AcpClient {
     ) -> Result<
         (
             Arc<Self>,
-            mpsc::UnboundedReceiver<(Option<String>, AcpEvent)>,
+            AcpEventReceiver,
         ),
         AgentError,
     > {
@@ -678,7 +742,7 @@ impl AcpClient {
     ) -> Result<
         (
             Arc<Self>,
-            mpsc::UnboundedReceiver<(Option<String>, AcpEvent)>,
+            AcpEventReceiver,
         ),
         AgentError,
     > {
@@ -695,7 +759,7 @@ impl AcpClient {
     ) -> Result<
         (
             Arc<Self>,
-            mpsc::UnboundedReceiver<(Option<String>, AcpEvent)>,
+            AcpEventReceiver,
         ),
         AgentError,
     > {
@@ -771,7 +835,7 @@ impl AcpClient {
             }
         }
 
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = acp_event_channel();
 
         // GUI apps often inherit a sparse PATH; keep absolute cli_path but enrich PATH
         // so nested tools (npx, node, git) resolve when the agent shells out.
@@ -1498,7 +1562,7 @@ impl AcpClient {
     ) -> Result<
         (
             Arc<Self>,
-            mpsc::UnboundedReceiver<(Option<String>, AcpEvent)>,
+            AcpEventReceiver,
         ),
         AgentError,
     > {
@@ -1523,7 +1587,7 @@ impl AcpClient {
         let _ = stream.set_nodelay(true);
         let (read_half, write_half) = stream.into_split();
 
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = acp_event_channel();
         let client = Arc::new(Self {
             child: AsyncMutex::new(None),
             child_pid: None,
@@ -1576,7 +1640,7 @@ impl AcpClient {
     ) -> Result<
         (
             Arc<Self>,
-            mpsc::UnboundedReceiver<(Option<String>, AcpEvent)>,
+            AcpEventReceiver,
         ),
         AgentError,
     > {
@@ -1590,7 +1654,7 @@ impl AcpClient {
             profile_id,
             profile_kind,
         } = pipe;
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = acp_event_channel();
         let foreign = profile_kind != "atlas";
         // Cursor's ACP session id is a real prompt target. Claude's translator
         // id stays off the chat row; its resume id lives on the runtime binding.
@@ -1958,12 +2022,10 @@ impl AcpClient {
                                 warn!("failed to auto-cancel empty ask_user_question: {e}");
                             }
                         } else {
-                            self.hold_user_gate(user_gate_session_id(
-                                &params,
-                                self.agent_session_id(),
-                            ));
+                            let sid = user_gate_session_id(&params, self.agent_session_id());
+                            self.hold_user_gate(sid.clone());
                             let _ = self.event_tx.send((
-                                None,
+                                sid,
                                 AcpEvent::AskUserQuestion {
                                     rpc_id,
                                     tool_call_id: parsed.tool_call_id,
@@ -2769,7 +2831,7 @@ impl AcpClient {
     /// same flag warm start and TCP keep on, and official aux turns off.
     #[cfg(test)]
     pub(crate) fn test_stub_with(alive: bool, use_app_director_rules: bool) -> Arc<Self> {
-        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        let (event_tx, _event_rx) = acp_event_channel();
         Arc::new(Self {
             child: AsyncMutex::new(None),
             child_pid: None,
@@ -3354,6 +3416,14 @@ impl AcpClient {
             Err(e) => return Err(e),
         };
         unwrap_session_info(raw)
+    }
+
+    /// Only request the live pool. Never fall back to discovery or a doctor probe.
+    pub async fn mcp_runtime(&self, session_id: &str) -> Result<Value, String> {
+        let raw = self
+            .request_timeout("_x.ai/mcp/runtime", json!({ "sessionId": session_id }), 5)
+            .await?;
+        decode_mcp_runtime(raw, session_id)
     }
 
     /// Switch model on an explicit session (`session/set_model`).
@@ -4021,6 +4091,25 @@ pub(crate) fn unwrap_session_info(raw: Value) -> Result<Value, String> {
     Err("invalid session info response".into())
 }
 
+fn decode_mcp_runtime(raw: Value, session_id: &str) -> Result<Value, String> {
+    let mut body = unwrap_session_info(raw)?;
+    if body["sessionId"].as_str() != Some(session_id) || !body["servers"].is_array() {
+        return Err("invalid MCP runtime response".into());
+    }
+    Ok(body["servers"].take())
+}
+
+#[cfg(test)]
+#[test]
+fn mcp_runtime_requires_matching_session_and_explicit_rows() {
+    let rows = json!([{"name":"atlas-terminal","state":"deferred"}]);
+    let body = json!({"sessionId":"one","servers":rows});
+    assert_eq!(decode_mcp_runtime(json!({"result":body}), "one").unwrap(), rows);
+    assert!(decode_mcp_runtime(body, "two").is_err());
+    assert!(decode_mcp_runtime(json!({"sessionId":"one"}), "one").is_err());
+    assert!(decode_mcp_runtime(json!({"error":"unsupported"}), "one").is_err());
+}
+
 fn coerce_session_info_json(raw: Value) -> Value {
     match raw {
         Value::String(s) => serde_json::from_str(&s).unwrap_or(Value::Null),
@@ -4493,6 +4582,18 @@ pub fn decode_session_update(params: &Value) -> Vec<AcpEvent> {
 
     let mut out = Vec::new();
     match kind {
+        "interaction_resolved" => {
+            if let Some(id) = update
+                .get("tool_call_id")
+                .or_else(|| update.get("toolCallId"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            {
+                out.push(AcpEvent::InteractionResolved {
+                    tool_call_id: id.to_owned(),
+                });
+            }
+        }
         "agent_message_chunk" => {
             let text = update
                 .pointer("/content/text")
@@ -4546,6 +4647,15 @@ pub fn decode_session_update(params: &Value) -> Vec<AcpEvent> {
                 rpc_id: None,
                 tool_call_id: None,
             });
+        }
+        "tool_call_delta_chunk" => {
+            if let Some(delta) = update.get("arguments_delta")
+                .or_else(|| update.get("argumentsDelta"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            {
+                out.push(AcpEvent::ToolArgumentProgress { bytes: delta.len() });
+            }
         }
         "tool_call" | "tool_call_update" => {
             let tool_call_id = update
@@ -4636,6 +4746,16 @@ pub fn decode_session_update(params: &Value) -> Vec<AcpEvent> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("retrying")
                 .to_string();
+            // A sampler regeneration is a notification, not a transport retry.
+            // In particular, "1/1" means the first retry has just started.
+            let status = if status == "retrying" && matches!(
+                update.get("error_type").or_else(|| update.get("errorType")).and_then(Value::as_str),
+                Some("max_tokens_truncation" | "doom_loop_detected")
+            ) {
+                "regenerating".to_owned()
+            } else {
+                status
+            };
             out.push(AcpEvent::RetryState {
                 attempt,
                 max_retries,
@@ -5141,6 +5261,38 @@ mod session_update_decode_tests {
             &done[..],
             [AcpEvent::ToolOpenReleased { tool_call_id }] if tool_call_id == "call-bg-1"
         ));
+    }
+
+    #[test]
+    fn tool_argument_deltas_only_expose_utf8_byte_counts() {
+        let events = decode_session_update(&json!({"update":{
+            "sessionUpdate":"tool_call_delta_chunk","arguments_delta":"文件"
+        }}));
+        assert!(matches!(events.as_slice(), [AcpEvent::ToolArgumentProgress { bytes: 6 }]));
+    }
+
+    #[test]
+    fn single_regeneration_is_not_provider_exhaustion() {
+        for kind in ["max_tokens_truncation", "doom_loop_detected"] {
+            let events = decode_session_update(&json!({"update":{
+                "sessionUpdate":"retry_state","type":"retrying","attempt":1,
+                "max_retries":1,"error_type":kind
+            }}));
+            let [AcpEvent::RetryState { status, .. }] = events.as_slice() else { panic!() };
+            assert!(!should_abort_provider_retry_ex(1, 1, status, ""));
+        }
+        assert!(should_abort_provider_retry_ex(1, 1, "exhausted", ""));
+    }
+
+    #[test]
+    fn interaction_resolved_decodes_only_with_a_tool_id() {
+        for key in ["tool_call_id", "toolCallId"] {
+            let events = decode_session_update(&serde_json::json!({
+                "update": {"sessionUpdate":"interaction_resolved", (key):"tc-1"}
+            }));
+            assert!(matches!(events.as_slice(), [AcpEvent::InteractionResolved { tool_call_id }] if tool_call_id == "tc-1"));
+        }
+        assert!(decode_session_update(&serde_json::json!({"sessionUpdate":"interaction_resolved"})).is_empty());
     }
 
     #[test]
@@ -6212,6 +6364,9 @@ pub fn should_abort_provider_retry_ex(
     status: &str,
     reason: &str,
 ) -> bool {
+    if status == "regenerating" {
+        return false;
+    }
     let status = status.to_lowercase();
     if status.contains("exhaust")
         || status.contains("gave_up")
@@ -6616,8 +6771,23 @@ mod prompt_fallback_tests {
     use super::*;
 
     #[tokio::test]
+    async fn queue_metrics_track_wait_and_reset_at_completion() {
+        let (tx, mut rx) = acp_event_channel();
+        let queued = Instant::now() - Duration::from_secs(1);
+        let event = (None, AcpEvent::Stderr { line: String::new() });
+        assert!(tx.0.send((queued, event)).is_ok());
+        enqueue_prompt_complete(&tx, "sid".into(), "end_turn".into(), None).await;
+        assert!(matches!(rx.recv().await, Some((_, AcpEvent::Stderr { .. }))));
+        assert_eq!(rx.peak_depth, 2);
+        assert!(rx.max_wait_ms >= 1000);
+        assert!(rx.last_warning.is_some());
+        assert!(matches!(rx.recv().await, Some((_, AcpEvent::PromptComplete { .. }))));
+        assert_eq!((rx.peak_depth, rx.max_wait_ms), (0, 0));
+    }
+
+    #[tokio::test]
     async fn queued_completion_waits_for_tail_and_handler_drop() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = acp_event_channel();
         tx.send((
             Some("sid".into()),
             AcpEvent::Stream {
@@ -6660,7 +6830,7 @@ mod prompt_fallback_tests {
 
     #[tokio::test]
     async fn dropped_pump_releases_prompt_recovery() {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = acp_event_channel();
         drop(rx);
         tokio::time::timeout(
             Duration::from_secs(1),

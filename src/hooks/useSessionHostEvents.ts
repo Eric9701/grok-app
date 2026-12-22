@@ -18,6 +18,7 @@ import type { StopLatchState } from "@/lib/stopLatch";
 import type { SessionFileChange } from "@/lib/sessionChanges";
 import type { ResourceOpenTarget } from "@/components/resource-viewer/types";
 import type { ReliabilityStallSignal } from "@/lib/reliabilityCenter";
+import { addToolArguments, clearToolArguments } from "@/lib/toolArgumentProgress";
 import type { ProviderRetryStatus } from "@/lib/providerRetryStatusStore";
 import type { ProcessLimitEvent } from "@/lib/processBudget";
 import type { GoalOrchHostPayload } from "@/lib/goalOrch";
@@ -638,6 +639,7 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
        track(
           listenWithRetry<SessionSnapshot>("session://state", (s) => {
             if (cancelled) return;
+            if (s.state !== "streaming") clearToolArguments(s.sessionId);
             // Host focus slot (the process under the live cursor). Multi-session
             // busy demotions also emit session://runtime so liveMap stays honest.
             const prevLiveState = s.sessionId
@@ -1125,8 +1127,14 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
         });
         cleanups.push(() => streamCoalescer?.dispose());
        track(
+          listenWithRetry<{ sessionId: string; bytes: number }>("session://tool_arguments", (p) => {
+            if (!cancelled) addToolArguments(p.sessionId, p.bytes);
+          }),
+        );
+        track(
           listenWithRetry<StreamPayload>("session://stream", (chunk) => {
             if (cancelled) return;
+            if (chunk.done || chunk.text) clearToolArguments(chunk.sessionId);
             // Turn-end honesty: drain pending tool + thought/body before done
             // settles the bubble. Leaving thought in the coalesce buffer made
             // CoT paint as the final reply until remount.
@@ -1397,6 +1405,7 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
             if (cancelled || !p?.toolCallId) return;
             const sid = p.sessionId || c.viewingSessionIdRef.current;
             if (!sid) return;
+            clearToolArguments(sid);
             // Hooks debug: tool failures / hookSpecificOutput (Extensions → Hooks).
             // Keep immediate — not a React message path; failures should surface now.
             ingestToolHookSignal({
@@ -1873,6 +1882,7 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
             sessionId?: string;
           }>("session://retry", (p) => {
             if (cancelled) return;
+            clearToolArguments(p.sessionId);
             // Retry chip is only meaningful on the viewed live session.
             if (
               p.sessionId &&

@@ -366,12 +366,14 @@ export async function sessionAgentPlanSnapshot(
 
 /** Answer or dismiss pending `_x.ai/ask_user_question`. */
 export async function sessionResolveAskUser(args: {
+  toolCallId?: string | null;
   decision: "accepted" | "cancelled" | string;
   answers?: Record<string, string> | null;
   rpcId?: number | null;
   sessionId?: string | null;
 }): Promise<SessionSnapshot> {
   return invoke("session_resolve_ask_user", {
+    toolCallId: args.toolCallId ?? null,
     decision: args.decision,
     answers: args.answers ?? null,
     rpcId: args.rpcId ?? null,

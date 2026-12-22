@@ -98,6 +98,7 @@ export const trChat = {
   "chat.thinkingLabel": "Düşünüyor",
   "chat.thinkingFor": "{duration} süredir düşünüyor",
   "chat.waitingFirstToken": "İlk yanıt hâlâ bekleniyor…",
+  "chat.toolArguments": "Araç bağımsız değişkenleri oluşturuluyor · {bytes} bayt · {duration}",
   "chat.providerRetrying": "Sağlayıcı yeniden deneniyor {attempt}/{max}",
   "chat.providerRetryingWithReason": "Sağlayıcı yeniden deneniyor {attempt}/{max}: {reason}",
   "chat.workedFor": "{duration} çalıştı",

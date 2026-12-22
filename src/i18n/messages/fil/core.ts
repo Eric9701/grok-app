@@ -245,6 +245,7 @@ export const filCore = {
   "perm.hintDeny": "Harangin ang aksyong ito at ipaalam sa agent.",
   "perm.autoDenyCountdown": "Awtomatikong tatanggihan sa {seconds}s",
   "perm.expiredClosed": "Nag-timeout o nakansela ang hiling ng pahintulot, kaya isinara ang prompt.",
+  "askUser.expired": "Nag-expire na ang tanong. Walang naipadalang sagot.",
   "askUser.title": "Tanong ng agent",
   "askUser.submit": "Ipadala",
   "askUser.cancel": "Isara",

@@ -336,6 +336,29 @@ fn finished_tool_drops_matching_permission() {
 }
 
 #[test]
+fn pending_ask_user_rejects_expired_replaced_and_duplicate_replies() {
+    let mut s = sample_live_for_empty_run("", "", 0, "agent");
+    s.pending_ask_user_rpc_id = Some(0);
+    s.pending_ask_user_ui = Some(UiAskUserRequest {
+        expires_at_ms: Some(1),
+        rpc_id: 0,
+        session_id: "session-1".into(),
+        tool_call_id: Some("current".into()),
+        questions: vec![],
+    });
+    assert_eq!(SessionManager::claim_ask_user(&mut s, Some(0), Some("current")), None);
+    s.pending_ask_user_ui.as_mut().unwrap().expires_at_ms = None;
+    assert_eq!(SessionManager::claim_ask_user(&mut s, Some(1), None), None);
+    assert_eq!(SessionManager::claim_ask_user(&mut s, Some(0), Some("old")), None);
+    assert!(SessionManager::take_finished_question(&mut s, "old").is_none());
+    assert_eq!(SessionManager::claim_ask_user(&mut s, Some(0), Some("current")), Some(0));
+    assert_eq!(SessionManager::claim_ask_user(&mut s, Some(0), Some("current")), None);
+    s.pending_ask_user_rpc_id = Some(0);
+    assert_eq!(SessionManager::take_finished_question(&mut s, "current").unwrap().rpc_id, 0);
+    assert!(s.pending_ask_user_rpc_id.is_none() && s.pending_ask_user_ui.is_none());
+}
+
+#[test]
 fn pending_ask_user_recovers_questionnaire_until_invalidated() {
     // Same one-shot recovery as the approval bar, and more urgent: the agent
     // blocks on the `_x.ai/ask_user_question` reverse RPC and the stall
@@ -345,6 +368,7 @@ fn pending_ask_user_recovers_questionnaire_until_invalidated() {
     let mut s = sample_live_for_empty_run("", "", 0, "agent");
     s.pending_ask_user_rpc_id = Some(11);
     s.pending_ask_user_ui = Some(UiAskUserRequest {
+        expires_at_ms: None,
         rpc_id: 11,
         session_id: "session-1".into(),
         tool_call_id: Some("tc-9".into()),

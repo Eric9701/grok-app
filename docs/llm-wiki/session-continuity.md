@@ -114,16 +114,36 @@ journaled into A (common when A was stuck “thinking”). Host `live_session_is
 must not treat pure sticky Streaming (no `prompt_in_flight` / tools / deferred
 gates) as forever-busy, or demote/focus for other chats stays blocked.
 
-**Turn end journal heal (P0):** after every successful `session/prompt` Ok, Host
-force-finishes sticky Streaming (#522) **and** runs
-`try_reconcile_linked_session` over a short bounded retry window to pull missing
-assistant/tool rows from agent `chat_history`. Filesystem reads run off the async
-executor; every idempotent pass is aggregated before one
-`session://journal_reconciled` event. This covers both dropped stream chunks and
-a CLI history flush that becomes visible just after the prompt RPC returns
-(user saw endless thinking while CLI already had the full answer). A per-session
-journal lock prevents read-modify-write loss against an immediate next send; if
-that newer turn is already running, the previous turn's remaining retries stop.
+**Turn completion and recovery (#522)**
+
+After a successful `session/prompt`, the host queues the completion behind
+earlier ACP events and waits for its handler to finish or drop the event.
+Recovery checks the active turn ID. Each chat has one background journal
+writer for live and background ACP stream snapshots and completed tools.
+Adjacent snapshots for the same message coalesce. A turn boundary, a new
+send and a rewind wait for prior writes. File transactions still share the
+process store lock.
+
+The host retries `try_reconcile_linked_session` briefly after completion
+and sends one `session://journal_reconciled` event for changes. A new
+turn supersedes older retries. For a restarted agent, compare the user
+query after stripping the complete host-generated history envelope.
+Reject ambiguous matches and check rewind exclusions for both the wrapped
+and unwrapped prompt. Preserve the existing thought-only assistant row
+when filling its missing answer.
+
+**Diagnosing delayed messages**
+
+- `ACP queue latency` reports queue depth and wait in milliseconds per CLI
+  process. A shared process can carry events from several chats.
+- `slow ACP journal batch` reports queue delay, batch time and the number
+  of coalesced snapshots. `slow store lock` separates process contention
+  from file acquisition. `slow store transaction` measures work under lock.
+- To verify recovery in memory, set `ATLAS_REPLAY_ZIP` to a local session
+  bundle with a missing final answer and run the ignored Rust test
+  `replay_missing_answer_in_memory`. It compares the recovered answer and
+  tool IDs against the archived history and repeats reconciliation to
+  check for duplicates. It leaves the original journal and archive intact.
 
 **UI transcript ownership (P0, #529):** `openSession` points `viewingSessionId`
 at the target **before** disk journal load. Until messages swap, stream /

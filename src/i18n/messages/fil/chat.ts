@@ -98,6 +98,7 @@ export const filChat = {
   "chat.thinkingLabel": "Nag-iisip",
   "chat.thinkingFor": "Nag-iisip nang {duration}",
   "chat.waitingFirstToken": "Naghihintay pa ng unang sagot…",
+  "chat.toolArguments": "Binubuo ang mga argumento ng tool · {bytes} byte · {duration}",
   "chat.providerRetrying": "Muling sinusubukan ang provider {attempt}/{max}",
   "chat.providerRetryingWithReason": "Muling sinusubukan ang provider {attempt}/{max}: {reason}",
   "chat.workedFor": "Nagtrabaho nang {duration}",

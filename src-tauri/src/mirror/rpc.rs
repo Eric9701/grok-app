@@ -361,6 +361,7 @@ pub async fn dispatch(
                     answers,
                     rpc_id,
                     param_string(&params, &["sessionId", "session_id"]),
+                    param_string(&params, &["toolCallId", "tool_call_id"]),
                 )
                 .await
                 .map_err(RpcError::host)?;

@@ -98,6 +98,7 @@ export const ptBRChat = {
   "chat.thinkingLabel": "Pensando",
   "chat.thinkingFor": "Pensando por {duration}",
   "chat.waitingFirstToken": "Ainda aguardando a primeira resposta…",
+  "chat.toolArguments": "Gerando argumentos da ferramenta · {bytes} bytes · {duration}",
   "chat.providerRetrying": "Nova tentativa do provedor {attempt}/{max}",
   "chat.providerRetryingWithReason": "Nova tentativa do provedor {attempt}/{max}: {reason}",
   "chat.workedFor": "Trabalhou por {duration}",

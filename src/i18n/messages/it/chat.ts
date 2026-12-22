@@ -98,6 +98,7 @@ export const itChat = {
   "chat.thinkingLabel": "Pensiero",
   "chat.thinkingFor": "Pensiero per {duration}",
   "chat.waitingFirstToken": "Ancora in attesa della prima risposta…",
+  "chat.toolArguments": "Generazione degli argomenti dello strumento · {bytes} byte · {duration}",
   "chat.providerRetrying": "Nuovo tentativo provider {attempt}/{max}",
   "chat.providerRetryingWithReason": "Nuovo tentativo provider {attempt}/{max}: {reason}",
   "chat.workedFor": "Lavorato per {duration}",

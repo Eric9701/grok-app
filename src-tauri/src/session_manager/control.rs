@@ -979,6 +979,32 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Settings follows the focused slot. Do not wake a parked or closed agent.
+    pub async fn focused_mcp_runtime(&self) -> Result<Option<serde_json::Value>, String> {
+        let (app_id, agent_id, acp) = {
+            let guard = self.inner.lock();
+            let Some(s) = guard.as_ref() else { return Ok(None) };
+            let Some(acp) = s.acp.as_ref().filter(|client| client.is_alive()) else {
+                return Ok(None);
+            };
+            let Some(id) = s.meta.agent_session_id.as_ref().filter(|id| !id.is_empty()) else {
+                return Ok(None);
+            };
+            (s.app_session_id.clone(), id.clone(), acp.clone())
+        };
+        let result = acp.mcp_runtime(&agent_id).await;
+        let guard = self.inner.lock();
+        let same = guard.as_ref().is_some_and(|s| {
+            s.app_session_id == app_id
+                && s.meta.agent_session_id.as_ref() == Some(&agent_id)
+                && s.acp.as_ref().is_some_and(|client| Arc::ptr_eq(client, &acp))
+        });
+        if !same {
+            return Ok(None);
+        }
+        result.map(Some)
+    }
+
     /// Live `x.ai/session/info`. `/context` reads `context` from this object.
     /// A chat that does not own the live slot has nothing to show.
     pub async fn session_context_info(
@@ -1551,7 +1577,7 @@ impl SessionManager {
         self.with_session_mut(&target, |s| {
             // Gate on rpc_id: it is the field every invalidation path clears.
             if s.pending_ask_user_rpc_id.is_some() {
-                s.pending_ask_user_ui.clone()
+                s.pending_ask_user_ui.clone().filter(|q| !q.expired())
             } else {
                 None
             }
@@ -1605,6 +1631,55 @@ impl SessionManager {
         Ok(self.snapshot())
     }
 
+    pub(super) fn claim_ask_user(
+        s: &mut LiveSession,
+        rpc_id: Option<u64>,
+        tool_call_id: Option<&str>,
+    ) -> Option<u64> {
+        let pending = s.pending_ask_user_ui.as_ref()?;
+        if pending.expired()
+            || rpc_id.is_some_and(|id| id != pending.rpc_id)
+            || tool_call_id.is_some_and(|id| Some(id) != pending.tool_call_id.as_deref())
+            || s.pending_ask_user_rpc_id != Some(pending.rpc_id)
+        {
+            return None;
+        }
+        s.pending_ask_user_rpc_id.take()
+    }
+
+    pub(super) fn take_finished_question(
+        s: &mut LiveSession,
+        tool_call_id: &str,
+    ) -> Option<UiAskUserRequest> {
+        let pending = s.pending_ask_user_ui.as_ref()?;
+        if tool_call_id.is_empty() || pending.tool_call_id.as_deref() != Some(tool_call_id) {
+            return None;
+        }
+        let question = s.pending_ask_user_ui.take()?;
+        // A reply in flight already owns the gate. Its failure must not revive this question.
+        if s.pending_ask_user_rpc_id != Some(question.rpc_id) {
+            return None;
+        }
+        s.pending_ask_user_rpc_id = None;
+        if s.pending_permission_rpc_id.is_none() {
+            if let Some(acp) = &s.acp {
+                acp.release_user_gate(s.meta.agent_session_id.as_deref());
+            }
+        }
+        Some(question)
+    }
+
+    pub(super) fn notify_question_closed(&self, app: &AppHandle, question: UiAskUserRequest) {
+        let target = &question.session_id;
+        crate::mirror::fanout_event(app, "session://ask_user_cleared", &serde_json::json!({
+            "sessionId": target,
+            "rpcId": question.rpc_id,
+            "toolCallId": question.tool_call_id,
+            "reason": if question.expired() { "expired" } else { "resolved" },
+        }));
+        self.finish_question_wait(app, target);
+    }
+
     /// Resolve pending `_x.ai/ask_user_question` (answers or cancel).
     ///
     /// `decision`: "accepted" | "cancelled"
@@ -1616,17 +1691,17 @@ impl SessionManager {
         answers: Option<serde_json::Value>,
         rpc_id: Option<u64>,
         session_id: Option<String>,
+        tool_call_id: Option<String>,
     ) -> Result<SessionSnapshot, String> {
         let target = self.resolve_target_session(session_id)?;
-        // Peek pending id without taking — only clear after a successful RPC.
         let (acp, id) = self
             .with_session_mut(&target, |s| {
-                let id = rpc_id.or(s.pending_ask_user_rpc_id);
-                (s.acp.clone(), id)
+                let acp = s.acp.clone().ok_or("ACP client missing")?;
+                let id = Self::claim_ask_user(s, rpc_id, tool_call_id.as_deref())
+                    .ok_or("ask_user_expired")?;
+                Ok::<_, &str>((acp, id))
             })
-            .ok_or("no session")?;
-        let id = id.ok_or_else(|| "no pending ask_user_question".to_string())?;
-        let acp = acp.ok_or_else(|| "ACP client missing".to_string())?;
+            .ok_or("no session")??;
         let outcome = match decision.as_str() {
             "accepted" | "answered" | "accept" => {
                 let answers = answers.unwrap_or_else(|| serde_json::json!({}));
@@ -1634,15 +1709,29 @@ impl SessionManager {
             }
             _ => AskUserOutcome::Cancelled,
         };
-        acp.respond_ask_user_question(id, outcome).await?;
-        acp.release_user_gate(acp.agent_session_id().as_deref());
+        let result = acp.respond_ask_user_question(id, outcome).await;
+        self.with_session_mut(&target, |s| {
+            if s.pending_ask_user_rpc_id.is_none()
+                && s.acp.as_ref().is_some_and(|client| Arc::ptr_eq(client, &acp))
+                && s.pending_ask_user_ui.as_ref().is_some_and(|q| q.rpc_id == id)
+            {
+                if result.is_err() {
+                    s.pending_ask_user_rpc_id = Some(id);
+                } else {
+                    s.pending_ask_user_ui = None;
+                }
+            }
+        });
+        result?;
+        self.finish_question_wait(&app, &target);
+        Ok(self.snapshot())
+    }
+
+    fn finish_question_wait(&self, app: &AppHandle, target: &str) {
         let mut pending_emits = Vec::new();
         let mut pending_persists = Vec::new();
         let empty_run = self
-            .with_session_mut(&target, |s| {
-                if s.pending_ask_user_rpc_id == Some(id) || rpc_id == Some(id) {
-                    s.pending_ask_user_rpc_id = None;
-                }
+            .with_session_mut(target, |s| {
                 Self::try_finish_deferred_prompt_complete(
                     s,
                     Some(&mut pending_emits),
@@ -1651,11 +1740,10 @@ impl SessionManager {
                 .flatten()
             })
             .flatten();
-        Self::emit_stream_payloads(&app, pending_emits);
-        Self::commit_session_persists(Some(&app), pending_persists);
-        self.emit_for_session(&app, &target);
-        Self::emit_empty_run_if_any(&app, empty_run);
-        Ok(self.snapshot())
+        Self::emit_stream_payloads(app, pending_emits);
+        Self::commit_session_persists(Some(app), pending_persists);
+        self.emit_for_session(app, target);
+        Self::emit_empty_run_if_any(app, empty_run);
     }
 
     /// Clear the live focus slot without aborting mid-turn work.

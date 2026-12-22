@@ -245,6 +245,7 @@ export const ptBRCore = {
   "perm.hintDeny": "Bloquear esta ação e avisar o agente.",
   "perm.autoDenyCountdown": "Negação automática em {seconds} s",
   "perm.expiredClosed": "O pedido de permissão expirou ou foi cancelado, então o aviso foi fechado.",
+  "askUser.expired": "A pergunta expirou. Nenhuma resposta foi enviada.",
   "askUser.title": "Pergunta do agente",
   "askUser.submit": "Enviar",
   "askUser.cancel": "Dispensar",

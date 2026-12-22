@@ -102,6 +102,9 @@ impl RewindFence {
                     fence
                         .blocked_prompts
                         .insert(Self::digest("user", &user_body_key(&body), None));
+                    if let Some(query) = bootstrapped_query(&body) {
+                        fence.blocked_prompts.insert(Self::digest("user", &user_body_key(query), None));
+                    }
                 }
             } else if users > kept_prompts {
                 fence

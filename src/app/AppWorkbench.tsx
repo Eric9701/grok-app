@@ -12745,7 +12745,7 @@ export function AppWorkbench() {
             openWorktreeGc={openWorktreeGc}
             askUser={askUser}
             askUserTimeoutSec={askUserTimeoutSec}
-            clearPendingGates={clearPendingGates}
+            pendingAskUserBySessionRef={pendingAskUserBySessionRef}
             perm={perm}
             permRestorePending={
               session.state === "awaiting_permission" && perm == null
