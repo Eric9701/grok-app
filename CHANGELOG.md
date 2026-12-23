@@ -27,6 +27,14 @@ See `docs/llm-wiki/release.md`.
 - MCP 诊断会显示当前对话的服务器是否在运行。还会列出工具数量、启动耗时和最近一次调用。
 - 工具参数还在生成时，对话会显示已经写出的数量。
 
+### Changed
+
+- Project search only scans the current project and folders you added. Finding a file stays inside those folders too.
+
+**中文 · 变更**
+
+- 项目搜索只查找当前项目和你添加的文件夹。查找文件也只在这些目录里进行。
+
 ### Fixed
 
 - An expired question closes and says that no answer was sent. Dismiss stays available while a submit is in progress.
