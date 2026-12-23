@@ -364,6 +364,63 @@ pub fn default_workspace_for_project(project_id: &str) -> Option<WorkspaceRecord
     list.into_iter().next()
 }
 
+/// Search only the selected project and its saved default workspace. Never
+/// enumerate parent folders or pool roots from other projects/workspaces.
+pub(crate) fn project_search_roots(project: &Path) -> Vec<PathBuf> {
+    if !project.is_absolute() || crate::media_scan::skip_media_path(project) {
+        return Vec::new();
+    }
+    let Ok(primary) = project.canonicalize() else {
+        return Vec::new();
+    };
+    if !primary.is_dir() || crate::media_scan::skip_media_path(&primary) {
+        return Vec::new();
+    }
+    let mut roots = vec![primary];
+    let Some(owner) = store::load_projects()
+        .into_iter()
+        .find(|p| p.trusted && !p.is_ssh_remote() && Path::new(&p.path) == project)
+    else {
+        return roots;
+    };
+    let Some(ws) = default_workspace_for_project(&owner.id) else {
+        return roots;
+    };
+    // The store serializes canonical Windows paths with forward slashes.
+    let local_path = |path: &str| {
+        if cfg!(windows) {
+            PathBuf::from(path.replace('/', "\\"))
+        } else {
+            PathBuf::from(path)
+        }
+    };
+    if !ws
+        .roots
+        .iter()
+        .any(|r| r.role == WorkspaceRootRole::Primary && local_path(&r.path) == roots[0])
+    {
+        return roots;
+    }
+    for r in ws
+        .roots
+        .iter()
+        .filter(|r| r.role == WorkspaceRootRole::Extra)
+    {
+        let path = local_path(&r.path);
+        if !path.is_absolute() || crate::media_scan::skip_media_path(&path) {
+            continue;
+        }
+        // Disallow a directory replaced by a link since the user selected it.
+        if path.canonicalize().is_ok_and(|real| real == path)
+            && path.is_dir()
+            && !roots.contains(&path)
+        {
+            roots.push(path);
+        }
+    }
+    roots
+}
+
 /// New chats in a project inherit that project's workspace so extra-root
 /// write does not require opening the modal again (#1233).
 ///
@@ -569,6 +626,26 @@ mod tests {
         crate::store::save_settings(&settings).unwrap();
 
         let proj = crate::store::add_project(primary.to_string_lossy().to_string(), true).unwrap();
+        let extra_two = tmp.join("second");
+        fs::create_dir_all(&extra_two).unwrap();
+        let unrelated = tmp.join("other");
+        fs::create_dir_all(&unrelated).unwrap();
+        for dir in [&extra, &extra_two, &unrelated] {
+            fs::write(dir.join("related-note.txt"), "match across directories").unwrap();
+        }
+        let project_path = primary.to_str().unwrap();
+        let search = |limit| {
+            crate::project_codebase_search::search_project_codebase(
+                project_path,
+                "related-note",
+                Some("name"),
+                Some(limit),
+                false,
+            )
+        };
+        assert!(search(10).hits.is_empty());
+        let open = |path| crate::fs_browser::resolve_path_smart(Some(project_path), path);
+        assert!(open("related-*.txt").is_err());
         let ws = upsert_workspace(
             None,
             "ws".into(),
@@ -586,11 +663,30 @@ mod tests {
                     access: WorkspaceRootAccess::Write,
                     path_ok: Some(true),
                 },
+                WorkspaceRoot {
+                    path: extra_two.to_string_lossy().to_string(),
+                    role: WorkspaceRootRole::Extra,
+                    access: WorkspaceRootAccess::Read,
+                    path_ok: Some(true),
+                },
             ],
         )
         .expect("upsert workspace");
         assert_eq!(ws.capability, WorkspaceCapability::ExtraWriteActive);
 
+        assert_eq!(search(10).hits.len(), 2);
+        assert_eq!(search(1).hits.len(), 1);
+        assert!(search(1).truncated);
+        assert!(open("related-*.txt").is_ok());
+        let content = crate::project_codebase_search::search_project_codebase(
+            project_path,
+            "match across directories",
+            Some("content"),
+            Some(10),
+            false,
+        );
+        assert_eq!(content.hits.len(), 2);
+        assert!(content.hits.iter().all(|hit| !hit.path.contains("other")));
         let meta = crate::store::create_session(Some(proj.id.clone()), Some("n".into()), false)
             .expect("create");
         assert!(

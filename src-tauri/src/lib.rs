@@ -119,6 +119,7 @@ mod plugin_auth_transport;
 mod plugin_mcp;
 
 mod fs_browser;
+mod media_scan;
 
 mod git_pr_hub;
 

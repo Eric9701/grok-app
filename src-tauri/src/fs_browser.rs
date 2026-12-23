@@ -667,7 +667,8 @@ fn resolve_relative_glob(base: &Path, rel: &str) -> Option<PathBuf> {
     for p in &parts {
         dir = dir.join(p);
     }
-    if !dir.is_dir() {
+    let dir = dir.canonicalize().ok()?;
+    if !dir.starts_with(base) || crate::media_scan::skip_media_path(&dir) || !dir.is_dir() {
         return None;
     }
     let mut hits: Vec<PathBuf> = Vec::new();
@@ -708,8 +709,6 @@ fn resolve_relative_glob(base: &Path, rel: &str) -> Option<PathBuf> {
     }
 }
 
-/// Open a path for chat cards: absolute file, project-relative, sibling under
-/// project parent (e.g. `知识库/...` next to `ai-center/`), or suffix search.
 /// Strip agent ellipsis truncation: `.../a/b/c.jpg` → `a/b/c.jpg`.
 /// Does **not** strip a leading `/` from real absolute paths.
 fn strip_path_ellipsis(path: &str) -> String {
@@ -749,7 +748,7 @@ fn strip_path_ellipsis(path: &str) -> String {
 }
 
 /// Resolve a chat path to an absolute file path without reading file contents.
-/// Same search order as [`open_path_smart`] (absolute → project join → siblings → suffix).
+/// Explicit absolute paths remain independent of automatic project discovery.
 fn resolve_path_buf_smart(project_root: Option<&str>, path: &str) -> Result<PathBuf, String> {
     let raw_in = path.trim();
     if raw_in.is_empty() {
@@ -780,168 +779,65 @@ fn resolve_path_buf_smart(project_root: Option<&str>, path: &str) -> Result<Path
         raw
     };
 
-    // 1) Absolute path that exists
-    let as_path = PathBuf::from(&raw);
-    if as_path.is_absolute() {
-        if as_path.is_file() {
-            let canon = as_path
-                .canonicalize()
-                .map_err(|e| format!("path not found: {e}"))?;
-            return Ok(canon);
-        }
-        // Absolute but missing — try suffix under project / parent
-        if let Some(found) = search_under_project_and_parent(project_root, &raw) {
-            return Ok(found);
-        }
-        return Err(format!("not a file: {raw}"));
+    let path = Path::new(&raw);
+    if path.is_absolute() && path.is_file() {
+        return path
+            .canonicalize()
+            .map_err(|e| format!("path not found: {e}"));
     }
-
-    // 2) Relative: project_root/rel, then parent(project)/rel, then suffix.
-    // `..` must not be joined here. lexical_join already rejects it for the
-    // project-relative fs_* commands; root.join(rel) would otherwise resolve
-    // outside the project and the result is granted in path_scope.
-    let rel = raw.trim_start_matches("./");
-    let rel_stays_inside = Path::new(rel)
+    if path
         .components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    if !rel_stays_inside {
+        .any(|part| matches!(part, Component::ParentDir))
+        || (!path.is_absolute()
+            && path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir)))
+    {
         return Err("path escapes project root".into());
     }
-    if let Some(root) = project_root {
-        let root_pb = PathBuf::from(root);
-        if root_pb.is_dir() {
-            let joined = root_pb.join(rel);
-            if joined.is_file() {
-                let canon = joined
-                    .canonicalize()
-                    .map_err(|e| format!("path not found: {e}"))?;
-                return Ok(canon);
-            }
+    let roots = project_root
+        .map(Path::new)
+        .map(crate::workspace_store::project_search_roots)
+        .unwrap_or_default();
+    resolve_in_roots(&roots, &raw).ok_or_else(|| format!("not a file: {raw}"))
+}
 
-            // 2b) Agent basename globs: `docs/plans/2026-03-15-foo*.md`
+/// Prefer exact paths across all declared roots before trying partial names.
+fn resolve_in_roots(roots: &[PathBuf], raw: &str) -> Option<PathBuf> {
+    if !Path::new(raw).is_absolute() {
+        let rel = raw.strip_prefix("./").unwrap_or(raw);
+        for root in roots {
+            let joined = root.join(rel);
+            if crate::media_scan::skip_media_path(&joined) {
+                continue;
+            }
             if path_has_glob(rel) {
-                if let Some(found) = resolve_relative_glob(&root_pb, rel) {
-                    let canon = found
-                        .canonicalize()
-                        .map_err(|e| format!("path not found: {e}"))?;
-                    return Ok(canon);
+                if let Some(hit) = resolve_relative_glob(root, rel) {
+                    return Some(hit);
                 }
-                // Also try under project parent (sibling knowledge-base layouts)
-                if let Some(parent) = root_pb.parent() {
-                    if parent.is_dir() {
-                        if let Some(found) = resolve_relative_glob(parent, rel) {
-                            let canon = found
-                                .canonicalize()
-                                .map_err(|e| format!("path not found: {e}"))?;
-                            return Ok(canon);
-                        }
-                        // Sibling project folders: try each child once
-                        if let Ok(rd) = fs::read_dir(parent) {
-                            for ent in rd.flatten() {
-                                let p = ent.path();
-                                if p == root_pb || !p.is_dir() {
-                                    continue;
-                                }
-                                if let Some(found) = resolve_relative_glob(&p, rel) {
-                                    let canon = found
-                                        .canonicalize()
-                                        .map_err(|e| format!("path not found: {e}"))?;
-                                    return Ok(canon);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3) Sibling *path* under parent — e.g. path already starts with `知识库/…`
-            //    project = .../document/ai-center
-            //    path    = 知识库/wiki/.../x.md
-            //    real    = .../document/知识库/wiki/.../x.md
-            if let Some(parent) = root_pb.parent() {
-                if parent.is_dir() {
-                    let sibling = parent.join(rel);
-                    if sibling.is_file() {
-                        let canon = sibling
-                            .canonicalize()
-                            .map_err(|e| format!("path not found: {e}"))?;
-                        return Ok(canon);
-                    }
-
-                    // 3b) Path is relative to a *sibling folder* of the project
-                    //    (shared knowledge base layout):
-                    //    project = .../document/ai-center
-                    //    path    = raw/articles/x/foo/README.md
-                    //    real    = .../document/知识库/raw/articles/x/foo/README.md
-                    //    Only exact join under each sibling — no recursive scan.
-                    if let Ok(rd) = fs::read_dir(parent) {
-                        for ent in rd.flatten() {
-                            let p = ent.path();
-                            if p == root_pb || !p.is_dir() {
-                                continue;
-                            }
-                            let joined = p.join(rel);
-                            if joined.is_file() {
-                                let canon = joined
-                                    .canonicalize()
-                                    .map_err(|e| format!("path not found: {e}"))?;
-                                return Ok(canon);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4) Suffix search under project (monorepo subfolder paths)
-            if let Some(found) = find_file_by_suffix(&root_pb, &raw) {
-                return Ok(found);
-            }
-
-            // 5) Suffix under parent when first segment is a direct child of parent
-            //    (e.g. first segment `知识库` under `document/`).
-            if let Some(parent) = root_pb.parent() {
-                if parent.is_dir() {
-                    if let Some(first) = Path::new(rel).components().next() {
-                        let first_name = first.as_os_str();
-                        let candidate_root = parent.join(first_name);
-                        if candidate_root.is_dir() {
-                            if let Some(found) = find_file_by_suffix(&candidate_root, &raw) {
-                                return Ok(found);
-                            }
-                        }
-                    }
-
-                    // 5b) Multi-segment relative path: suffix-search under each
-                    //     sibling when the path has enough structure (≥2 segs)
-                    //     so bare `README.md` does not scan all siblings.
-                    let segs: Vec<_> = Path::new(rel)
-                        .components()
-                        .filter_map(|c| match c {
-                            std::path::Component::Normal(s) => {
-                                Some(s.to_string_lossy().into_owned())
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    if segs.len() >= 2 {
-                        if let Ok(rd) = fs::read_dir(parent) {
-                            for ent in rd.flatten() {
-                                let p = ent.path();
-                                if p == root_pb || !p.is_dir() {
-                                    continue;
-                                }
-                                if let Some(found) = find_file_by_suffix(&p, &raw) {
-                                    return Ok(found);
-                                }
-                            }
-                        }
-                    }
+            } else if let Ok(real) = joined.canonicalize() {
+                if real.starts_with(root)
+                    && !crate::media_scan::skip_media_path(&real)
+                    && real.is_file()
+                {
+                    return Some(real);
                 }
             }
         }
     }
-
-    Err(format!("not a file: {raw}"))
+    for suffix in suffix_candidates(raw) {
+        let mut hits = Vec::new();
+        for root in roots {
+            find_suffix_hits(root, &suffix, &mut hits);
+            if hits.len() > 1 {
+                return None;
+            }
+        }
+        if let Some(hit) = hits.pop() {
+            return Some(hit);
+        }
+    }
+    None
 }
 
 /// Lightweight resolve for chat file cards (path only — no body / base64 / text).
@@ -975,8 +871,7 @@ pub fn resolve_path_smart(
     })
 }
 
-/// Open a path for chat cards: absolute file, project-relative, sibling under
-/// project parent, or suffix search — then read preview body.
+/// Resolve a chat file and read its preview.
 pub fn open_path_smart(project_root: Option<&str>, path: &str) -> Result<FsReadResult, String> {
     let found = resolve_path_buf_smart(project_root, path)?;
     let name = found
@@ -987,57 +882,10 @@ pub fn open_path_smart(project_root: Option<&str>, path: &str) -> Result<FsReadR
     read_path(found, name)
 }
 
-fn search_under_project_and_parent(
-    project_root: Option<&str>,
-    path_or_suffix: &str,
-) -> Option<PathBuf> {
-    let root = project_root?;
-    let root_pb = PathBuf::from(root);
-    if root_pb.is_dir() {
-        if let Some(found) = find_file_by_suffix(&root_pb, path_or_suffix) {
-            return Some(found);
-        }
-        if let Some(parent) = root_pb.parent() {
-            if parent.is_dir() {
-                // Prefer exact join of path tail under parent children
-                let candidates = suffix_candidates(path_or_suffix);
-                for suf in candidates {
-                    let joined = parent.join(&suf);
-                    if joined.is_file() {
-                        return Some(joined);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Walk project (skip heavy dirs) looking for a path ending with `suffix`.
-/// Tries longest suffix first: `05-handoff/next.md` before `next.md`.
-///
-/// Safety (homonym-aware):
-/// - Bare basenames (`README.md`, `正文.md`) and multi-segment tails
-///   (`04-正文/正文.md`) only succeed when **exactly one** match exists under
-///   the walk — never pick an arbitrary first BFS hit.
-/// - Template trees (e.g. article folders all sharing `04-正文/正文.md`) must
-///   fail closed so the UI can resolve via full absolute / session tool paths.
-fn find_file_by_suffix(root: &Path, path_or_suffix: &str) -> Option<PathBuf> {
-    let candidates = suffix_candidates(path_or_suffix);
-    for suf in candidates {
-        if let Some(found) = find_one_suffix(root, &suf) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_one_suffix(root: &Path, suffix: &str) -> Option<PathBuf> {
+/// Reject ambiguous suffixes across the entire project, including extra roots.
+fn find_suffix_hits(root: &Path, suffix: &str, hits: &mut Vec<PathBuf>) {
     use std::collections::VecDeque;
 
-    if suffix.is_empty() {
-        return None;
-    }
     let skip = [
         "node_modules",
         ".git",
@@ -1089,26 +937,26 @@ fn find_one_suffix(root: &Path, suffix: &str) -> Option<PathBuf> {
     };
 
     let mut queue: VecDeque<PathBuf> = VecDeque::new();
-    let mut hits: Vec<PathBuf> = Vec::new();
-
     // Seed: priority children of root first (true BFS), then the rest.
     if let Ok(rd) = fs::read_dir(root) {
         let mut rest = Vec::new();
         for ent in rd.flatten() {
             let name = ent.file_name();
             let name_str = name.to_string_lossy();
-            if skip.iter().any(|s| *s == name_str.as_ref()) {
+            if skip.iter().any(|s| *s == name_str.as_ref())
+                || crate::media_scan::skip_media_path(&ent.path())
+            {
                 continue;
             }
             let p = ent.path();
-            let is_dir = ent.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir {
+            let Ok(kind) = ent.file_type() else { continue };
+            if kind.is_dir() {
                 if is_priority(name_str.as_ref()) {
                     queue.push_back(p);
                 } else {
                     rest.push(p);
                 }
-            } else if matches_file(&p, name_str.as_ref()) {
+            } else if kind.is_file() && matches_file(&p, name_str.as_ref()) && !hits.contains(&p) {
                 hits.push(p);
             }
         }
@@ -1138,12 +986,14 @@ fn find_one_suffix(root: &Path, suffix: &str) -> Option<PathBuf> {
             }
             let name = ent.file_name();
             let name_str = name.to_string_lossy();
-            if skip.iter().any(|s| *s == name_str.as_ref()) {
+            if skip.iter().any(|s| *s == name_str.as_ref())
+                || crate::media_scan::skip_media_path(&ent.path())
+            {
                 continue;
             }
             let p = ent.path();
-            let is_dir = ent.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir {
+            let Ok(kind) = ent.file_type() else { continue };
+            if kind.is_dir() {
                 if is_priority(name_str.as_ref()) {
                     queue.push_front(p);
                 } else {
@@ -1151,7 +1001,7 @@ fn find_one_suffix(root: &Path, suffix: &str) -> Option<PathBuf> {
                 }
                 continue;
             }
-            if matches_file(&p, name_str.as_ref()) {
+            if kind.is_file() && matches_file(&p, name_str.as_ref()) && !hits.contains(&p) {
                 hits.push(p);
                 // Keep scanning so we can reject ambiguous homonyms
                 // (e.g. many `04-正文/正文.md` under article roots).
@@ -1166,12 +1016,6 @@ fn find_one_suffix(root: &Path, suffix: &str) -> Option<PathBuf> {
         for p in later_dirs {
             queue.push_back(p);
         }
-    }
-
-    // Only auto-open when unique under the scanned tree — never guess.
-    match hits.len() {
-        1 => hits.pop(),
-        _ => None, // 0 or many → do not guess
     }
 }
 
@@ -1465,8 +1309,12 @@ mod tests {
         fs::write(&file, b"# boundary\n").unwrap();
         let rel = format!("知识库/wiki/concepts/{name}");
         let r = open_path_smart(Some(project.to_str().unwrap()), &rel);
-        assert!(r.is_ok(), "{r:?}");
-        assert_eq!(r.unwrap().name, name);
+        assert!(r.is_err(), "undeclared sibling must not be searched");
+        let roots = [
+            project.canonicalize().unwrap(),
+            dir.join("document/知识库").canonicalize().unwrap(),
+        ];
+        assert!(resolve_in_roots(&roots, &rel).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1543,8 +1391,12 @@ mod tests {
         fs::write(nested.join("img_000.jpg"), b"fakejpg").unwrap();
         let truncated = ".../MANISH1027512/2071078312290791476/img_000.jpg";
         let r = open_path_smart(Some(project.to_str().unwrap()), truncated);
-        assert!(r.is_ok(), "{r:?}");
-        assert_eq!(r.unwrap().name, "img_000.jpg");
+        assert!(r.is_err(), "undeclared sibling must not be searched");
+        let roots = [
+            project.canonicalize().unwrap(),
+            dir.join("document/知识库").canonicalize().unwrap(),
+        ];
+        assert!(resolve_in_roots(&roots, truncated).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1567,8 +1419,12 @@ mod tests {
         fs::write(nested.join("README.md"), b"# demo\n").unwrap();
         let rel = "raw/articles/x/demo/README.md";
         let r = open_path_smart(Some(project.to_str().unwrap()), rel);
-        assert!(r.is_ok(), "{r:?}");
-        assert_eq!(r.unwrap().name, "README.md");
+        assert!(r.is_err(), "undeclared sibling must not be searched");
+        let roots = [
+            project.canonicalize().unwrap(),
+            dir.join("document/知识库").canonicalize().unwrap(),
+        ];
+        assert!(resolve_in_roots(&roots, rel).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 

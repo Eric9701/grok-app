@@ -360,6 +360,10 @@ fn try_rg_content(
     let rg = which::which("rg").ok()?;
     // GUI spawn: hide the Windows console (Settings → Agent codebase search).
     let mut cmd = process_util::command(rg);
+    #[cfg(target_os = "macos")]
+    if !crate::media_scan::configure_rg(&mut cmd, root) {
+        return None;
+    }
     cmd.current_dir(root)
         .arg("--color=never")
         .arg("--line-number")
@@ -557,6 +561,9 @@ fn walk_search(
                 continue;
             }
             let path = ent.path();
+            if crate::media_scan::skip_media_path(&path) {
+                continue;
+            }
             let Ok(meta) = ent.metadata() else {
                 continue;
             };
@@ -695,16 +702,57 @@ pub fn search_project_codebase(
         }
     };
 
+    if crate::media_scan::skip_media_path(&canonical) {
+        return empty_result(raw, q, mode, limit, true, true, Some("media_directory"));
+    }
     if !crate::path_scope::is_allowed(&canonical) {
         return empty_result(raw, q, mode, limit, true, true, Some("untrusted_project"));
     }
 
+    let mut result = search_root(&canonical, q, mode, limit, include_dirs);
+    if result.soft_fail.is_some() {
+        return result;
+    }
+    for root in crate::workspace_store::project_search_roots(&path)
+        .into_iter()
+        .skip(1)
+    {
+        if result.hits.len() >= limit {
+            result.truncated = true;
+            break;
+        }
+        let extra = search_root(&root, q, mode, limit, include_dirs);
+        result.truncated |= extra.truncated;
+        for mut hit in extra.hits {
+            if result.hits.iter().any(|prior| prior.path == hit.path) {
+                continue;
+            }
+            if result.hits.len() >= limit {
+                result.truncated = true;
+                break;
+            }
+            // Extra hits are not relative to the primary project. Keep the
+            // absolute path for display, copying and subsequent file opens.
+            hit.relative_path = hit.path.clone();
+            result.hits.push(hit);
+        }
+    }
+    result
+}
+
+fn search_root(
+    canonical: &Path,
+    q: &str,
+    mode: &str,
+    limit: usize,
+    include_dirs: bool,
+) -> CodebaseSearchResult {
     // Empty query: name mode lists recent files (composer `@` panel).
     // Content / all still soft-fail so we never full-scan on blank.
     if !should_run_codebase_search(q) {
         if mode == "name" {
             let (mut hits, truncated, _) =
-                walk_search(&canonical, "", "name", limit, false, true, include_dirs);
+                walk_search(canonical, "", "name", limit, false, true, include_dirs);
             // Prefer recently modified when listing without a filter.
             hits.sort_by_key(|b| std::cmp::Reverse(b.mtime_ms));
             if hits.len() > limit {
@@ -739,14 +787,14 @@ pub fn search_project_codebase(
     let want_content = mode == "content" || mode == "all";
 
     let (engine, hits, truncated) = if want_content {
-        if let Some((rg_hits, rg_trunc)) = try_rg_content(&canonical, q, limit) {
+        if let Some((rg_hits, rg_trunc)) = try_rg_content(canonical, q, limit) {
             let mut hits = rg_hits;
             let mut truncated = rg_trunc;
 
             // When mode is `all`, also add name-only matches not already present.
             if want_name {
                 let (name_hits, name_trunc, _) =
-                    walk_search(&canonical, q, "name", limit, false, true, include_dirs);
+                    walk_search(canonical, q, "name", limit, false, true, include_dirs);
                 let mut seen: std::collections::HashSet<String> =
                     hits.iter().map(|h| h.path.clone()).collect();
                 for h in name_hits {
@@ -778,7 +826,7 @@ pub fn search_project_codebase(
         } else {
             // Walk fallback for content (+ name when mode all).
             let (walk_hits, walk_trunc, _) = walk_search(
-                &canonical,
+                canonical,
                 q,
                 mode,
                 limit,
@@ -791,7 +839,7 @@ pub fn search_project_codebase(
     } else {
         // name only
         let (walk_hits, walk_trunc, _) =
-            walk_search(&canonical, q, "name", limit, false, true, include_dirs);
+            walk_search(canonical, q, "name", limit, false, true, include_dirs);
         ("walk".to_string(), walk_hits, walk_trunc)
     };
 
