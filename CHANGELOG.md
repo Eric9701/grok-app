@@ -11,25 +11,41 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
-## [Unreleased]
+## [0.2.59] - 2026-12-27
+
+> **Highlight:** SSH and JumpServer terminals can transfer files over SFTP.
+>
+> **中文 · 亮点：** SSH 和 JumpServer 终端可以通过 SFTP 传输文件。
 
 ### Added
 
-- SSH and JumpServer terminals now support SFTP transfers and folder sharing with Atlas.
+- SSH and JumpServer terminals can upload, download, and create folders over SFTP. A remote folder can be shared with Atlas on its own.
+- While a chat waits on a subagent, it shows the tool calls, errors, and time.
 
 **中文 · 新增**
 
-- SSH 和 JumpServer 终端支持 SFTP 文件传输，可单独向 Atlas 共享远程目录。
+- SSH 和 JumpServer 终端可以通过 SFTP 上传、下载和新建目录。远程目录可以单独共享给 Atlas。
+- 对话等待子代理时，会显示工具调用、错误和用时。
+
+### Changed
+
+- Manual input in a shared terminal no longer revokes Atlas access.
+
+**中文 · 变更**
+
+- 在已共享的终端里手动输入，不再收回 Atlas 的访问。
 
 ### Fixed
 
-- Windows chats now discover SFTP tools when the session starts.
-- SSH and JumpServer sharing survives manual input, chat switches and brief interruptions.
+- Windows chats discover SFTP tools when the session starts.
+- SSH and JumpServer sharing survives a chat switch and a brief interruption.
+- If a reply cannot be saved, the chat says so. You can retry or copy the reply before quitting.
 
 **中文 · 修复**
 
 - Windows 上的 Atlas 对话启动时即可发现 SFTP 工具。
-- 手动输入、切换对话或心跳中断后，SSH 和 JumpServer 终端保留原授权。
+- 切换对话或短暂中断后，SSH 和 JumpServer 的共享仍然有效。
+- 回复没能保存时，对话会提示。退出前可以重试或复制这条回复。
 
 ## [0.2.58] - 2026-12-22
 
