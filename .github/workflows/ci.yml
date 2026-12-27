@@ -28,6 +28,8 @@ jobs:
       - name: Production dependency audit
         # Fail on moderate+ so known CVE bumps (e.g. DOMPurify / Mermaid) cannot silently regress.
         run: pnpm run audit:prod
+      - name: Check Windows MCP catalogs against packaged tools/list responses
+        run: node scripts/mcp-tool-catalog.mjs --check
       - run: pnpm typecheck
       - run: pnpm test
       - name: ESLint (minimal quality rules)

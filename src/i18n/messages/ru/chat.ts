@@ -104,6 +104,7 @@ export const ruChat = {
   "chat.workedFor": "Работал {duration}",
   "chat.worked": "Работал",
   "chat.phaseErrorsMore": "ещё {n} с ошибкой",
+  "chat.waitingForChild": "Ожидание субагента · вызовов инструментов {tools} · ошибок {errors} · {duration} · {name}",
   "chat.workingFor": "Работает {duration}",
   "chat.working": "Работает",
   "chat.duration.seconds": "{n}с",

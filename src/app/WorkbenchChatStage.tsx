@@ -15,6 +15,7 @@ import {
 } from "@/lib/tasksPanelPro";
 import { settleStoppedSessionInLiveMap } from "@/lib/sessionLiveStore";
 import type { StreamStallView } from "@/lib/streamStallView";
+import { JournalRecoveryBanner } from "@/components/JournalRecoveryBanner";
 import { StreamStallBanner } from "@/components/StreamStallBanner";
 import { sessionGoalClear } from "@/lib/goalClear";
 import { goalOrchPhaseLabelKey, type GoalOrchEvent } from "@/lib/goalOrch";
@@ -250,6 +251,9 @@ export function WorkbenchChatStage(p: WorkbenchChatStageProps) {
             </div>
           )}
 
+          {mainPane === "chat" && session.sessionId && api.isDesktopHost() && (
+            <JournalRecoveryBanner key={session.sessionId} id={session.sessionId} tr={tr} />
+          )}
           {streamStall && mainPane === "chat" ? (
             <StreamStallBanner
               stall={streamStall}

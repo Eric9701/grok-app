@@ -19,8 +19,10 @@
 //!   (Keep waiting / End turn). **Never auto-cancel a user-initiated turn** —
 //!   long silence re-prompts only; only the user may End turn.
 
+mod child_waits;
 mod connect;
 mod control;
+pub(crate) mod continuity;
 mod events;
 mod events_bg;
 mod fork_trim;
@@ -131,7 +133,9 @@ pub struct SessionManager {
     /// Soft-respawn requested while the session was mid-turn (YOLO off,
     /// effort change, proxy, …). Flushed when the turn becomes idle so
     /// the next process picks up spawn flags (P0-5 / #598).
-    pub(super) pending_soft_respawn: Mutex<HashMap<String, String>>,
+    pub(super) pending_soft_respawn: Mutex<HashMap<String, control::PendingRespawn>>,
+    // The FSM can be Ready before the final ACP journal/reconcile completes.
+    reconciling_turns: Mutex<HashMap<String, (String, tokio::sync::watch::Sender<()>)>>,
     /// Context window chosen on the new-chat composer, before `session/new`.
     /// Applied on the first empty session, then cleared.
     pub(super) pending_context_window: Mutex<Option<u64>>,
@@ -159,6 +163,7 @@ impl SessionManager {
             connect_lock_busy_ticks: AtomicU32::new(0),
             post_turn_journal_locks: Mutex::new(HashMap::new()),
             pending_soft_respawn: Mutex::new(HashMap::new()),
+            reconciling_turns: Mutex::new(HashMap::new()),
             pending_context_window: Mutex::new(None),
         }
     }
@@ -166,6 +171,8 @@ impl SessionManager {
     /// Drop bookkeeping for a chat that no longer exists in the store.
     pub fn forget_deleted_session(&self, session_id: &str) {
         self.pending_soft_respawn.lock().remove(session_id);
+        self.reconciling_turns.lock().remove(session_id);
+        continuity::forget(session_id);
         let kids: Vec<PendingAcpChild> = {
             let mut list = self.pending_children.lock();
             let mut taken = Vec::new();

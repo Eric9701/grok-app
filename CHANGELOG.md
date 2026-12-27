@@ -11,6 +11,26 @@ See `docs/llm-wiki/release.md`.
 
 **What's New popup:** each bullet's **first sentence** is what users see. Keep that sentence to one short line (added / fixed / improved — no paths, no implementation, no issue piles). A second short sentence is allowed for GitHub / this file only. Do **not** rewrite already-shipped `## [X.Y.Z]` sections.
 
+## [Unreleased]
+
+### Added
+
+- SSH and JumpServer terminals now support SFTP transfers and folder sharing with Atlas.
+
+**中文 · 新增**
+
+- SSH 和 JumpServer 终端支持 SFTP 文件传输，可单独向 Atlas 共享远程目录。
+
+### Fixed
+
+- Windows chats now discover SFTP tools when the session starts.
+- SSH and JumpServer sharing survives manual input, chat switches and brief interruptions.
+
+**中文 · 修复**
+
+- Windows 上的 Atlas 对话启动时即可发现 SFTP 工具。
+- 手动输入、切换对话或心跳中断后，SSH 和 JumpServer 终端保留原授权。
+
 ## [0.2.58] - 2026-12-22
 
 > **Highlight:** MCP diagnostics show the current chat's servers.

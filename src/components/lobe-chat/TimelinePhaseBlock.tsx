@@ -30,6 +30,7 @@ import type { Locale, MessageKey } from "@/i18n";
 import { createT } from "@/i18n";
 import { COLLAPSE_ALL_ACTIVITY_EVENT } from "@/lib/collapseAllActivity";
 import { claimEntrance } from "@/lib/entranceLedger";
+import { ChildWaitActivity } from "./ChildWaitActivity";
 import { toolSegmentIsRunning } from "./TimelineToolRow";
 import { StepMainText } from "./StepMainText";
 import type { TimelinePhase } from "@/lib/timelinePhases";
@@ -727,6 +728,7 @@ export const TimelinePhaseBlock = memo(function TimelinePhaseBlock({
       const item = phase.items[i]!;
       if (item.kind === "tool" && toolSegmentIsRunning(item.tool)) {
         return {
+          waitingId: item.tool.toolCallId,
           key: `tool:${item.tool.toolCallId || i}`,
           label: labelFor(item.tool),
         };
@@ -905,14 +907,12 @@ export const TimelinePhaseBlock = memo(function TimelinePhaseBlock({
         <span className="grok-act__header-text">
           {phaseChromeLabel}
           {liveActivity ? (
-            <span
+            <ChildWaitActivity
               key={liveActivity.key}
-              className="grok-act__now"
-              title={liveActivity.label}
-            >
-              {" · "}
-              {liveActivity.label}
-            </span>
+              toolId={liveActivity.waitingId}
+              fallback={liveActivity.label}
+              locale={locale}
+            />
           ) : null}
         </span>
         <span className="grok-act__header-caret" aria-hidden>

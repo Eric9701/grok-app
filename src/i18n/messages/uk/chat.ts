@@ -104,6 +104,7 @@ export const ukChat = {
   "chat.workedFor": "Працював {duration}",
   "chat.worked": "Працював",
   "chat.phaseErrorsMore": "ще {n} з помилкою",
+  "chat.waitingForChild": "Очікування субагента · викликів інструментів {tools} · помилок {errors} · {duration} · {name}",
   "chat.workingFor": "Працює {duration}",
   "chat.working": "Працює",
   "chat.duration.seconds": "{n}с",

@@ -2535,12 +2535,7 @@ fn clear_agent_session_id(list: &mut [SessionMeta], id: &str) -> bool {
 /// `session/load` restores process-level model/effort from the old CLI journal,
 /// overriding new `--model` / `--reasoning-effort` spawn flags.
 pub fn clear_session_agent_session_id(id: &str) -> Result<bool, String> {
-    let mut list = load_sessions_index();
-    let changed = clear_agent_session_id(&mut list, id);
-    if changed {
-        save_sessions_index(&list)?;
-    }
-    Ok(changed)
+    update_sessions_index(|list| Ok(clear_agent_session_id(list, id)))
 }
 
 pub fn delete_session(id: &str) -> Result<(), String> {

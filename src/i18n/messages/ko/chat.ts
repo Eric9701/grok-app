@@ -104,6 +104,7 @@ export const koChat = {
   "chat.workedFor": "{duration} 동안 작업함",
   "chat.worked": "작업함",
   "chat.phaseErrorsMore": "실패 {n}개 더",
+  "chat.waitingForChild": "하위 에이전트 대기 중 · 도구 호출 {tools}회 · 오류 {errors}건 · {duration} · {name}",
   "chat.workingFor": "{duration} 동안 작업 중",
   "chat.working": "작업 중",
   "chat.duration.seconds": "{n}초",

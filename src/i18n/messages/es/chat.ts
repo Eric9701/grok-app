@@ -104,6 +104,7 @@ export const esChat = {
   "chat.workedFor": "Trabajó durante {duration}",
   "chat.worked": "Trabajó",
   "chat.phaseErrorsMore": "{n} errores más",
+  "chat.waitingForChild": "Esperando al subagente · {tools} llamadas a herramientas · {errors} errores · {duration} · {name}",
   "chat.workingFor": "Trabajando durante {duration}",
   "chat.working": "Trabajando",
   "chat.duration.seconds": "{n}s",

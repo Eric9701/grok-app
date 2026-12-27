@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SftpPanel } from "./SftpPanel";
 import { Channel } from "@tauri-apps/api/core";
 import { address, rememberRemote } from "@/lib/remoteProfiles";
 export { RemoteConnect as JumpConnect } from "./RemoteConnect";
@@ -36,7 +37,11 @@ const labels = {
   revoke: "side.browser.automation.takeover",
 } satisfies Record<string, MessageKey>;
 type View = {
-  grant: null | { mode: Mode; chat: string; asset: string; pending: null | {
+  grant: null | { mode: Mode; chat: string; asset: string;
+    paused?: boolean;
+    revision?: string;
+    interaction?: "ready" | "editing" | "awaitPrompt" | "sensitive" | "verifyTarget";
+    pending: null | {
     id: string; command: string; automatic?: boolean;
   } };
 };
@@ -61,6 +66,7 @@ export type TerminalShare = {
   pending: boolean;
   reviewId?: string;
   editing: boolean;
+  fileBadge?: string;
 };
 export type ShareReporter = (tabId: string, share: TerminalShare | null) => void;
 type JumpControlProps = Local & {
@@ -80,23 +86,26 @@ export function JumpControl({
   const [view, setView] = useState<View | null>(null);
   const [history, setHistory] = useState<RecordRow[]>([]);
   const [clear, setClear] = useState(false);
-  const [dialog, setDialog] = useState<"grant" | "history" | "review" | null>(null);
+  const [fileBadge, setFileBadge] = useState("");
+  const [dialog, setDialog] = useState<"files" | "grant" | "resume" | "history" | "review" | null>(null);
   const [asset, setAsset] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
   const viewSeq = useRef(0);
+  const resumeRevision = useRef<string | undefined>(undefined);
   const grant = view?.grant?.chat === chat ? view.grant : null;
+  const blocked = grant?.interaction && grant.interaction !== "ready" ? grant.interaction : null;
   const pending = grant?.pending?.automatic ? null : grant?.pending;
   const gateway = address(profile);
-  const editing = visible && (dialog === "grant" || dialog === "history");
+  const editing = visible && (dialog === "files" || dialog === "grant" || dialog === "resume" || dialog === "history");
   const review = dialog === "review" ? pending?.id : undefined;
   // Only metadata goes to the tab strip. The command stays in this PTY's control.
   useLayoutEffect(() => {
     onShareChange?.(tabId, {
-      asset: grant?.asset, mode: grant?.mode, pending: !!pending, reviewId: review, editing,
+      asset: grant?.asset, mode: grant?.mode, pending: !!pending, reviewId: review, editing, fileBadge,
     });
-  }, [onShareChange, tabId, grant?.asset, grant?.mode, pending?.id, review, editing]);
+  }, [onShareChange, tabId, grant?.asset, grant?.mode, pending?.id, review, editing, fileBadge]);
   useLayoutEffect(() => () => onShareChange?.(tabId, null), [onShareChange, tabId]);
   useEffect(() => {
     if (!visible) setDialog(prev => prev === "review" ? prev : null);
@@ -119,7 +128,9 @@ export function JumpControl({
         }
         if (!disposed && id === seq.current) setView(next);
       } catch {
-        if (!disposed && id === seq.current) setView(null);
+        // A missed poll does not revoke the host grant. Drop stale approval UI.
+        if (!disposed && id === seq.current) setView(prev => prev?.grant
+          ? { grant: { ...prev.grant, paused: true, pending: null } } : null);
       } finally {
         if (!disposed) timer = window.setTimeout(tick, 750);
       }
@@ -135,13 +146,19 @@ export function JumpControl({
     if (pending && !editing) setDialog("review");
     else if (!pending) setDialog(prev => prev === "review" ? null : prev);
   }, [pending?.id, editing]);
+  useEffect(() => {
+    if (dialog === "resume" && (!blocked || grant?.paused || resumeRevision.current !== grant?.revision)) {
+      setDialog(null);
+    }
+  }, [dialog, blocked, grant?.paused, grant?.revision]);
   async function act(action: string) {
     if (busy) return;
     setBusy(true);
     setError(false);
     ++seq.current;
     try {
-      const next = await control(sid, chat, viewSeq.current, action, asset.trim(), pending?.id);
+      const next = await control(sid, chat, viewSeq.current, action, asset.trim(),
+        action === "resume" ? resumeRevision.current : pending?.id);
       ++seq.current;
       if (next || action === "revoke") setView(next);
       else setView(prev => prev?.grant ? { ...prev, grant: { ...prev.grant, pending: null } } : prev);
@@ -163,16 +180,38 @@ export function JumpControl({
   return <div className="jump-bar">
     <span title={gateway}>{gateway}</span>
     {grant ? <>
-      <button type="button" title={tr("message.edit")} disabled={busy || !!pending}
+      <button type="button" title={tr("message.edit")} disabled={busy || !!pending || !!blocked || grant.paused}
         onClick={() => { setAsset(grant.asset); setDialog("grant"); }}>
         <strong>{grant.asset} · {tr(labels[grant.mode])}</strong>
       </button>
+      {grant.paused ? <span>{tr("side.browser.automation.paused")}</span> : blocked && (
+        <button type="button" disabled={busy} onClick={() => {
+          resumeRevision.current = grant.revision;
+          setAsset(blocked === "verifyTarget" ? "" : grant.asset);
+          setDialog("resume");
+        }}>{tr(blocked === "verifyTarget" ? "jump.verify" : blocked === "sensitive" ? "jump.sensitive" : "jump.manual")}</button>
+      )}
       <button type="button" disabled={busy} onClick={() => void act("revoke")}>{tr(labels.revoke)}</button>
       {pending && <button type="button" onClick={() => setDialog("review")}>{tr(labels.pending)}</button>}
     </> : <button type="button" onClick={() => { setAsset(""); setDialog("grant"); }}>{tr("side.browser.automation.allow")}</button>}
+    <button type="button" onClick={() => setDialog("files")}>{tr("sftp.title")}
+      {fileBadge === "pending" ? " · " + tr("changes.status.pending") : fileBadge === "shared" ? " · AI" : ""}
+    </button>
+    <SftpPanel sid={sid} chat={chat} locale={locale} gateway={profile.name+" · "+gateway}
+      open={visible && dialog==="files"} onClose={()=>setDialog(null)} onBadge={setFileBadge}/>
     <button type="button" onClick={() => void terminalPtyWrite(sid, "\x03").catch(() => setError(true))}>Ctrl+C</button>
     <button type="button" onClick={() => void showHistory()}>{tr("jump.history")}</button>
     {error && <span role="alert">{tr("jump.unavailable")}</span>}
+    <GlassModal wrapBody open={visible && dialog === "resume" && !!blocked && !grant?.paused}
+      title={tr("jump.verify")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
+      footer={<button type="button" className="btn btn--primary" disabled={!validAsset || busy}
+        onClick={() => void act("resume")}>{tr("jump.verify")}</button>}>
+      <div className="jump-form">
+        <strong>{gateway} · {grant && tr(labels[grant.mode])}</strong>
+        <p>{tr("jump.checkPrompt")}</p>
+        <label>{tr("jump.asset")}<input value={asset} autoComplete="off" onChange={e => setAsset(e.target.value)} /></label>
+      </div>
+    </GlassModal>
     <GlassModal wrapBody open={visible && dialog === "grant"} title={tr("side.browser.automation.allow")} closeLabel={tr("common.close")} size="md" onClose={() => setDialog(null)}
       footer={<>{(["read","confirm","relaxed"] as const).map(mode => <button type="button" className="btn btn--ghost" key={mode} disabled={!chat || !validAsset || busy} onClick={() => void act(mode)}>{tr(labels[mode])}</button>)}</>}>
       <div className="jump-form">

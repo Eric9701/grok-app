@@ -171,7 +171,6 @@ fn hint_owns_stamped(hint: &SessionRouteHint, process_id: &str, sid: &str) -> bo
 pub(crate) struct PendingStreamJournalFlush {
     pub(crate) session_id: String,
     pub(crate) message: ChatMessageStored,
-    pub(crate) meta: store::SessionMeta,
 }
 
 /// Turn-error / turn-cancelled journal row + IPC, prepared under a session lock
@@ -181,7 +180,6 @@ pub(crate) struct PendingTurnBoundaryPersist {
     pub(crate) stream_flush: Option<PendingStreamJournalFlush>,
     pub(crate) session_id: String,
     pub(crate) message: ChatMessageStored,
-    pub(crate) meta: store::SessionMeta,
     pub(crate) emit_event: &'static str,
     pub(crate) emit_payload: serde_json::Value,
 }
@@ -369,6 +367,7 @@ impl SessionManager {
 
     /// Release open-tool accounting for background tasks (no journal write).
     pub(super) fn release_tool_open_on_session(s: &mut LiveSession, tool_call_id: &str) {
+        s.child_waits.remove(tool_call_id);
         release_tool_from_open(
             &mut s.open_tool_ids,
             &mut s.terminal_tool_ids,
@@ -514,6 +513,7 @@ impl SessionManager {
         s.stall_soft_emits = 0;
         s.saw_model_output = false;
         s.open_tool_seen_at.clear();
+        s.child_waits.clear();
         Some(empty)
     }
 
@@ -567,7 +567,6 @@ impl SessionManager {
             stream_flush,
             session_id: s.app_session_id.clone(),
             message,
-            meta: s.meta.clone(),
             emit_event: "session://turn_marker",
             emit_payload: serde_json::json!({
                 "sessionId": s.app_session_id,
@@ -684,6 +683,7 @@ impl SessionManager {
                 .open_tool_seen_at
                 .get(id)
                 .copied()
+                .max(s.child_waits.last_frame(id))
                 .unwrap_or(s.last_stream_progress);
             let journal_done = terminal.contains(id);
             if should_prune_open_tool_id(last, now, journal_done) {
@@ -698,6 +698,7 @@ impl SessionManager {
             }
             s.open_tool_ids.remove(&id);
             s.open_tool_seen_at.remove(&id);
+            s.child_waits.remove(&id);
             tracing::info!(
                 target: "session",
                 session = %s.app_session_id,
@@ -727,6 +728,7 @@ impl SessionManager {
         s.journal_throttle.reset();
         s.open_tool_ids.clear();
         s.open_tool_seen_at.clear();
+        s.child_waits.clear();
         s.terminal_tool_ids.clear();
         s.deferred_prompt_complete = None;
         s.tools_this_turn = 0;
@@ -899,8 +901,8 @@ impl SessionManager {
         // `\n\n` constantly, and each bypass rewrote the whole messages.json.
         let _ = paragraph_break;
         let content_bytes = s.stream_buf.len().saturating_add(s.stream_thought.len());
-        let interval = Duration::from_millis(crate::journal_throttle::journal_flush_interval_ms(
-            content_bytes,
+        let interval = Duration::from_millis(super::continuity::flush_interval(
+            &s.app_session_id, crate::journal_throttle::journal_flush_interval_ms(content_bytes),
         ));
         if !crate::journal_throttle::should_flush_journal(
             s.journal_throttle.last_flush(),
@@ -945,7 +947,6 @@ impl SessionManager {
         Some(PendingStreamJournalFlush {
             session_id: s.app_session_id.clone(),
             message,
-            meta: s.meta.clone(),
         })
     }
 
@@ -953,26 +954,9 @@ impl SessionManager {
     /// bump. Callers on hot paths must not hold `inner` / `background` /
     /// `parked` here (see `prepare_stream_journal_flush`).
     pub(super) fn commit_stream_journal_flush(pending: PendingStreamJournalFlush) {
-        let PendingStreamJournalFlush {
-            session_id,
-            message,
-            meta,
-        } = pending;
-        if let Err(e) = store::append_message(&session_id, message) {
-            // Row id is stable and buffers are cumulative — the next flush
-            // retries the durable write instead of advancing past a lost
-            // assistant tail.
-            tracing::error!(
-                session = %session_id,
-                "stream journal append failed: {e}"
-            );
-            return;
-        }
-        if let Err(e) = store::update_session_meta(&meta) {
-            tracing::warn!(
-                session = %session_id,
-                "stream session metadata update failed after journal append: {e}"
-            );
+        let PendingStreamJournalFlush { session_id, message } = pending;
+        if let Err(e) = super::continuity::persist(&session_id, vec![message], true) {
+            tracing::error!(session = %session_id, "stream journal append failed: {e}");
         }
     }
 
@@ -985,17 +969,8 @@ impl SessionManager {
         if let Some(flush) = pending.stream_flush {
             Self::commit_stream_journal_flush(flush);
         }
-        if let Err(e) = store::append_message(&pending.session_id, pending.message) {
-            tracing::error!(
-                session = %pending.session_id,
-                "turn-boundary journal append failed: {e}"
-            );
-        }
-        if let Err(e) = store::update_session_meta(&pending.meta) {
-            tracing::warn!(
-                session = %pending.session_id,
-                "turn-boundary metadata update failed: {e}"
-            );
+        if let Err(e) = super::continuity::persist(&pending.session_id, vec![pending.message], true) {
+            tracing::error!(session = %pending.session_id, "turn-boundary journal append failed: {e}");
         }
         if let Some(app) = app {
             let _ = app.emit(pending.emit_event, pending.emit_payload);
@@ -1059,6 +1034,7 @@ impl SessionManager {
                 hook(&payload);
             }
         }
+        super::continuity::emitted(&payload.session_id);
         crate::mirror::fanout_event(app, "session://stream", stream_payload_event(&payload));
     }
 
@@ -1328,7 +1304,10 @@ impl SessionManager {
         // Young tools still postpone the stall clock. Past the rearm cap the
         // clock stays put so `tick_stream_stall` can offer Keep waiting / End
         // turn. The heartbeat itself still emits. Never cancels the turn.
-        if crate::tool_heartbeat::should_rearm_stall_progress(oldest, stall_secs, now) {
+        // A child emitting only elapsed-time frames is alive but may be stuck.
+        if !s.open_tool_ids.iter().any(|id| s.child_waits.last_frame(id).is_some())
+            && crate::tool_heartbeat::should_rearm_stall_progress(oldest, stall_secs, now)
+        {
             Self::touch_stream_progress_locked(s);
         }
         s.last_tool_heartbeat_emit = Some(now);
@@ -1800,6 +1779,7 @@ mod stream_emit_lock_tests {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,

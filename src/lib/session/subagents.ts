@@ -31,6 +31,8 @@ export type SubagentPhase = "spawned" | "progress" | "finished";
  */
 export type SubagentEventPayload = {
   sessionId?: string | null;
+  waitingToolIds?: string[] | null;
+  errorCount?: number | null;
   phase?: string | null;
   subagentId?: string | null;
   subagentType?: string | null;
@@ -47,6 +49,8 @@ export type SubagentEventPayload = {
 /** Merged view of one subagent across its lifecycle updates. */
 export type SubagentRun = {
   subagentId: string;
+  waitingToolIds?: string[];
+  errorCount?: number;
   /** True once a `finished` update landed (terminal; later pushes don't reset). */
   finished: boolean;
   subagentType: string | null;
@@ -80,9 +84,17 @@ function asPhase(v: unknown): SubagentPhase | null {
   return v === "spawned" || v === "progress" || v === "finished" ? v : null;
 }
 
+function waitingTools(payload: SubagentEventPayload): string[] | undefined {
+  return Array.isArray(payload.waitingToolIds)
+    ? payload.waitingToolIds.filter((id) => typeof id === "string" && id.length > 0)
+    : undefined;
+}
+
 function newRun(id: string, payload: SubagentEventPayload): SubagentRun {
   return {
     subagentId: id,
+    waitingToolIds: waitingTools(payload),
+    errorCount: asNumber(payload.errorCount),
     finished: asPhase(payload.phase) === "finished",
     subagentType: asText(payload.subagentType),
     description: asText(payload.description),
@@ -110,6 +122,8 @@ function mergeRun(
   next.status = asText(payload.status) ?? prev.status;
   next.output = asText(payload.output) ?? prev.output;
 
+  next.waitingToolIds = waitingTools(payload) ?? prev.waitingToolIds;
+  next.errorCount = asNumber(payload.errorCount) ?? prev.errorCount;
   next.durationMs = asNumber(payload.durationMs) ?? prev.durationMs;
   next.turnCount = asNumber(payload.turnCount) ?? prev.turnCount;
   next.toolCallCount = asNumber(payload.toolCallCount) ?? prev.toolCallCount;

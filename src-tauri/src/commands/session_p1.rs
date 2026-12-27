@@ -1222,10 +1222,35 @@ pub async fn session_messages(
         if do_reconcile {
             let _ = crate::cli_sessions::try_reconcile_linked_session(&id);
         }
-        Ok(store::load_messages(&id))
+        let mut rows = store::load_messages(&id);
+        crate::session_manager::continuity::overlay(&id,&mut rows);
+        Ok(rows)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn session_journal_status(id: String) -> Result<serde_json::Value, String> {
+    sanitize_session_id_for_label(&id).ok_or("invalid session id")?;
+    Ok(crate::session_manager::continuity::status(&id))
+}
+
+#[tauri::command]
+pub async fn session_journal_copy(id: String) -> Result<String, String> {
+    sanitize_session_id_for_label(&id).ok_or("invalid session id")?;
+    tauri::async_runtime::spawn_blocking(move || crate::session_manager::continuity::copy_text(&id))
+        .await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn session_journal_retry(
+    app: tauri::AppHandle, mgr: State<'_, Arc<SessionManager>>, id: String,
+) -> Result<serde_json::Value, String> {
+    sanitize_session_id_for_label(&id).ok_or("invalid session id")?;
+    crate::session_manager::continuity::retry(&id).await?;
+    mgr.flush_pending_soft_respawn(&app, &id).await;
+    Ok(crate::session_manager::continuity::status(&id))
 }
 
 #[tauri::command]

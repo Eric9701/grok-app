@@ -101,6 +101,10 @@ impl SessionManager {
             return Err("no active session".into());
         };
 
+        if continuity::dirty(&app_sid) {
+            continuity::retry(&app_sid).await.map_err(|e| format!("JOURNAL_WRITE_FAILED: {e}"))?;
+        }
+        self.settle_respawn(&app, &app_sid).await?;
         // A rewind or deferred flag change can invalidate an otherwise live
         // session. Reopen once, before journal append or any model dispatch.
         let reconnect = self.with_session_mut(&app_sid, |s| {
@@ -126,9 +130,18 @@ impl SessionManager {
         // Capture this send's `/goal` before attach, history, or the lookup
         // hint are prepended. Those blocks can contain the same line.
         let (goal_cmd, request_text) = detach_current_goal_command(&stripped_text);
+        continuity::register(&app);
         let journal_lock = self.post_turn_journal_lock(&app_sid);
         let journal_guard = journal_lock.lock().await;
         journal_writer::drain(&app_sid).await;
+        // A preference edit may have landed between connection and prompt
+        // open. Never dispatch to a stale agent or reorder unsaved replies.
+        if continuity::dirty(&app_sid) {
+            return Err("JOURNAL_WRITE_FAILED: pending reply".into());
+        }
+        if !self.session_is_busy(&app_sid) && self.pending_soft_respawn.lock().contains_key(&app_sid) {
+            return Err(format!("{}: pending session settings, reconnect and retry", AgentErrorCode::ConnectFailed.as_str()));
+        }
         let open = self.with_session_mut(&app_sid, |s| {
             if let Some(target) = session_id.as_deref() {
                 if s.app_session_id != target {
@@ -200,6 +213,7 @@ impl SessionManager {
             s.last_stall_emit = None;
             s.open_tool_ids.clear();
             s.open_tool_seen_at.clear();
+            s.child_waits.clear();
             s.terminal_tool_ids.clear();
             s.deferred_prompt_complete = None;
             s.stall_soft_emits = 0;
@@ -255,6 +269,7 @@ impl SessionManager {
                 s.journal_throttle.reset();
                 s.open_tool_ids.clear();
                 s.open_tool_seen_at.clear();
+                s.child_waits.clear();
                 s.terminal_tool_ids.clear();
                 s.deferred_prompt_complete = None;
                 s.saw_model_output = false;
@@ -563,6 +578,7 @@ impl SessionManager {
         let mgr = Arc::clone(self);
         let app2 = app.clone();
         let turn_sid = app_sid.clone();
+        self.protect_turn(&turn_sid, &turn_id);
         tokio::spawn(async move {
             // Explicit session id: on a shared process the CLI's “recently
             // bound” id may belong to another App session — prompts must
@@ -612,6 +628,7 @@ impl SessionManager {
                     // A policy/effort change queued during this turn must be
                     // applied once the prompt RPC is terminal; otherwise the
                     // next ready fast-path promotes the stale ACP forever.
+                    mgr.release_turn(&turn_sid, &turn_id);
                     mgr.flush_pending_soft_respawn(&app2, &turn_sid).await;
                 }
                 Ok(stop_reason) => {
@@ -666,6 +683,7 @@ impl SessionManager {
                     // Apply deferred process-level settings only after the
                     // final journal reconcile has had a chance to read the
                     // completed turn from the agent's disk log.
+                    mgr.release_turn(&turn_sid, &turn_id);
                     mgr.flush_pending_soft_respawn(&app2, &turn_sid).await;
                 }
             }
@@ -969,6 +987,7 @@ impl SessionManager {
                 s.open_tool_ids.clear();
                 s.terminal_tool_ids.clear();
                 s.open_tool_seen_at.clear();
+                s.child_waits.clear();
                 s.deferred_prompt_complete = None;
                 // Cancelled: the prompt RPC resolves as cancelled, so release the
                 // turn here too — otherwise the chat can never be parked again.

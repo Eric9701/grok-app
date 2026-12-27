@@ -104,6 +104,7 @@ export const frChat = {
   "chat.workedFor": "A travaillé pendant {duration}",
   "chat.worked": "A travaillé",
   "chat.phaseErrorsMore": "{n} autres échecs",
+  "chat.waitingForChild": "En attente du sous-agent · {tools} appels d’outils · {errors} erreurs · {duration} · {name}",
   "chat.workingFor": "En cours depuis {duration}",
   "chat.working": "En cours",
   "chat.duration.seconds": "{n} s",

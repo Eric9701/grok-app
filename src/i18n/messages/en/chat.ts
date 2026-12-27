@@ -109,6 +109,7 @@ export const enChat = {
   /** Folded Worked-for: remaining failed tools past the excerpt cap. */
   "chat.phaseErrorsMore": "{n} more failed",
   /** Live work phase with wall-clock. */
+  "chat.waitingForChild": "Waiting for subagent · {tools} tool calls · {errors} errors · {duration} · {name}",
   "chat.workingFor": "Working for {duration}",
   "chat.working": "Working",
   "chat.duration.seconds": "{n}s",

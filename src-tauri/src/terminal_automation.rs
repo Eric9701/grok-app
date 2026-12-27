@@ -3,6 +3,8 @@
 //! the host's relaxed policy can bypass the per-command confirmation dialog.
 #[path = "terminal_policy.rs"]
 mod policy;
+#[path = "sftp/mod.rs"]
+pub mod sftp;
 use crate::browser_automation::{mcp, routes};
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -13,14 +15,14 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JumpProfile {
     pub host: String,
@@ -153,6 +155,8 @@ struct State {
     // chat -> (project, MCP process token)
     clients: HashMap<String, (String, String)>,
     terminals: HashMap<String, Terminal>,
+    // One bounded timeline per chat, retained across PTY reconnects.
+    timelines: HashMap<String, Timeline>,
     connections: HashMap<String, ConnectionPrompt>,
     // Reconnects in the same chat/window can see previous decisions, without
     // writing commands to disk or including them in the MCP response.
@@ -192,17 +196,76 @@ impl History {
         }
     }
 }
+const TRACE_LIMIT: usize = 256;
+type Timeline = Arc<Mutex<VecDeque<Value>>>;
+
+// Kept separate from command history. Neither the PTY handle nor the MCP
+// authorization ID is a diagnostic identifier. Never accept free-form text.
+struct Trace {
+    terminal: String,
+    events: Timeline,
+}
+
+impl Trace {
+    fn new(events: Timeline) -> Self {
+        Self {
+            terminal: uuid(),
+            events,
+        }
+    }
+
+    fn record(&self, event: &'static str, grant: Option<&Grant>) {
+        let mut rows = self.events.lock();
+        if rows.len() == TRACE_LIMIT {
+            rows.pop_front();
+        }
+        rows.push_back(json!({
+            "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "terminal": self.terminal, "event": event,
+            "mode": grant.map(|g| g.mode.as_str()),
+            "interaction": grant.map(|g| g.interaction),
+            "paused": grant.map(|g| g.pause_reason.is_some()),
+        }));
+    }
+}
+
+pub(crate) fn session_diagnostics(chat: &str) -> Value {
+    let timeline = STATE.lock().timelines.get(chat).cloned();
+    let events = timeline.map(|t| t.lock().clone()).unwrap_or_default();
+    json!({"schemaVersion":1, "scope":"currentProcess", "capacity":TRACE_LIMIT, "events":events})
+}
+
 struct Terminal {
+    trace: Trace,
+    profile: Option<JumpProfile>,
+    files: Option<sftp::Connection>,
     owner: String,
     chat: String,
     view_seq: u64,
     grant: Option<Grant>,
     history: History,
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Interaction {
+    #[default]
+    Ready,
+    Editing,
+    AwaitPrompt,
+    Sensitive,
+    VerifyTarget,
+}
+
 struct Grant {
+    interaction: Interaction,
+    // Short, private overlap for split prompts. Never exposed through MCP.
+    probe: String,
+    discard_line: bool,
+    fresh_line: bool,
+    prompt_owner: Option<String>,
     id: String,
     project: String,
-    paused: bool,
+    pause_reason: Option<&'static str>,
     query_ready: bool,
     chat: String,
     asset: String,
@@ -232,41 +295,44 @@ impl Terminal {
     // Keep consent only on this exact PTY. Old requests, cursors and
     // outstanding waits cannot cross a visibility boundary.
     fn pause(&mut self) {
-        if let Some(g) = self.grant.as_mut().filter(|g| !g.paused) {
+        self.pause_for("VIEW_PAUSED");
+    }
+
+    fn pause_for(&mut self, event: &'static str) {
+        if let Some(g) = self.grant.as_mut().filter(|g| g.pause_reason.is_none()) {
             self.history.cancel(g, "cancelled");
-            g.paused = true;
-            g.id = uuid();
+            g.pause_reason = Some(event);
             g.cancel("idle");
             g.output.clear();
+            self.trace.record(event, Some(g));
         }
     }
 
     fn status(&mut self, project: Option<&str>) {
         self.expire();
         let Some(project) = project else {
-            self.pause();
+            self.pause_for("CONTEXT_PAUSED");
             return;
         };
         if let Some(g) = &mut self.grant {
             if g.project != project {
-                self.clear();
+                self.pause_for("PROJECT_PAUSED");
                 return;
             }
-            if g.paused {
+            if g.pause_reason.is_some() {
                 g.output.clear();
-                g.paused = false;
+                g.pause_reason = None;
+                self.trace.record("RESUMED", Some(g));
             }
             g.heartbeat = Instant::now();
         }
     }
 
     fn expire(&mut self) {
-        if self
-            .grant
-            .as_ref()
-            .is_some_and(|g| !g.paused && g.heartbeat.elapsed() > Duration::from_secs(6))
-        {
-            self.clear();
+        if self.grant.as_ref().is_some_and(|g| {
+            g.pause_reason.is_none() && g.heartbeat.elapsed() > Duration::from_secs(6)
+        }) {
+            self.pause_for("HEARTBEAT_PAUSED");
         }
         if let Some(g) = &mut self.grant {
             if g.pending
@@ -275,25 +341,67 @@ impl Terminal {
             {
                 self.history.cancel(g, "expired");
                 g.cancel("expired");
+                self.trace.record("PROPOSAL_EXPIRED", Some(g));
             }
         }
     }
+    fn manual_input(&mut self, data: &str) {
+        let Some(g) = &mut self.grant else { return };
+        let was_ready = g.interaction == Interaction::Ready;
+        self.history.cancel(g, "cancelled");
+        g.cancel("changed");
+        g.query_ready = false;
+        g.fresh_line = false;
+        g.output.clear();
+        // A pasted line with trailing text is still being edited. Never send
+        // into a partial command, even if its echo looks like a prompt.
+        if !matches!(
+            g.interaction,
+            Interaction::VerifyTarget | Interaction::Sensitive
+        ) {
+            g.interaction = if data.ends_with(['\r', '\n', '\x03']) {
+                Interaction::AwaitPrompt
+            } else {
+                Interaction::Editing
+            };
+            if was_ready {
+                self.trace.record("MANUAL_INPUT", Some(g));
+            }
+        }
+    }
+
     fn observe(&mut self, data: &str) {
         self.expire();
         let Some(g) = &mut self.grant else { return };
-        // Any new output invalidates the state the human was asked to approve.
         if g.pending.is_some() {
             self.history.cancel(g, "cancelled");
             g.cancel("changed");
         }
         g.cursor += 1;
-        g.output.push_str(data);
-        // Inspect the new bytes with overlap for prompts spanning reads. Avoid
-        // repeatedly parsing the entire scrollback under the registry lock.
-        let start = g.output.len().saturating_sub(data.len() + 512);
-        let lower =
-            output_plain(&g.output[g.output.floor_char_boundary(start)..]).to_ascii_lowercase();
-        if [
+        if g.interaction == Interaction::VerifyTarget {
+            return;
+        }
+
+        // Scan new bytes with bounded overlap, including when hidden. Keep
+        // private output separate from the buffer exposed to the agent.
+        g.fresh_line |= data.contains('\n');
+        g.probe.push_str(data);
+        let lower = output_plain(&g.probe).to_ascii_lowercase();
+        let start = g
+            .probe
+            .floor_char_boundary(g.probe.len().saturating_sub(512));
+        g.probe.drain(..start);
+        let target = [
+            "opt>",
+            "[host]",
+            "资产列表",
+            "connection closed",
+            "logout\n",
+            "last login:",
+        ]
+        .iter()
+        .any(|v| lower.contains(v));
+        let sensitive = [
             "password:",
             "password for ",
             "passphrase",
@@ -301,43 +409,78 @@ impl Terminal {
             "one-time password",
             "密码",
             "验证码",
-            "opt>",
-            "[host]",
-            "资产列表",
-            "connection closed",
             "private key-----",
-            "logout\n",
-            "last login:",
             "multifactor authentication",
         ]
         .iter()
-        .any(|v| lower.contains(v))
-        {
-            self.clear();
+        .any(|v| lower.contains(v));
+        let prompt = lower.trim_end_matches(' ').ends_with(['$', '#', '%', '❯']);
+        g.query_ready = prompt;
+        // Compare the user@host part of common POSIX prompts. A password
+        // exchange without a known matching prompt requires human verification.
+        let owner = prompt.then(|| prompt_owner(&lower)).flatten();
+        let changed = g
+            .prompt_owner
+            .as_deref()
+            .zip(owner)
+            .is_some_and(|(old, new)| old != new);
+        if target || changed {
+            g.interaction = Interaction::VerifyTarget;
+            self.trace.record("TARGET_CHANGED", Some(g));
+            g.probe.clear();
+        } else if sensitive {
+            if g.interaction != Interaction::Sensitive {
+                g.interaction = Interaction::Sensitive;
+                self.trace.record("SENSITIVE_PAUSED", Some(g));
+            }
+            g.probe.clear();
+        }
+        if g.interaction != Interaction::Ready {
+            g.output.clear();
+            // Require a fresh line after Enter or authentication. Never
+            // return the chunk that contained the prompt or manual echo.
+            if matches!(
+                g.interaction,
+                Interaction::AwaitPrompt | Interaction::Sensitive
+            ) && prompt
+                && g.fresh_line
+                && (g.interaction != Interaction::Sensitive
+                    || (owner.is_some() && g.prompt_owner.as_deref() == owner))
+            {
+                g.interaction = Interaction::Ready;
+                self.trace.record("PROMPT_READY", Some(g));
+                g.prompt_owner = owner.map(str::to_owned);
+                g.probe.clear();
+                g.discard_line = false;
+            }
             return;
         }
-        // The user attests to an empty shell at grant time. Once a command
-        // has been sent, wait for a recognizable prompt before auto-sending.
-        let prompt = lower.trim_end_matches(' ');
-        g.query_ready = prompt.ends_with(['$', '#', '%', '❯']);
-        if g.paused {
-            // Keep only enough overlap for split menu/authentication prompts.
-            // This tail is discarded on resume and never returned by MCP.
-            let start = g
-                .output
-                .floor_char_boundary(g.output.len().saturating_sub(512));
-            g.output.drain(..start);
+        if let Some(owner) = owner {
+            g.prompt_owner = Some(owner.to_owned());
+        }
+        if g.pause_reason.is_some() {
             return;
         }
+        let data = if g.discard_line {
+            let Some((_, rest)) = data.split_once('\n') else {
+                return;
+            };
+            g.discard_line = false;
+            rest
+        } else {
+            data
+        };
+        g.output.push_str(data);
         const MAX: usize = 24576;
         if g.output.len() > MAX {
-            // Never expose an orphaned suffix of a secret or escape sequence.
+            // Never expose the suffix of a truncated line.
             let start = g.output.floor_char_boundary(g.output.len() - MAX);
             if let Some(i) = g.output[start..].find('\n') {
-                let end = start + i + 1;
-                g.output.drain(..end);
+                g.output.drain(..start + i + 1);
             } else {
-                self.clear();
+                g.output.clear();
+                g.discard_line = true;
+                self.trace.record("OUTPUT_TRUNCATED", Some(g));
             }
         }
     }
@@ -353,7 +496,10 @@ impl Terminal {
             .grant
             .as_mut()
             .filter(|g| {
-                !g.paused && g.chat == chat && matches!(g.mode.as_str(), "confirm" | "relaxed")
+                g.pause_reason.is_none()
+                    && g.interaction == Interaction::Ready
+                    && g.chat == chat
+                    && matches!(g.mode.as_str(), "confirm" | "relaxed")
             })
             .ok_or("NOT_BOUND")?;
         if !g.pending.as_ref().is_some_and(|p| p.id == request) {
@@ -375,8 +521,9 @@ impl Terminal {
         Ok(approve.then(|| format!("{}\r", p.line)))
     }
     fn snapshot(&self) -> Value {
-        let grant = self.grant.as_ref().filter(|g| !g.paused).map(|g| {
-            json!({"chat":g.chat,"asset":g.asset,"mode":g.mode,
+        let grant = self.grant.as_ref().map(|g| {
+            json!({"chat":g.chat,"asset":g.asset,"mode":g.mode,"paused":g.pause_reason.is_some(),"interaction":g.interaction,
+            "revision":g.revision(),
             "pending":g.pending.as_ref().map(|p|json!({"id":p.id,"command":p.line,"automatic":g.can_auto()}))})
         });
         json!({"grant":grant})
@@ -384,8 +531,12 @@ impl Terminal {
 }
 
 impl Grant {
+    fn revision(&self) -> String {
+        format!("{}:{}", self.id, self.cursor)
+    }
     fn can_auto(&self) -> bool {
-        !self.paused
+        self.pause_reason.is_none()
+            && self.interaction == Interaction::Ready
             && self.mode == "relaxed"
             && self.query_ready
             && self
@@ -399,9 +550,12 @@ impl Grant {
         self.cursor += 1;
     }
     fn status(&self) -> Value {
-        json!({"terminalId":self.id,"asset":self.asset,"mode":self.mode,"cursor":self.cursor,"decision":self.decision,"automatic":self.can_auto()})
+        json!({"interaction":self.interaction,"paused":self.pause_reason.is_some(),"pauseReason":self.pause_reason,"terminalId":self.id,"asset":self.asset,"mode":self.mode,"cursor":self.cursor,"decision":self.decision,"automatic":self.can_auto()})
     }
     fn propose(&mut self, req: &Request) -> Result<(), String> {
+        if self.interaction != Interaction::Ready {
+            return Err("TERMINAL_BUSY".into());
+        }
         let line = req.command.as_deref().unwrap_or_default();
         if !matches!(self.mode.as_str(), "confirm" | "relaxed")
             || self.pending.is_some()
@@ -454,9 +608,14 @@ pub fn register(sid: &str, owner: String, chat: String, profile: &JumpProfile) {
             logs.push(log.clone());
             log
         });
+    let trace = Trace::new(state.timelines.entry(chat.clone()).or_default().clone());
+    trace.record("PTY_OPENED", None);
     state.terminals.insert(
         sid.into(),
         Terminal {
+            trace,
+            profile: Some(profile.clone()),
+            files: None,
             owner,
             chat,
             view_seq: 0,
@@ -478,6 +637,7 @@ pub fn check_owner(sid: &str, label: &str) -> Result<(), String> {
 }
 pub fn close(sid: &str) {
     if let Some(mut t) = STATE.lock().terminals.remove(sid) {
+        t.trace.record("PTY_CLOSED", t.grant.as_ref());
         t.clear();
     }
 }
@@ -486,15 +646,16 @@ pub fn observe(sid: &str, data: &str) {
         t.observe(data);
     }
 }
-pub fn takeover(sid: &str) {
+pub fn manual_input(sid: &str, data: &str) {
     if let Some(t) = STATE.lock().terminals.get_mut(sid) {
-        t.clear();
+        t.manual_input(data);
     }
 }
 impl State {
     fn pause(&mut self, chat: &str) {
         self.connections.remove(chat);
         for t in self.terminals.values_mut().filter(|t| t.chat == chat) {
+            t.files = None;
             t.pause();
         }
     }
@@ -510,6 +671,7 @@ impl State {
             // Invalidate its pending proposal even when pause arrives last.
             t.expire();
             t.pause();
+            t.files = None;
             t.view_seq = seq;
         }
         Ok(())
@@ -545,6 +707,7 @@ pub fn close_chat(app: &AppHandle, chat: &str) {
         let mut state = STATE.lock();
         state.release(chat);
         state.connections.remove(chat);
+        state.timelines.remove(chat);
         state.histories.retain(|(_, id, _), _| id != chat);
         state.clients.remove(chat);
         state
@@ -586,12 +749,14 @@ impl Control {
     pub fn needs_session_check(&self) -> bool {
         matches!(
             self.action.as_str(),
-            "read" | "confirm" | "relaxed" | "approve" | "auto"
+            "read" | "confirm" | "relaxed" | "approve" | "auto" | "resume"
         ) || (self.action == "status"
             && STATE.lock().terminals.get(&self.sid).is_some_and(|t| {
-                t.grant
-                    .as_ref()
-                    .is_some_and(|g| g.paused || self.view_seq > t.view_seq)
+                t.grant.as_ref().is_some_and(|g| {
+                    g.pause_reason.is_some()
+                        || g.heartbeat.elapsed() > Duration::from_secs(6)
+                        || self.view_seq > t.view_seq
+                })
             }))
     }
 }
@@ -641,8 +806,12 @@ pub fn control(app: &AppHandle, owner: &str, req: Control) -> Result<Value, Stri
                 if let Some(g) = t.grant.as_mut().filter(|g| g.decision == "sending") {
                     if result.is_ok() {
                         g.cancel("sent");
+                        t.trace.record("COMMAND_SENT", Some(g));
                     } else {
-                        t.clear();
+                        g.cancel("failed");
+                        g.interaction = Interaction::VerifyTarget;
+                        t.trace.record("WRITE_FAILED", Some(g));
+                        g.output.clear();
                     }
                 }
             }
@@ -657,12 +826,22 @@ pub fn control(app: &AppHandle, owner: &str, req: Control) -> Result<Value, Stri
     state.check_view(&sid, owner, &chat, view_seq)?;
     let valid = state.valid(&chat, &ctx);
     let project = ctx.0.as_deref().unwrap_or(crate::store::GENERAL_PROJECT_ID);
-    state
-        .owner(&sid, owner)?
-        .update(action, asset, valid.then_some(project))
+    let t = state.owner(&sid, owner)?;
+    if action == "resume" {
+        t.check_resume(request_id.as_deref())?;
+    }
+    t.update(action, asset, valid.then_some(project))
 }
 
 impl Terminal {
+    fn check_resume(&self, revision: Option<&str>) -> Result<(), String> {
+        let g = self.grant.as_ref().ok_or("NOT_BOUND")?;
+        if revision != Some(g.revision().as_str()) {
+            return Err("STALE".into());
+        }
+        Ok(())
+    }
+
     fn update(
         &mut self,
         action: String,
@@ -672,7 +851,12 @@ impl Terminal {
         let t = self;
         t.expire();
         match action.as_str() {
-            "revoke" => t.clear(),
+            "revoke" => {
+                if let Some(g) = &t.grant {
+                    t.trace.record("USER_REVOKED", Some(g));
+                }
+                t.clear();
+            }
             "pause" => t.pause(),
             "status" => t.status(project),
             "history" | "clearHistory" => {
@@ -682,7 +866,7 @@ impl Terminal {
                 }
                 return Ok(json!({"history":*rows}));
             }
-            "read" | "confirm" | "relaxed" => {
+            "read" | "confirm" | "relaxed" | "resume" => {
                 let project = project.ok_or("NOT_BOUND")?;
                 let asset = asset.unwrap_or_default();
                 if asset.is_empty()
@@ -693,22 +877,51 @@ impl Terminal {
                 {
                     return Err("INVALID_ASSET".into());
                 }
-                t.clear();
-                t.history.push(json!({"kind":action,"asset":asset}));
+                // A target confirmation keeps the existing policy. It cannot
+                // recreate a revoked grant or replay a proposal on a new host.
+                let event = match (action.as_str(), t.grant.is_some()) {
+                    ("resume", _) => "TARGET_CONFIRMED",
+                    (_, true) => "GRANT_UPDATED",
+                    _ => "GRANTED",
+                };
+                let mode = if action == "resume" {
+                    t.grant
+                        .as_ref()
+                        .filter(|g| {
+                            g.pause_reason.is_none()
+                                && g.project == project
+                                && g.interaction != Interaction::Ready
+                        })
+                        .ok_or("STALE")?
+                        .mode
+                        .clone()
+                } else {
+                    action
+                };
+                if let Some(g) = &t.grant {
+                    t.history.cancel(g, "cancelled");
+                }
+                t.history.push(json!({"kind":mode,"asset":asset}));
                 t.grant = Some(Grant {
                     id: uuid(),
                     project: project.into(),
-                    paused: false,
+                    pause_reason: None,
+                    interaction: Interaction::Ready,
+                    probe: String::new(),
+                    discard_line: false,
+                    fresh_line: false,
+                    prompt_owner: None,
                     query_ready: true,
                     asset,
                     chat: t.chat.clone(),
-                    mode: action,
+                    mode,
                     cursor: 0,
                     output: String::new(),
                     heartbeat: Instant::now(),
                     pending: None,
                     decision: "idle",
                 });
+                t.trace.record(event, t.grant.as_ref());
             }
             _ => return Err("NOT_BOUND".into()),
         }
@@ -724,6 +937,13 @@ struct Request {
     cursor: Option<u64>,
     command: Option<String>,
     name: Option<String>,
+}
+
+fn prompt_owner(text: &str) -> Option<&str> {
+    let line = text.rsplit('\n').next()?.trim_start_matches('[');
+    let owner = line.split([' ', ':', ']', '$', '#', '%', '❯']).next()?;
+    let (user, host) = owner.split_once('@')?;
+    (!user.is_empty() && !host.is_empty()).then_some(owner)
 }
 
 fn output_plain(raw: &str) -> String {
@@ -809,7 +1029,10 @@ impl State {
         let mut list = vec![];
         for t in self.terminals.values_mut() {
             t.expire();
-            let Some(g) = t.grant.as_mut().filter(|g| !g.paused && &g.chat == chat) else {
+            let Some(g) = t.grant.as_mut().filter(|g| {
+                &g.chat == chat
+                    && ctx.0.as_deref().unwrap_or(crate::store::GENERAL_PROJECT_ID) == g.project
+            }) else {
                 continue;
             };
             if req.action == "terminal_list" {
@@ -821,6 +1044,7 @@ impl State {
             }
             match req.action.as_str() {
                 "terminal_status" => return Ok(Some(g.status())),
+                _ if g.pause_reason.is_some() => return Err("TERMINAL_BUSY".into()),
                 "terminal_read" | "terminal_wait" => {
                     if req.action == "terminal_wait" && req.cursor == Some(g.cursor) && !timeout {
                         return Ok(None);
@@ -836,8 +1060,13 @@ impl State {
                     return Ok(Some(res));
                 }
                 "terminal_stop" => {
-                    t.clear();
-                    return Ok(Some(json!({"revoked":true})));
+                    let cancelled = g.pending.is_some();
+                    if cancelled {
+                        t.history.cancel(g, "cancelled");
+                        g.cancel("cancelled");
+                        t.trace.record("PROPOSAL_STOPPED", Some(g));
+                    }
+                    return Ok(Some(json!({"cancelled":cancelled, "revoked":false})));
                 }
                 _ => return Err("INVALID_ACTION".into()),
             }
@@ -953,6 +1182,15 @@ pub async fn handle(
     ) {
         return reject(status, "DENIED");
     }
+    if let Ok(request) = serde_json::from_slice::<sftp::RemoteRequest>(body) {
+        if request.action.starts_with("sftp_") {
+            let token = std::str::from_utf8(routes::bearer_bytes(headers)).unwrap_or_default();
+            return match sftp::request(token, &context(&app), request) {
+                Ok(data) => Json(data).into_response(),
+                Err(error) => reject(StatusCode::FORBIDDEN, &error),
+            };
+        }
+    }
     let Ok(req) = serde_json::from_slice::<Request>(body) else {
         return reject(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };
@@ -1019,6 +1257,9 @@ mod tests {
         st.terminals.insert(
             "pty".into(),
             Terminal {
+                trace: Trace::new(Default::default()),
+                profile: None,
+                files: None,
                 owner: "main".into(),
                 chat: "chat".into(),
                 view_seq: 0,
@@ -1031,7 +1272,12 @@ mod tests {
         t.grant = Some(Grant {
             id: "grant".into(),
             project: "project".into(),
-            paused: false,
+            pause_reason: None,
+            interaction: Interaction::Ready,
+            probe: String::new(),
+            discard_line: false,
+            fresh_line: false,
+            prompt_owner: None,
             query_ready: true,
             asset: "demo".into(),
             chat: "chat".into(),
@@ -1080,7 +1326,7 @@ mod tests {
     }
 
     #[test]
-    fn parked_chat_resumes_only_its_own_grant_with_fresh_id() {
+    fn parked_chat_resumes_only_its_own_grant_with_same_id() {
         let (mut st, ctx, mut req) = setup("confirm");
         st.action("token", &ctx, &req, false).unwrap();
         let old = st.terminals["pty"].snapshot()["grant"]["pending"]["id"]
@@ -1091,12 +1337,12 @@ mod tests {
         let t = st.owner("pty", "main").unwrap();
         t.grant.as_mut().unwrap().heartbeat -= Duration::from_secs(120);
         t.observe("background data");
-        assert!(t.snapshot()["grant"].is_null());
+        assert_eq!(t.snapshot()["grant"]["paused"], true);
         assert!(t.decide("chat", &old, "approve").is_err());
         req.action = "terminal_list".into();
         assert_eq!(
-            st.action("token", &ctx, &req, false).unwrap().unwrap()["terminals"],
-            json!([])
+            st.action("token", &ctx, &req, false).unwrap().unwrap()["terminals"][0]["pauseReason"],
+            "VIEW_PAUSED"
         );
         assert!(st.check_view("pty", "main", "different", 1).is_err());
         st.check_view("pty", "main", "chat", 3).unwrap();
@@ -1106,10 +1352,8 @@ mod tests {
         assert_eq!(t.snapshot()["grant"]["mode"], "confirm");
         assert!(t.decide("chat", &old, "approve").is_err());
         let id = t.grant.as_ref().unwrap().id.clone();
-        assert_ne!(id, "grant");
+        assert_eq!(id, "grant");
         req.action = "terminal_read".into();
-        assert!(st.action("token", &ctx, &req, false).is_err());
-        req.terminal_id = Some(id);
         assert_eq!(
             st.action("token", &ctx, &req, false).unwrap().unwrap()["output"],
             ""
@@ -1117,13 +1361,15 @@ mod tests {
     }
 
     #[test]
-    fn pause_cannot_undo_takeover_or_reauthorize_after_a_menu_or_move() {
-        for reason in ["manual", "menu", "move"] {
+    fn pause_preserves_consent_but_never_undoes_explicit_revoke() {
+        for reason in ["revoke", "menu", "move"] {
             let (mut st, _, _) = setup("read");
             st.pause("chat");
             let t = st.owner("pty", "main").unwrap();
             match reason {
-                "manual" => t.clear(),
+                "revoke" => {
+                    t.update("revoke".into(), None, None).unwrap();
+                }
                 "menu" => {
                     t.observe("Op");
                     t.observe("t> ");
@@ -1131,7 +1377,11 @@ mod tests {
                 _ => t.status(Some("different")),
             }
             t.status(Some("project"));
-            assert!(t.grant.is_none());
+            match reason {
+                "revoke" => assert!(t.grant.is_none()),
+                "menu" => assert_eq!(t.snapshot()["grant"]["interaction"], "verifyTarget"),
+                _ => assert_eq!(t.snapshot()["grant"]["mode"], "read"),
+            }
         }
     }
 
@@ -1186,7 +1436,12 @@ mod tests {
         let (_, id) = st.request_connection("token", &ctx, &r).unwrap();
         st.pause(&chat);
         assert!(st.connection_name(&ctx, &chat, &id, true).is_err());
-        assert!(st.terminals["pty"].grant.as_ref().unwrap().paused);
+        assert!(st.terminals["pty"]
+            .grant
+            .as_ref()
+            .unwrap()
+            .pause_reason
+            .is_some());
     }
 
     #[test]
@@ -1293,6 +1548,178 @@ mod tests {
         );
     }
     #[test]
+    fn heartbeat_pause_preserves_policy_and_revocation_is_final() {
+        let (mut st, ctx, mut req) = setup("relaxed");
+        req.command = Some("pwd".into());
+        st.action("token", &ctx, &req, false).unwrap();
+        let t = st.owner("pty", "main").unwrap();
+        t.grant.as_mut().unwrap().heartbeat -= Duration::from_secs(1800);
+        t.observe("paused output");
+        assert_eq!(t.snapshot()["grant"]["paused"], true);
+        t.status(Some("project"));
+        assert_eq!(t.snapshot()["grant"]["paused"], false);
+        let g = t.grant.as_ref().unwrap();
+        assert_eq!(g.id, "grant");
+        assert!(g.pending.is_none() && g.output.is_empty());
+        assert!(st.action("token", &ctx, &req, false).is_err());
+        let t = st.owner("pty", "main").unwrap();
+        t.update("revoke".into(), None, None).unwrap();
+        t.status(Some("project"));
+        assert!(t.grant.is_none());
+    }
+
+    #[test]
+    fn manual_commands_hold_the_writer_until_a_new_prompt() {
+        let (mut st, ctx, mut req) = setup("relaxed");
+        req.command = Some("pwd".into());
+        st.action("token", &ctx, &req, false).unwrap();
+        let t = st.owner("pty", "main").unwrap();
+        t.manual_input("paste\rpartial");
+        t.observe("\r\npartial$ ");
+        assert_eq!(t.snapshot()["grant"]["interaction"], "editing");
+        assert!(t.grant.as_mut().unwrap().propose(&req).is_err());
+        for input in ["\r", "\x03"] {
+            t.manual_input(input);
+            t.observe("echo $ ");
+            assert_eq!(t.snapshot()["grant"]["interaction"], "awaitPrompt");
+            t.observe("\r\n[demo@e90 ~]$ ");
+            assert_eq!(t.snapshot()["grant"]["interaction"], "ready");
+        }
+        assert!(st.action("token", &ctx, &req, false).is_err());
+        req.cursor = Some(st.terminals["pty"].grant.as_ref().unwrap().cursor);
+        assert_eq!(
+            st.action("token", &ctx, &req, false).unwrap().unwrap()["automatic"],
+            true
+        );
+        req.action = "terminal_stop".into();
+        assert_eq!(
+            st.action("token", &ctx, &req, false).unwrap().unwrap()["cancelled"],
+            true
+        );
+        assert_eq!(st.terminals["pty"].snapshot()["grant"]["mode"], "relaxed");
+    }
+
+    #[test]
+    fn sensitive_and_menu_output_are_private_until_safe_resume() {
+        let (mut st, _, _) = setup("relaxed");
+        let t = st.owner("pty", "main").unwrap();
+        t.observe("[demo@e90 ~]$ ");
+        t.observe("Pass");
+        t.observe("word: ");
+        t.manual_input("secret\r");
+        t.observe("hidden\r\n");
+        assert_eq!(t.snapshot()["grant"]["interaction"], "sensitive");
+        t.observe("[demo@e90 /]$ ");
+        assert_eq!(t.snapshot()["grant"]["interaction"], "ready");
+        assert!(t.grant.as_ref().unwrap().output.is_empty());
+        t.observe("Opt> ");
+        let old = t.grant.as_ref().unwrap().revision();
+        assert!(t.check_resume(Some(&old)).is_ok());
+        t.manual_input("e91\r");
+        assert!(t.check_resume(Some(&old)).is_err());
+        t.observe("\r\n[demo@e91 ~]$ ");
+        assert_eq!(t.snapshot()["grant"]["interaction"], "verifyTarget");
+        assert!(t.grant.as_ref().unwrap().output.is_empty());
+        let view = t
+            .update("resume".into(), Some("e91".into()), Some("project"))
+            .unwrap();
+        assert_eq!(view["grant"]["asset"], "e91");
+        assert_eq!(view["grant"]["mode"], "relaxed");
+        assert_ne!(t.grant.as_ref().unwrap().id, "grant");
+        t.clear();
+        assert!(t
+            .update("resume".into(), Some("e91".into()), Some("project"))
+            .is_err());
+    }
+
+    #[test]
+    fn long_progress_stream_and_repeated_switches_keep_the_same_grant() {
+        let (mut st, _, _) = setup("relaxed");
+        let t = st.owner("pty", "main").unwrap();
+        let chunk = "\rDownloading [======>]   70%    ".repeat(512);
+        // 100 MiB of progress repainted in place, with regular UI heartbeats.
+        for i in 0..(100 * 1024 * 1024 / chunk.len() + 1) {
+            if i % 32 == 0 {
+                t.status(Some("project"));
+            }
+            t.observe(&chunk);
+            assert!(t.grant.as_ref().unwrap().output.len() <= 24576);
+        }
+        t.observe("tail\r\ncomplete");
+        assert_eq!(t.grant.as_ref().unwrap().output, "complete");
+        assert_eq!(
+            t.trace
+                .events
+                .lock()
+                .iter()
+                .filter(|e| e["event"] == "OUTPUT_TRUNCATED")
+                .count(),
+            1
+        );
+        for _ in 0..100 {
+            t.pause();
+            t.status(Some("project"));
+            let g = t.grant.as_ref().unwrap();
+            assert_eq!(g.id, "grant");
+            assert_eq!(g.mode, "relaxed");
+            assert!(g.pause_reason.is_none());
+        }
+    }
+
+    #[test]
+    fn timeline_has_no_commands_credentials_or_handles_and_is_bounded() {
+        let (mut st, ctx, req) = setup("relaxed");
+        st.action("token", &ctx, &req, false).unwrap();
+        let t = st.owner("pty", "main").unwrap();
+        t.manual_input("private text");
+        t.observe("Password: ");
+        t.manual_input("secret\r");
+        t.grant.as_mut().unwrap().heartbeat -= Duration::from_secs(20);
+        t.status(Some("project"));
+        t.observe("Opt> ");
+        t.update("revoke".into(), None, None).unwrap();
+        let rows = t.trace.events.lock().clone();
+        let kinds: Vec<_> = rows.iter().map(|r| r["event"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "MANUAL_INPUT",
+                "SENSITIVE_PAUSED",
+                "HEARTBEAT_PAUSED",
+                "RESUMED",
+                "TARGET_CHANGED",
+                "USER_REVOKED"
+            ]
+        );
+        let text = serde_json::to_string(&rows).unwrap();
+        for private in [
+            "demo",
+            "grant",
+            "cd /opt",
+            "private text",
+            "secret",
+            "Password:",
+            "Opt>",
+        ] {
+            assert!(!text.contains(private));
+        }
+        for _ in 0..TRACE_LIMIT + 10 {
+            t.trace.record("PTY_CLOSED", None);
+        }
+        assert_eq!(t.trace.events.lock().len(), TRACE_LIMIT);
+    }
+
+    #[test]
+    fn oversize_line_cannot_revoke_or_leak_its_suffix() {
+        let (mut st, _, _) = setup("read");
+        let t = st.owner("pty", "main").unwrap();
+        t.observe(&"x".repeat(30000));
+        t.observe("private");
+        t.observe("suffix\nnormal");
+        assert_eq!(t.grant.as_ref().unwrap().output, "normal");
+    }
+
+    #[test]
     fn proposal_is_single_use_and_never_an_implicit_write() {
         let (mut state, ctx, mut req) = setup("confirm");
         for line in [
@@ -1383,7 +1810,7 @@ mod tests {
                 .unwrap()
                 .to_owned();
             match cause {
-                "input" => t.clear(),
+                "input" => t.manual_input("p"),
                 "output" => t.observe("new data"),
                 "timeout" => {
                     t.grant.as_mut().unwrap().pending.as_mut().unwrap().created -=
@@ -1398,14 +1825,14 @@ mod tests {
                 _ => assert!(t.decide("chat", &id, "reject").unwrap().is_none()),
             }
             assert!(t.decide("chat", &id, "approve").is_err());
-            if matches!(cause, "input" | "heartbeat" | "menu" | "password") {
-                assert!(t.grant.is_none());
-            }
+            t.status(Some("project"));
+            assert_eq!(t.snapshot()["grant"]["mode"], "confirm");
+            assert!(t.snapshot()["grant"]["pending"].is_null());
         }
     }
 
     #[test]
-    fn focus_reports_preserve_grant_and_pending_but_keyboard_input_revokes() {
+    fn focus_reports_preserve_pending_and_keyboard_only_cancels_proposal() {
         use crate::pty_host::{
             tests::{insert_test_session, remove_test_session},
             write_bytes,
@@ -1423,7 +1850,8 @@ mod tests {
                 assert_eq!(STATE.lock().terminals[&sid].snapshot(), before);
             }
             write_bytes(&sid, input).unwrap();
-            assert!(STATE.lock().terminals.remove(&sid).unwrap().grant.is_none());
+            let g = STATE.lock().terminals.remove(&sid).unwrap().grant.unwrap();
+            assert!(g.pending.is_none() && g.interaction != Interaction::Ready);
         }
         remove_test_session(&sid);
     }
@@ -1496,7 +1924,18 @@ mod tests {
             .output
             .is_empty());
         st.pause("chat");
-        assert_eq!(list(&mut st), json!([]));
+        let paused = list(&mut st);
+        assert_eq!(paused.as_array().unwrap().len(), 2);
+        assert!(paused
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["paused"] == true));
+        req.action = "terminal_read".into();
+        assert_eq!(
+            st.action("token", &ctx, &req, false).unwrap_err(),
+            "TERMINAL_BUSY"
+        );
         for sid in ["pty", "second"] {
             st.owner(sid, "main")
                 .unwrap()
@@ -1505,14 +1944,19 @@ mod tests {
         }
         let restored = list(&mut st);
         assert_eq!(restored.as_array().unwrap().len(), 2);
-        assert_ne!(restored[0]["terminalId"], a);
-        assert_ne!(restored[1]["terminalId"], b);
+        assert_eq!(restored[0]["terminalId"], a);
+        assert_eq!(restored[1]["terminalId"], b);
         assert_eq!(restored[0]["decision"], "idle");
         req.action = "terminal_status".into();
-        assert!(st.action("token", &ctx, &req, false).is_err());
+        assert!(st.action("token", &ctx, &req, false).is_ok());
         req.action = "terminal_stop".into();
         req.terminal_id = Some(restored[0]["terminalId"].as_str().unwrap().into());
         st.action("token", &ctx, &req, false).unwrap();
+        assert_eq!(list(&mut st), restored);
+        st.owner("pty", "main")
+            .unwrap()
+            .update("revoke".into(), None, None)
+            .unwrap();
         assert_eq!(list(&mut st), json!([restored[1]]));
     }
 

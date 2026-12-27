@@ -1,0 +1,138 @@
+.glass-modal.sftp-manager {
+  width: min(1040px, 95vw);
+  max-width: 95vw;
+  max-height: 92vh;
+}
+.sftp-body,
+.sftp-start,
+.sftp-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sftp-start {
+  padding: 16px;
+  align-items: flex-start;
+}
+.sftp-body [role="alert"] {
+  color: var(--danger, #c25241);
+}
+.sftp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sftp-pane,
+.sftp-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px;
+}
+.sftp-pane {
+  min-width: 0;
+}
+.sftp-box {
+  background: var(--bg-hover);
+}
+.sftp-row,
+.sftp-entry,
+.sftp-start form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sftp-row strong {
+  margin-right: auto;
+}
+.sftp-row .btn {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.sftp-path {
+  padding: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sftp-items {
+  height: clamp(125px, 31vh, 360px);
+  overflow: auto;
+  border-top: 1px solid var(--border-subtle);
+}
+.sftp-entry {
+  flex-wrap: nowrap;
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.sftp-entry button {
+  background: none;
+  border: 0;
+  padding: 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sftp-entry button[title] {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sftp-entry:hover {
+  background: var(--bg-hover);
+}
+.sftp-entry[data-picked="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.sftp-entry small,
+.sftp-logs small {
+  color: var(--text-secondary);
+}
+.sftp-body input {
+  background: var(--bg-main);
+  color: inherit;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  padding: 7px;
+  margin: 0 6px;
+}
+.sftp-logs,
+.sftp-review {
+  max-height: 145px;
+  overflow: auto;
+}
+.sftp-logs > div {
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.sftp-logs code {
+  font-size: 11px;
+}
+.sftp-body progress {
+  flex: 1;
+}
+@media (max-width: 690px) {
+  .sftp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sftp-items {
+    height: 16vh;
+  }
+}
+
+.sftp-body input.sftp-path-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 6px 0;
+  font-size: 12px;
+  background: var(--bg-hover);
+}

@@ -104,6 +104,7 @@ export const trChat = {
   "chat.workedFor": "{duration} çalıştı",
   "chat.worked": "Çalıştı",
   "chat.phaseErrorsMore": "{n} tane daha başarısız oldu",
+  "chat.waitingForChild": "Alt aracı bekleniyor · {tools} araç çağrısı · {errors} hata · {duration} · {name}",
   "chat.workingFor": "{duration} süredir çalışıyor",
   "chat.working": "Çalışıyor",
   "chat.duration.seconds": "{n} sn",

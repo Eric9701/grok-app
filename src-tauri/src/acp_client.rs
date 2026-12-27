@@ -319,13 +319,12 @@ impl SubagentPhase {
 /// is optional: the CLI omits what it does not know, and the UI must show an
 /// honest empty state rather than a fabricated value.
 ///
-/// Only what the Tasks panel renders is carried. The CLI also sends
-/// `parent_session_id`, `model`, `tools_used`, `error_count`, `will_wake` and
-/// friends; the golden fixture keeps pinning that wire shape, but decoding a
-/// field nothing reads just widens the payload and the type for no one.
+/// The host also checks the parent identity and error count while waiting.
 #[derive(Debug, Clone)]
 pub struct SubagentUpdate {
     pub phase: SubagentPhase,
+    pub parent_session_id: Option<String>,
+    pub error_count: Option<u64>,
     pub subagent_id: String,
     pub subagent_type: Option<String>,
     pub description: Option<String>,
@@ -4935,6 +4934,8 @@ pub fn parse_subagent_update(kind: &str, update: &Value) -> Option<AcpEvent> {
     };
     Some(AcpEvent::Subagent(SubagentUpdate {
         phase,
+        parent_session_id: str_field(&["parent_session_id", "parentSessionId"]),
+        error_count: num_field(&["error_count", "errorCount"]),
         subagent_id,
         subagent_type: str_field(&["subagent_type", "subagentType"]),
         description: str_field(&["description", "summary"]),
@@ -4959,6 +4960,7 @@ impl SubagentUpdate {
             "sessionId": app_session_id,
             "phase": self.phase.as_str(),
             "subagentId": self.subagent_id,
+            "errorCount": self.error_count,
             "subagentType": self.subagent_type,
             "description": self.description,
             "status": self.status,

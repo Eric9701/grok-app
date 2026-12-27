@@ -17,6 +17,13 @@ use crate::store::{self};
 
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PendingRespawn {
+    reason: String,
+    invalidate_agent_id: bool,
+}
+
 fn catalog_advertises_context_window(tokens: u64) -> bool {
     crate::models_catalog::list_available_models()
         .models
@@ -69,53 +76,45 @@ impl SessionManager {
         session_id: &str,
         reason: &str,
     ) {
-        let _ = store::clear_session_agent_session_id(session_id);
-        // Keep in-memory meta aligned so a mid-turn no-op connect cannot
-        // resume the pre-change agent id after the turn ends.
-        {
-            let mut guard = self.inner.lock();
-            if let Some(s) = guard.as_mut() {
-                if s.app_session_id == session_id {
-                    s.meta.agent_session_id = None;
-                    s.needs_history_bootstrap = true;
-                }
-            }
+        self.queue_respawn(session_id, reason, true);
+        self.apply_pending_respawn(app, session_id).await;
+    }
+
+    fn queue_respawn(&self, id: &str, reason: &str, fresh: bool) {
+        let mut requests = self.pending_soft_respawn.lock();
+        let previous = requests.get(id).is_some_and(|v| v.invalidate_agent_id);
+        requests.insert(id.to_owned(), PendingRespawn {
+            reason: reason.to_owned(),
+            invalidate_agent_id: previous || fresh,
+        });
+    }
+
+    pub(super) fn protect_turn(&self, id: &str, turn: &str) {
+        self.reconciling_turns.lock().insert(id.into(), (turn.into(), tokio::sync::watch::channel(()).0));
+    }
+
+    pub(super) fn release_turn(&self, id: &str, turn: &str) {
+        let mut turns = self.reconciling_turns.lock();
+        if turns.get(id).is_some_and(|(owner, _)| owner == turn) {
+            turns.remove(id);
         }
-        if let Some(bg) = self.background.lock().get_mut(session_id) {
-            bg.meta.agent_session_id = None;
-            bg.needs_history_bootstrap = true;
+    }
+
+    // Only a new send/reconnect with a waiting configuration change needs to
+    // wait for the old journal. Never wait for a running prompt on focus changes.
+    pub(super) async fn settle_respawn(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        if self.session_is_busy(id) || !self.pending_soft_respawn.lock().contains_key(id) {
+            return Ok(());
         }
-        if self.is_live_session(session_id) {
-            // soft_respawn already defers when the live turn is busy.
-            if self.detach_live_for_soft_respawn(reason).await {
-                if let Some(app) = app {
-                    let _ = app.emit(
-                        "session://agent_soft_respawn",
-                        serde_json::json!({ "reason": reason }),
-                    );
-                    Self::emit_state(app, &self.snapshot());
-                }
-            }
-            return;
+        let rx = self.reconciling_turns.lock().get(id).map(|(_, tx)| tx.subscribe());
+        if let Some(mut rx) = rx {
+            let _ = tokio::time::timeout(Duration::from_secs(4), rx.changed()).await;
         }
-        // Background mid-turn: queue like effort/policy changes. Dropping now
-        // kills an in-flight answer and removes the map entry before
-        // ProcessExited can finish journal / cancel bookkeeping (#1177 follow-up).
-        let bg_busy = self
-            .with_session_mut(session_id, |s| Self::live_session_is_busy(s))
-            .unwrap_or(false);
-        if bg_busy {
-            self.pending_soft_respawn
-                .lock()
-                .insert(session_id.to_string(), reason.to_string());
-            tracing::info!(
-                session = %session_id,
-                reason = %reason,
-                "spawn-flag invalidate deferred: background session mid-turn"
-            );
-            return;
+        self.flush_pending_soft_respawn(app, id).await;
+        if !self.session_is_busy(id) && self.pending_soft_respawn.lock().contains_key(id) {
+            return Err("SESSION_RESPAWN_PENDING".into());
         }
-        self.drop_idle_agent_for_session(session_id, reason).await;
+        Ok(())
     }
 
     /// Drop background / parked ACP so the next connect cold-spawns.
@@ -157,147 +156,67 @@ impl SessionManager {
 
     /// Soft-respawn and tell the UI why the agent process was reloaded.
     pub async fn soft_respawn_with_reason(&self, app: &AppHandle, reason: &str) {
-        if self.detach_live_for_soft_respawn(reason).await {
-            let _ = app.emit(
-                "session://agent_soft_respawn",
-                serde_json::json!({ "reason": reason }),
-            );
-            Self::emit_state(app, &self.snapshot());
+        let target = self.inner.lock().as_ref().map(|s| s.app_session_id.clone());
+        if let Some(id) = target {
+            self.queue_respawn(&id, reason, false);
+            self.flush_pending_soft_respawn(app, &id).await;
         }
     }
 
-    /// Drop the live ACP so the next connect cold-spawns.
-    ///
-    /// Returns true when a process was detached and the UI should reload.
-    /// Mid-turn and already-empty slots return false (no emit).
-    async fn detach_live_for_soft_respawn(&self, reason: &str) -> bool {
-        let (acp, sid, process_id, deferred) = {
-            let mut guard = self.inner.lock();
-            if let Some(s) = guard.as_mut() {
-                if s.acp.is_none() {
-                    (None, Some(s.app_session_id.clone()), String::new(), false)
-                } else if Self::live_session_is_busy(s) {
-                    tracing::warn!(
-                        "soft_respawn deferred: live session mid-turn sid={} state={:?} reason={}",
-                        s.app_session_id,
-                        s.fsm.state(),
-                        reason
-                    );
-                    (None, Some(s.app_session_id.clone()), String::new(), true)
-                } else {
-                    let sid = s.app_session_id.clone();
-                    let process_id = s.process_id.clone();
-                    let acp = s.acp.take();
-                    // Prefer resume on next connect; bootstrap only if load fails.
-                    s.needs_history_bootstrap = false;
-                    s.fsm.soft_disconnect();
-                    // New process gets a new id on next connect.
-                    s.process_id = String::new();
-                    (acp, Some(sid), process_id, false)
-                }
-            } else {
-                (None, None, String::new(), false)
-            }
-        };
-        if let Some(sid) = sid.as_deref() {
-            if deferred {
-                self.pending_soft_respawn
-                    .lock()
-                    .insert(sid.to_string(), reason.to_string());
-                return false;
-            }
-            if acp.is_none() {
-                self.pending_soft_respawn.lock().remove(sid);
-                return false;
-            }
-        }
-        if let Some(acp) = acp {
-            let kill_allowed = sid
-                .as_deref()
-                .is_none_or(|session_id| !self.has_other_process_tenant(&process_id, session_id));
-            if kill_allowed {
-                Self::kill_acp_bounded(&acp).await;
-            } else {
-                tracing::info!(
-                    reason = %reason,
-                    "soft-respawn detached shared ACP without killing co-tenant"
-                );
-            }
-            if let Some(sid) = sid {
-                self.pending_soft_respawn.lock().remove(&sid);
-            }
-            return true;
-        }
-        false
-    }
-
-    /// If a mid-turn policy/effort/proxy change queued a respawn, run it
-    /// now that the session is idle (or drop a parked process so next
-    /// connect cold-spawns with the new flags).
     pub async fn flush_pending_soft_respawn(&self, app: &AppHandle, session_id: &str) {
-        let reason = { self.pending_soft_respawn.lock().remove(session_id) };
-        let Some(reason) = reason else {
+        self.apply_pending_respawn(Some(app), session_id).await;
+    }
+
+    async fn apply_pending_respawn(&self, app: Option<&AppHandle>, id: &str) {
+        if !self.pending_soft_respawn.lock().contains_key(id) { return; }
+        // Serialize the check and detach with prompt open and journal reconciliation.
+        let lock = self.post_turn_journal_lock(id);
+        let _guard = lock.lock().await;
+        if self.session_is_busy(id) || self.reconciling_turns.lock().contains_key(id)
+            || continuity::dirty(id) {
+            tracing::info!(session = id, "deferred respawn until turn and persistence complete");
             return;
+        }
+        // Keep the entry visible while detaching. A concurrent connection
+        // must wait here before it reads a possibly stale agent ID.
+        let Some(request) = self.pending_soft_respawn.lock().get(id).cloned() else { return; };
+        if request.invalidate_agent_id {
+            if let Err(error) = store::clear_session_agent_session_id(id) {
+                tracing::error!(session = id, %error, "failed to invalidate agent binding");
+                return;
+            }
+        }
+        let live = {
+            let mut guard = self.inner.lock();
+            guard.as_mut().filter(|s| s.app_session_id == id).map(|s| {
+                if request.invalidate_agent_id {
+                    s.meta.agent_session_id = None;
+                    s.needs_history_bootstrap = true;
+                }
+                let acp = s.acp.take()?;
+                let pid = std::mem::take(&mut s.process_id);
+                s.fsm.soft_disconnect();
+                Some((acp, pid))
+            })
         };
-        let busy = self
-            .with_session_mut(session_id, |s| Self::live_session_is_busy(s))
-            .unwrap_or(false);
-        if busy {
-            self.pending_soft_respawn
-                .lock()
-                .insert(session_id.to_string(), reason);
-            return;
-        }
-        if self.is_live_session(session_id) {
-            self.soft_respawn_with_reason(app, &reason).await;
-            return;
-        }
-        // A background session can be idle after its turn completed. Pending
-        // respawn flags still belong to that session; leaving its old ACP in
-        // `background` lets connect promote it and silently ignore the new
-        // process-level settings.
-        let background = self.background.lock().remove(session_id);
-        if let Some(mut s) = background {
-            let process_id = s.process_id.clone();
-            if let Some(acp) = s.acp.take() {
-                if self.has_other_process_tenant(&process_id, session_id) {
-                    tracing::info!(
-                        session = %session_id,
-                        process = %process_id,
-                        reason = %reason,
-                        "pending soft-respawn detached shared background ACP without killing co-tenant"
-                    );
-                } else {
+        match live {
+            Some(Some((acp, pid))) => {
+                if !self.has_other_process_tenant(&pid, id) {
                     Self::kill_acp_bounded(&acp).await;
-                    tracing::info!(
-                        session = %session_id,
-                        reason = %reason,
-                        "dropped background agent for pending soft-respawn"
-                    );
+                }
+                if let Some(app) = app {
+                    let _ = app.emit("session://agent_soft_respawn", serde_json::json!({
+                        "reason": request.reason, "sessionId": id,
+                    }));
+                    Self::emit_state(app, &self.snapshot());
                 }
             }
-            return;
+            Some(None) => {}
+            None => self.drop_idle_agent_for_session(id, &request.reason).await,
         }
-        // Parked: drop the warm entry so the next connect respawns.
-        // Take the entry first — parking_lot guards are !Send across await.
-        // Do not kill a process that still hosts a mid-turn cohabitant.
-        let parked = self.parked.lock().remove(session_id);
-        if let Some(p) = parked {
-            if !self.has_other_process_tenant(&p.process_id, session_id) {
-                Self::kill_acp_bounded(&p.acp).await;
-                tracing::info!(
-                    session = %session_id,
-                    reason = %reason,
-                    "dropped parked agent for pending soft-respawn"
-                );
-            } else {
-                tracing::info!(
-                    session = %session_id,
-                    process = %p.process_id,
-                    reason = %reason,
-                    "pending soft-respawn: removed parked entry, skip kill (mid-turn cohabitant)"
-                );
-            }
+        let mut requests = self.pending_soft_respawn.lock();
+        if requests.get(id) == Some(&request) {
+            requests.remove(id);
         }
     }
 
@@ -541,6 +460,7 @@ impl SessionManager {
                 s.open_tool_ids.clear();
                 s.terminal_tool_ids.clear();
                 s.open_tool_seen_at.clear();
+                s.child_waits.clear();
                 s.deferred_prompt_complete = None;
                 s.tools_this_turn = 0;
                 s.pending_plan_rpc_id = None;
@@ -670,9 +590,7 @@ impl SessionManager {
                 .collect()
         };
         for sid in background_respawn_ids {
-            self.pending_soft_respawn
-                .lock()
-                .insert(sid, "permission_policy".into());
+            self.queue_respawn(&sid, "permission_policy", false);
         }
         {
             let removed: Vec<(String, ParkedAgent)> = {
@@ -725,9 +643,8 @@ impl SessionManager {
         }
 
         if need_respawn {
-            self.soft_respawn_with_reason(app, "permission_policy")
-                .await;
             if let Some(sid) = live_sid {
+                self.queue_respawn(&sid, "permission_policy", false);
                 self.flush_pending_soft_respawn(app, &sid).await;
             }
         }
@@ -1168,6 +1085,11 @@ impl SessionManager {
         session_id: Option<&str>,
         effort_changed: bool,
     ) -> Result<(), String> {
+        self.change_effort(Some(app),effort,session_id,effort_changed).await
+    }
+
+    async fn change_effort(&self, app: Option<&AppHandle>, effort: String, session_id:Option<&str>,
+                          effort_changed:bool) -> Result<(),String> {
         let effort = effort.trim().to_string();
         // Accept CLI catalog values; unknown efforts still fail closed with a clear error.
         let ok = matches!(
@@ -1190,72 +1112,17 @@ impl SessionManager {
                 s.acp.is_some() && s.effort.as_deref() == Some(effort.as_str())
             })
         }).unwrap_or(false);
-        if effort_changed {
-            if let Some(sid) = session_id {
-                store::clear_session_agent_session_id(sid)?;
-            }
-        }
-        let need = {
-            let mut guard = self.inner.lock();
-            match guard.as_mut() {
-                Some(s) if session_id.is_some_and(|id| id == s.app_session_id) => {
-                    let same = s.effort.as_deref() == Some(effort.as_str());
-                    s.effort = Some(effort.clone());
-                    s.meta.effort = Some(effort.clone());
-                    if effort_changed {
-                        s.meta.agent_session_id = None;
-                    }
-                    let _ = store::update_session_meta(&s.meta);
-                    !same && s.acp.is_some()
-                }
-                _ => false,
-            }
-        };
-        // Parked / background chats own their process — updating only the live
-        // slot left them running the previous `--reasoning-effort` (#598).
         if let Some(sid) = session_id {
-            let background_needs_respawn = if let Some(s) = self.background.lock().get_mut(sid) {
-                let same = s.effort.as_deref() == Some(effort.as_str());
+            let running_changed = self.with_session_mut(sid, |s| {
+                let changed = s.effort.as_deref() != Some(effort.as_str());
                 s.effort = Some(effort.clone());
                 s.meta.effort = Some(effort.clone());
-                if effort_changed {
-                    s.meta.agent_session_id = None;
-                }
-                let _ = store::update_session_meta(&s.meta);
-                !same && s.acp.is_some()
-            } else {
-                false
-            };
-            if background_needs_respawn {
-                self.pending_soft_respawn
-                    .lock()
-                    .insert(sid.to_string(), "effort".into());
-            }
-            // Let-binding so the parking_lot guard drops before the if-let body
-            // (edition 2021 keeps if-let temps alive through else — re-lock deadlock).
-            let removed = self.parked.lock().remove(sid);
-            if let Some(p) = removed {
-                if p.effort.as_deref() != Some(effort.as_str()) {
-                    if !self.has_other_process_tenant(&p.process_id, sid) {
-                        tokio::spawn(async move {
-                            SessionManager::kill_acp_bounded(&p.acp).await;
-                        });
-                    } else {
-                        tracing::info!(
-                            session = %sid,
-                            process = %p.process_id,
-                            "effort change: removed parked entry, skip kill (mid-turn cohabitant)"
-                        );
-                    }
-                } else {
-                    self.parked.lock().insert(sid.to_string(), p);
-                }
-            }
-        }
-        if need {
-            self.soft_respawn_with_reason(app, "effort").await;
-            if let Some(sid) = session_id {
-                self.flush_pending_soft_respawn(app, sid).await;
+                changed && s.acp.is_some()
+            }).unwrap_or(false);
+            let parked_changed = self.parked.lock().get(sid)
+                .is_some_and(|s| s.effort.as_deref() != Some(effort.as_str()));
+            if effort_changed || running_changed || parked_changed {
+                self.invalidate_spawn_flags_inner(app, sid, "effort").await;
             }
         }
         Ok(())
@@ -1957,17 +1824,13 @@ mod recycle_tests {
     #[test]
     fn forget_deleted_session_drops_pending_soft_respawn() {
         let mgr = SessionManager::new();
-        mgr.pending_soft_respawn
-            .lock()
-            .insert("gone".into(), "effort".into());
-        mgr.pending_soft_respawn
-            .lock()
-            .insert("keep".into(), "permission_policy".into());
+        mgr.queue_respawn("gone", "effort", true);
+        mgr.queue_respawn("keep", "permission_policy", false);
         mgr.forget_deleted_session("gone");
         let map = mgr.pending_soft_respawn.lock();
         assert!(!map.contains_key("gone"));
         assert_eq!(
-            map.get("keep").map(String::as_str),
+            map.get("keep").map(|r| r.reason.as_str()),
             Some("permission_policy")
         );
     }
@@ -2059,6 +1922,7 @@ mod recycle_tests {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,
@@ -2174,6 +2038,7 @@ mod recycle_tests {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,
@@ -2184,6 +2049,11 @@ mod recycle_tests {
             stream_emit_flush_gen: 0,
             last_tool_heartbeat_emit: None,
         }
+    }
+
+    mod continuity_cases {
+        use super::*;
+        include!("continuity_cases.rs");
     }
 
     fn seed_official_and_custom(mgr: &SessionManager, custom_is_live: bool) {

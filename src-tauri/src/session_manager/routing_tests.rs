@@ -165,6 +165,7 @@ fn sample_live_for_empty_run(body: &str, thought: &str, tools: u32, mode: &str) 
         journal_throttle: JournalWriteThrottle::with_default_interval(),
         open_tool_ids: HashSet::new(),
         open_tool_seen_at: HashMap::new(),
+        child_waits: Default::default(),
         terminal_tool_ids: HashSet::new(),
         deferred_prompt_complete: None,
         tools_this_turn: tools,

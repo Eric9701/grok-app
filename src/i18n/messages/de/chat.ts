@@ -104,6 +104,7 @@ export const deChat = {
   "chat.workedFor": "Gearbeitet {duration}",
   "chat.worked": "Gearbeitet",
   "chat.phaseErrorsMore": "noch {n} fehlgeschlagen",
+  "chat.waitingForChild": "Warte auf Unteragenten · {tools} Werkzeugaufrufe · {errors} Fehler · {duration} · {name}",
   "chat.workingFor": "Arbeitet {duration}",
   "chat.working": "Arbeitet",
   "chat.duration.seconds": "{n}s",

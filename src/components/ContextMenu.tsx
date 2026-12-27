@@ -26,9 +26,44 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { IconChevronRight } from "@/components/icons";
+import {
+  acquireNativeWebviewCover,
+  rectOverlapsNativeWebviewHost,
+} from "@/lib/nativeWebviewCover";
+
+// Each portal can cross the native surface independently of its parent.
+function useMenuWebviewCover(
+  ref: RefObject<HTMLDivElement | null>,
+  open: boolean,
+  position: CSSProperties,
+) {
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (!open || !panel) return;
+    let release: (() => void) | undefined;
+    const sync = () => {
+      if (rectOverlapsNativeWebviewHost(panel.getBoundingClientRect())) {
+        release ??= acquireNativeWebviewCover();
+      } else {
+        release?.();
+        release = undefined;
+      }
+    };
+    sync();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    observer?.observe(panel);
+    window.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("resize", sync);
+      observer?.disconnect();
+      release?.();
+    };
+  }, [ref, open, position.left, position.top]);
+}
 
 export type ContextMenuItem = {
   id?: string;
@@ -168,6 +203,7 @@ function ContextMenuFlyout({
   }, [updatePos]);
 
   const visible = items.filter(Boolean);
+  useMenuWebviewCover(flyoutRef, true, style);
 
   return createPortal(
     <div
@@ -308,6 +344,7 @@ export function ContextMenu({
     }
   }, [open, clearCloseSubTimer]);
 
+  useMenuWebviewCover(rootRef, open, pos);
   if (!open || typeof document === "undefined") return null;
 
   const visibleItems = items.filter(Boolean);

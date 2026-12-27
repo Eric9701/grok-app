@@ -122,6 +122,16 @@ pub async fn jump_terminal_control(
     .map_err(|_| "NOT_BOUND".to_string())?
 }
 
+#[tauri::command]
+pub async fn terminal_files(
+    app: AppHandle,
+    webview: tauri::Webview,
+    request: crate::terminal_automation::sftp::UiRequest,
+) -> Result<serde_json::Value, String> {
+    let owner = browser_caller(&webview)?.to_owned();
+    crate::terminal_automation::sftp::control(&app, &owner, request).await
+}
+
 /// Write UTF-8 input to a PTY session (keystrokes from xterm).
 #[tauri::command]
 pub async fn terminal_pty_write(

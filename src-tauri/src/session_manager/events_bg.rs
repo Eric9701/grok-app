@@ -468,6 +468,11 @@ impl SessionManager {
                         } else {
                             false
                         };
+                        if s.open_tool_ids.contains(&tool_call_id) {
+                            s.child_waits.register(&tool_call_id, &raw);
+                        } else {
+                            s.child_waits.remove(&tool_call_id);
+                        }
                         s.tools_this_turn = s.tools_this_turn.saturating_add(1);
                         let cleared_perm =
                             Self::take_finished_tool_permission(s, &tool_call_id, &status);
@@ -610,16 +615,11 @@ impl SessionManager {
                 }
             }
             AcpEvent::Subagent(sub) => {
-                // Emit only while the demoted session still exists — a frame in
-                // flight when it was reclaimed must not create a row for a chat
-                // the user no longer has (and session ids can be reused).
-                let owned = self
-                    .background
-                    .lock()
-                    .get(app_session_id)
-                    .is_some_and(|s| !Self::is_session_load_replay(s));
-                if owned {
-                    let _ = app.emit("session://subagent", sub.to_payload(app_session_id));
+                let payload = self.background.lock().get_mut(app_session_id).and_then(|s| {
+                    Self::child_payload(s, process_id, agent_session_id, &sub)
+                });
+                if let Some(payload) = payload {
+                    let _ = app.emit("session://subagent", payload);
                 }
             }
             AcpEvent::ToolOpenReleased { tool_call_id } => {
@@ -665,7 +665,6 @@ impl SessionManager {
             }
             AcpEvent::ProcessExited { code } => {
                 crate::workflow_followup::disarm(app_session_id);
-                self.pending_soft_respawn.lock().remove(app_session_id);
                 let mut gate_invalidations: Vec<serde_json::Value> = Vec::new();
                 let mut pending_emits = Vec::new();
                 let mut pending_persists = Vec::new();
@@ -714,6 +713,7 @@ impl SessionManager {
                         s.open_tool_ids.clear();
                         s.terminal_tool_ids.clear();
                         s.open_tool_seen_at.clear();
+                        s.child_waits.clear();
                         s.streaming_message_id = None;
                         crate::browser_automation::revoke_session(&s.app_session_id);
                         crate::terminal_automation::disconnect(&s.app_session_id);

@@ -167,6 +167,9 @@ export function BottomTerminal({
                   >
                     <IconTerminal size={14} />
                     <span className="rp-tab__name">{label}</span>
+                    {share?.fileBadge && <span className="bt__share" data-pending={share.fileBadge === "pending"}>
+                      {share.fileBadge === "pending" ? "SFTP · "+tr("changes.status.pending") : share.fileBadge === "shared" ? "SFTP · AI" : "SFTP"}
+                    </span>}
                     {share?.mode && <span className="bt__share" data-pending={share.pending}>
                       {tr(share.pending ? "changes.status.pending" : share.mode === "read"
                         ? "side.browser.automation.readOnly" : share.mode === "confirm" ? "jump.strict" : "jump.relaxed")}

@@ -308,6 +308,7 @@ pub(crate) struct LiveSession {
     pub(super) open_tool_ids: HashSet<String>,
     /// Last tool event time per open id (orphan leak recovery).
     pub(super) open_tool_seen_at: HashMap<String, Instant>,
+    pub(super) child_waits: super::child_waits::ChildWaits,
     /// Tool ids that reached a terminal status this turn (monotonic: never re-open).
     /// Prevents background-shell stdout `in_progress` after completed(`[bg]`) from
     /// leaking `open_tool_ids` and stranding deferred `prompt_complete`.

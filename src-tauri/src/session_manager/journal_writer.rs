@@ -2,7 +2,7 @@
 //! locked while submitting. Never hold its mutex during disk I/O or IPC.
 use super::types::{tool_journal_richer, PendingCompletedToolJournal};
 use super::{PendingSessionPersist, PendingStreamJournalFlush, SessionManager};
-use crate::store::{self, ChatMessageStored};
+use crate::store::ChatMessageStored;
 use parking_lot::Mutex;
 use std::{
     collections::{HashMap, VecDeque},
@@ -81,6 +81,7 @@ pub(super) async fn drain(id: &str) {
 }
 
 pub(super) async fn finish(app: &tauri::AppHandle, pending: Vec<PendingSessionPersist>) {
+    super::continuity::register(app);
     for item in pending {
         let id = match &item {
             PendingSessionPersist::StreamJournal(p) => &p.session_id,
@@ -155,31 +156,11 @@ fn run(id: &str, mut persist: impl FnMut(&str, Vec<Write>) -> Result<(), String>
 }
 
 fn persist_batch(id: &str, jobs: Vec<Write>) -> Result<(), String> {
-    let mut latest = None;
-    store::update_messages(id, |messages| {
-        let mut changes = 0;
-        for job in jobs {
-            if let Write::Stream(row) = &job {
-                latest =
-                    Some(latest.map_or(row.created_at, |prev| std::cmp::max(prev, row.created_at)));
-            }
-            if apply(messages, job) {
-                changes += 1;
-            }
-        }
-        changes
-    })?;
-    if let Some(at) = latest {
-        // A queued snapshot can outlive an edit to the provider, title or
-        // session binding. Only advance the activity timestamp.
-        store::update_sessions_index(|rows| {
-            if let Some(meta) = rows.iter_mut().find(|m| m.id == id) {
-                meta.updated_at = meta.updated_at.max(at);
-            }
-            Ok(())
-        })?;
+    let mut rows = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        apply(&mut rows, job);
     }
-    Ok(())
+    super::continuity::persist(id, rows, false)
 }
 
 fn apply(messages: &mut Vec<ChatMessageStored>, job: Write) -> bool {

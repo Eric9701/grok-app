@@ -104,6 +104,7 @@ export const idChat = {
   "chat.workedFor": "Bekerja selama {duration}",
   "chat.worked": "Bekerja",
   "chat.phaseErrorsMore": "{n} gagal lagi",
+  "chat.waitingForChild": "Menunggu subagen · {tools} panggilan alat · {errors} kesalahan · {duration} · {name}",
   "chat.workingFor": "Bekerja selama {duration}",
   "chat.working": "Bekerja",
   "chat.duration.seconds": "{n}d",

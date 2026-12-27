@@ -104,6 +104,7 @@ export const taChat = {
   "chat.workedFor": "{duration} இல் பணிபுரிந்தார்",
   "chat.worked": "வேலை",
   "chat.phaseErrorsMore": "மேலும் {n} தோல்வி",
+  "chat.waitingForChild": "துணை முகவருக்காகக் காத்திருக்கிறது · {tools} கருவி அழைப்புகள் · {errors} பிழைகள் · {duration} · {name}",
   "chat.workingFor": "{duration} இல் வேலை செய்கிறேன்",
   "chat.working": "செயலில்",
   "chat.duration.seconds": "{n}வி",

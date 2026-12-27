@@ -141,3 +141,13 @@ export function shouldSkipHtml5AfterNative(
   const dt = nowMs - nativeDropAtMs;
   return dt >= 0 && dt < windowMs;
 }
+
+// A drop in the remote file manager must never become a chat attachment.
+export function routeSftpDrop(paths: string[]): boolean {
+  const manager = document.querySelector("[data-sftp-drop]");
+  if (!manager) return false;
+  if (paths.length && manager.getAttribute("data-sftp-drop") === "true") {
+    document.dispatchEvent(new CustomEvent("atlas-sftp-drop", { detail: paths }));
+  }
+  return true;
+}

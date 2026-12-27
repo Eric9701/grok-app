@@ -24,6 +24,43 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("JumpServer", () => {
+  it("verifies a new target without asking for policy", async () => {
+    invoke.mockResolvedValue({ grant: { mode: "relaxed", chat: "chat", asset: "e90", pending: null, interaction: "verifyTarget", revision: "demo:3" } });
+    render(<JumpControl locale="en" sid="pty" chat="chat" profile={profile} />);
+    fireEvent.click(await screen.findByText("Confirm target"));
+    expect(screen.getByText("e90 · Relaxed")).toBeTruthy();
+    expect(screen.queryByText("Allow this chat")).toBeNull();
+    const input = screen.getByLabelText("Current asset name or IP") as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "e91" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm target" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("jump_terminal_control", {
+      request: expect.objectContaining({ action: "resume", asset: "e91", requestId: "demo:3" }),
+    }));
+  });
+
+  it.each([
+    ["editing", "Manual input"], ["awaitPrompt", "Manual input"], ["sensitive", "Sensitive prompt"],
+  ])("shows %s while keeping the revoke button available", async (interaction, label) => {
+    invoke.mockResolvedValue({ grant: { mode: "confirm", chat: "chat", asset: "e90", pending: null, interaction } });
+    render(<JumpControl locale="en" sid="pty" chat="chat" profile={profile} />);
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByText("e90 · Strict")).toBeTruthy();
+    fireEvent.click(screen.getByText("Take over"));
+    expect(invoke).toHaveBeenCalledWith("jump_terminal_control", {
+      request: expect.objectContaining({ action: "revoke", sid: "pty" }),
+    });
+  });
+
+  it("keeps the existing grant visible during a heartbeat pause", async () => {
+    invoke.mockResolvedValue({ grant: { mode: "relaxed", chat: "chat", asset: "e90", pending: null, paused: true } });
+    render(<JumpControl locale="en" sid="pty" chat="chat" profile={profile} />);
+    expect(await screen.findByText("Paused")).toBeTruthy();
+    expect(screen.getByText("e90 · Relaxed")).toBeTruthy();
+    expect(screen.queryByText("Allow this chat")).toBeNull();
+    expect(screen.getByText("Take over")).toBeTruthy();
+  });
+
   it("keeps only the profile when explicitly saved and does not restore a gateway on project switches", () => {
     const connect = vi.fn();
     render(<JumpConnect locale="en" connect={connect} />);

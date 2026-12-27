@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { call, tools } from "./atlas-terminal-mcp.mjs";
 
 test("no login, write or approval capability, redirects and malformed inputs rejected", async () => {
-  assert.deepEqual(tools.map(t => t.name), ["terminal_connect", "terminal_list", "terminal_status", "terminal_read", "terminal_wait", "terminal_propose", "terminal_batch", "terminal_stop"]);
+  assert.deepEqual(tools.map(t => t.name), ["terminal_connect", "terminal_list", "terminal_status", "terminal_read", "terminal_wait", "terminal_propose", "terminal_batch",
+    "sftp_sessions","sftp_list","sftp_stat","sftp_upload","sftp_download","sftp_mkdir","sftp_rename",
+    "sftp_delete","sftp_transfer_status","sftp_cancel","sftp_batch_upload","terminal_stop"]);
   const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
   let calls = 0;
   const send = () => { calls++; throw Error(); };
@@ -57,7 +60,10 @@ test("stdio bridge carries an explicitly approved command through a simulated ga
     return JSON.parse(res.content[0].text);
   }
   assert.equal((await rpc("initialize", {})).serverInfo.name, "atlas-terminal");
-  assert.equal((await rpc("tools/list", {})).tools.length, 8);
+  // Windows registers these tools before the stdio process starts.
+  const catalog = JSON.parse(readFileSync(new URL("../src-tauri/src/mcp-tool-catalog.json", import.meta.url), "utf8"));
+  const listed = (await rpc("tools/list", {})).tools;
+  assert.deepEqual(catalog["atlas-terminal"], listed, "Refresh with node scripts/mcp-tool-catalog.mjs --write");
   const proposed = await tool("terminal_propose", { command: "cd /opt && pwd", cursor: 0 });
   assert.equal(proposed.decision, "pending");
   assert.equal(proposed.output, "");
@@ -70,6 +76,18 @@ test("stdio bridge carries an explicitly approved command through a simulated ga
   assert.equal(next.output, "/opt");
   assert.equal(next.decision, "sent");
   assert.equal(requests.length, 2);
+});
+
+test("busy shells keep sharing and do not automatically replay the proposal", async () => {
+  const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
+  let count = 0;
+  const result = await call("terminal_propose", { terminalId: "a", cursor: 3, command: "pwd" }, env, async () => {
+    count++;
+    return { json: async () => ({ error: "TERMINAL_BUSY" }) };
+  });
+  assert.equal(count, 1);
+  assert.match(result.nextStep, /terminal_status/);
+  assert.match(tools.find(t => t.name === "terminal_stop").description, /Only the user can revoke/);
 });
 
 test("a stale grant prompts rediscovery without resending the command", async () => {
@@ -135,4 +153,22 @@ test("invalid batches never dispatch even a valid first proposal", async () => {
     await assert.rejects(call("terminal_batch", {action:"terminal_propose",targets:[a,b],...patch}, env, () => { calls++; }));
   }
   assert.equal(calls, 0);
+});
+
+test("SFTP only proposes base names to explicitly shared destinations",async()=>{
+  const env = { GROK_APP_TERMINAL_URL: "http://127.0.0.1:7890", GROK_APP_TERMINAL_TOKEN: "test" };
+  const calls=[];
+  const send=async (_,init)=>{
+    calls.push(JSON.parse(init.body));
+    return {json:async()=>({status:"pending"})};
+  };
+  for(const bad of [{name:"../a"},{name:"C:\\secrets"},{approve:true},{local:"a"},{overwrite:true},{dir:"/"}]){
+    await assert.rejects(call("sftp_upload",{shareId:"a",name:"build.jar",...bad},env,send));
+  }
+  await assert.rejects(call("sftp_batch_upload",{shareIds:["a","a"],name:"build.jar"},env,send));
+  await assert.rejects(call("sftp_batch_upload",{shareIds:["a",""],name:"build.jar"},env,send));
+  assert.equal(calls.length,0);
+  const result=await call("sftp_batch_upload",{shareIds:["a","b"],name:"build.jar"},env,send);
+  assert.deepEqual(calls,["a","b"].map(shareId=>({action:"sftp_upload",shareId,name:"build.jar"})));
+  assert.deepEqual(result.results.map(r=>r.status),["pending","pending"]);
 });

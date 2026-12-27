@@ -513,7 +513,10 @@ pub fn write_session_bundle(
         .and_then(|pid| projects.iter().find(|p| &p.id == pid).cloned());
     let project_path = project.as_ref().map(|p| p.path.clone());
 
-    let agent_dir = meta.agent_session_id.as_ref().and_then(|aid| {
+    let history = store::agent_usage_index::export(session_id, meta.agent_session_id.as_deref());
+    let fallback = previous_agent(&history).filter(|_| meta.agent_session_id.is_none());
+    let selected = meta.agent_session_id.as_deref().or(fallback);
+    let agent_dir = selected.and_then(|aid| {
         paths::find_agent_session_dir(aid, project_path.as_deref(), &settings.session_data_mode)
     });
 
@@ -540,10 +543,14 @@ pub fn write_session_bundle(
         "projectPath": project_path,
         "sessionDataMode": settings.session_data_mode,
         "agentDirFound": agent_dir.is_some(),
+        "diagnosticAgentId": selected,
+        "diagnosticAgentSource": if fallback.is_some() {"previous_agent"} else {"current_agent"},
         "messageCount": messages.len(),
         "hasRuntimeSnapshot": runtime_json.is_some(),
     });
     write_zip_str(&mut zip, opts, "meta.json", &pretty_json(&export_meta)?)?;
+
+    append_terminal_diagnostics(&mut zip, opts, session_id)?;
 
     // ── host/session_meta.json ─────────────────────────────────────────────
     let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
@@ -589,7 +596,8 @@ pub fn write_session_bundle(
     }
 
     // ── host/runtime.json (optional live process) ──────────────────────────
-    if let Some(rt) = runtime_json {
+    if let Some(mut rt) = runtime_json {
+        rt["diskAvailableBytes"] = serde_json::json!(fs2::available_space(paths::session_dir(session_id)).ok());
         write_zip_str(&mut zip, opts, "host/runtime.json", &pretty_json(&rt)?)?;
     }
 
@@ -633,7 +641,6 @@ pub fn write_session_bundle(
     append_app_logs(&mut zip, opts)?;
 
     // ── agent/ — Grok Build session trail ──────────────────────────────────
-    let history = store::agent_usage_index::export(session_id, meta.agent_session_id.as_deref());
     write_zip_str(
         &mut zip,
         opts,
@@ -662,7 +669,8 @@ pub fn write_session_bundle(
         &mut zip,
         opts,
         agent_dir.as_deref(),
-        meta.agent_session_id.is_some(),
+        selected.is_some(),
+        fallback,
     )?;
     if let Some(dir) = agent_dir.as_ref() {
         let note = serde_json::json!({
@@ -692,6 +700,7 @@ Generated: {}\n\
 \n\
 Contents:\n\
 - meta.json — export metadata (app/OS versions)\n\
+- host/terminal_automation.json — recent Shell authorization events for this chat (current process only)\n\
 - host/session_meta.json — App session index row\n\
 - host/messages.json — full chat journal (redacted)\n\
 - host/transcript.md — human-readable transcript\n\
@@ -712,6 +721,15 @@ Attach this zip when reporting bugs such as early end_turn / mid-task stop.\n\
 
     zip.finish().map_err(|e| format!("finish zip: {e}"))?;
     Ok(out)
+}
+
+fn append_terminal_diagnostics(
+    zip: &mut ZipWriter<fs::File>,
+    opts: SimpleFileOptions,
+    session_id: &str,
+) -> Result<(), String> {
+    let timeline = crate::terminal_automation::session_diagnostics(session_id);
+    write_zip_str(zip, opts, "host/terminal_automation.json", &pretty_json(&timeline)?)
 }
 
 fn pretty_json(v: &serde_json::Value) -> Result<String, String> {
@@ -916,11 +934,19 @@ fn agent_text(path: &Path, name: &str, len: u64) -> Result<(String, usize, usize
     Ok((output, valid, invalid))
 }
 
+fn previous_agent(history: &serde_json::Value) -> Option<&str> {
+    history["history"]["bindings"].as_array()?.iter().rev()
+        .filter_map(|row|row["agentSessionId"].as_str())
+        .find(|id| !id.is_empty() && id.len() <= 128 &&
+            id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+}
+
 fn append_agent_session_files(
     zip: &mut ZipWriter<fs::File>,
     opts: SimpleFileOptions,
     agent_dir: Option<&Path>,
     bound: bool,
+    fallback: Option<&str>,
 ) -> Result<(), String> {
     use serde_json::json;
     let mut files = Vec::new();
@@ -963,7 +989,10 @@ fn append_agent_session_files(
     files.sort_by_key(|(mtime, _, name)| {
         let rank = if CORE.contains(&name.as_str()) {
             0
-        } else if name.starts_with("inference_trace") || name == "events.jsonl" {
+        } else if name.starts_with("inference_trace") || name == "events.jsonl"
+            || (name.starts_with("subagents/") || name.starts_with("subagents\\"))
+                && name.ends_with("progress.jsonl")
+        {
             1
         } else {
             2
@@ -1043,7 +1072,9 @@ fn append_agent_session_files(
         total += text.len() as u64;
         count += 1;
     }
-    let manifest = json!({"schemaVersion":1,"source":"current_agent","files":entries,
+    let manifest = json!({"schemaVersion":1,
+        "source":if fallback.is_some() {"previous_agent"} else {"current_agent"},
+        "previousAgentId":fallback,"files":entries,
         "coverage":if entries["inference_summary.json"]["complete"]==true{"partial"}else{"unknown"},
         "observed":observed,"omittedFiles":omitted,"exportBytes":total,"history":"agent_generations.json"});
     write_zip_str(zip, opts, "agent/manifest.json", &pretty_json(&manifest)?)
@@ -1207,6 +1238,62 @@ fn remove_dir_all_retry(p: &std::path::Path) -> std::io::Result<()> {
 mod usage_export {
     use super::*;
     #[test]
+    fn terminal_events_export_is_chat_scoped_and_survives_close() {
+        use crate::terminal_automation::{close, register, JumpProfile};
+        let chat = uuid::Uuid::new_v4().to_string();
+        let sid = uuid::Uuid::new_v4().to_string();
+        let profile = JumpProfile {
+            user: "private-user".into(),
+            host: "private-host".into(),
+            port: 22,
+            legacy_host_key: false,
+            key_path: None,
+            ssh_alias: None,
+        };
+        register(&sid, "main".into(), chat.clone(), &profile);
+        close(&sid);
+        assert_eq!(
+            crate::terminal_automation::session_diagnostics("different-chat")["events"],
+            serde_json::json!([])
+        );
+        let path = std::env::temp_dir().join(format!("{}.zip", uuid::Uuid::new_v4()));
+        let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
+        append_terminal_diagnostics(&mut zip, SimpleFileOptions::default(), &chat).unwrap();
+        drop(zip.finish().unwrap());
+        let mut archive = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        let json: serde_json::Value = serde_json::from_reader(
+            archive.by_name("host/terminal_automation.json").unwrap()
+        ).unwrap();
+        let events = &json["events"];
+        assert_eq!(events[0]["event"], "PTY_OPENED");
+        assert_eq!(events[1]["event"], "PTY_CLOSED");
+        assert_eq!(events[0]["terminal"], events[1]["terminal"]);
+        assert_ne!(events[0]["terminal"], sid);
+        assert!(!json.to_string().contains("private-"));
+        drop(archive);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn r11_missing_binding_uses_only_the_last_valid_generation() {
+        let history=serde_json::json!({"history":{"bindings":[{"agentSessionId":"first"},
+            {"agentSessionId":"last"},{"agentSessionId":"../untrusted"},{"agentSessionId":null}]}});
+        let fallback=previous_agent(&history);
+        assert_eq!(fallback,Some("last"));
+        assert!(previous_agent(&serde_json::json!({})).is_none());
+        let path=std::env::temp_dir().join(format!("{}.zip",uuid::Uuid::new_v4()));
+        let mut zip=ZipWriter::new(fs::File::create(&path).unwrap());
+        append_agent_session_files(&mut zip,SimpleFileOptions::default(),None,true,fallback).unwrap();
+        drop(zip.finish().unwrap());
+        let mut archive=zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        let manifest:serde_json::Value=serde_json::from_reader(archive.by_name("agent/manifest.json").unwrap()).unwrap();
+        assert_eq!(manifest["source"],"previous_agent");
+        assert_eq!(manifest["previousAgentId"],"last");
+        drop(archive);
+        let _=fs::remove_file(path);
+    }
+
+    #[test]
     fn usage_wins_over_newer_logs_and_handles_partial_jsonl() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir).unwrap();
@@ -1222,12 +1309,15 @@ mod usage_export {
             r#"{"type":"turn_started"}"#
         );
         fs::write(dir.join("events.jsonl"), line).unwrap();
+        let child = dir.join("subagents").join("child");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("progress.jsonl"), r#"{"toolCalls":192,"toolFailures":13}"#).unwrap();
         for i in 0..28 {
             fs::write(dir.join(format!("{i}.txt")), "test").unwrap();
         }
         let out = dir.join("test.zip");
         let mut zip = ZipWriter::new(fs::File::create(&out).unwrap());
-        append_agent_session_files(&mut zip, SimpleFileOptions::default(), Some(&dir), true)
+        append_agent_session_files(&mut zip, SimpleFileOptions::default(), Some(&dir), true, None)
             .unwrap();
         drop(zip.finish().unwrap());
         let mut archive = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
@@ -1248,6 +1338,7 @@ mod usage_export {
         assert_eq!(manifest["observed"]["legacyModelCalls"], 92);
         assert_eq!(read("agent/events_summary.json")["turnStarted"], 1);
         assert_eq!(read("agent/events.jsonl")["type"], "turn_started");
+        assert_eq!(read("agent/subagents/child/progress.jsonl")["toolCalls"], 192);
         drop(archive);
         fs::remove_dir_all(dir).unwrap();
     }

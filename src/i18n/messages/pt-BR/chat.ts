@@ -104,6 +104,7 @@ export const ptBRChat = {
   "chat.workedFor": "Trabalhou por {duration}",
   "chat.worked": "Trabalhou",
   "chat.phaseErrorsMore": "mais {n} falhas",
+  "chat.waitingForChild": "Aguardando subagente · {tools} chamadas de ferramentas · {errors} erros · {duration} · {name}",
   "chat.workingFor": "Trabalhando por {duration}",
   "chat.working": "Trabalhando",
   "chat.duration.seconds": "{n}s",

@@ -104,6 +104,7 @@ export const filChat = {
   "chat.workedFor": "Nagtrabaho nang {duration}",
   "chat.worked": "Nagtrabaho",
   "chat.phaseErrorsMore": "{n} pang nabigo",
+  "chat.waitingForChild": "Hinihintay ang subagent · {tools} tawag sa tool · {errors} error · {duration} · {name}",
   "chat.workingFor": "Gumagawa nang {duration}",
   "chat.working": "Gumagawa",
   "chat.duration.seconds": "{n}s",

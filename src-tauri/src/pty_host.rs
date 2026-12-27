@@ -471,11 +471,13 @@ pub fn spawn(
 pub fn write_bytes(session_id: &str, data: &str) -> Result<(), String> {
     // With DECSET 1004, xterm sends these standalone focus reports via
     // onData when tabs change. Forward them without treating them as typing.
-    // Mixed data (including a paste with a report prefix) still takes over.
-    if !matches!(data, "\x1b[I" | "\x1b[O") {
-        crate::terminal_automation::takeover(session_id);
-    }
-    write_checked(session_id, || Ok(data))
+    // Invalidate proposals under the same writer lock used by AI approval.
+    write_checked(session_id, || {
+        if !matches!(data, "" | "\x1b[I" | "\x1b[O") {
+            crate::terminal_automation::manual_input(session_id, data);
+        }
+        Ok(data)
+    })
 }
 
 pub(crate) fn write_checked<T: AsRef<str>>(

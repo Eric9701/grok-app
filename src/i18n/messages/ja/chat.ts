@@ -104,6 +104,7 @@ export const jaChat = {
   "chat.workedFor": "{duration} 作業しました",
   "chat.worked": "作業しました",
   "chat.phaseErrorsMore": "他 {n} 件の失敗",
+  "chat.waitingForChild": "サブエージェントを待機中 · ツール呼び出し {tools} 回 · エラー {errors} 件 · {duration} · {name}",
   "chat.workingFor": "{duration} 作業中",
   "chat.working": "作業中",
   "chat.duration.seconds": "{n}秒",

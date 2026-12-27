@@ -47,6 +47,7 @@ import {
 } from "@/lib/appPlatform";
 import {
   isFileDrag,
+  routeSftpDrop,
   pathsFromDataTransfer,
   shouldSkipHtml5AfterNative,
 } from "@/lib/fileDrop";
@@ -5983,9 +5984,7 @@ export function AppWorkbench() {
             setDragZone(null);
             dragPathsRef.current = [];
             lastNativeDropAtRef.current = Date.now();
-            if (!paths.length) {
-              return;
-            }
+            if (routeSftpDrop(paths) || !paths.length) return;
             if (zone === "sidebar") {
               void addProjectsFromPaths(paths);
             } else {
@@ -6042,9 +6041,7 @@ export function AppWorkbench() {
     const onDrop = (e: DragEvent) => {
       html5DragDepthRef.current = 0;
       setDragZone(null);
-      if (!isFileDrag(e.dataTransfer)) {
-        return;
-      }
+      if (!isFileDrag(e.dataTransfer)) return;
       e.preventDefault();
       e.stopPropagation();
       if (shouldSkipHtml5AfterNative(lastNativeDropAtRef.current, Date.now())) {
@@ -6054,6 +6051,7 @@ export function AppWorkbench() {
         ? Array.from(e.dataTransfer.files)
         : [];
       const paths = pathsFromDataTransfer(e.dataTransfer);
+      if (routeSftpDrop(paths)) return;
       const zone = hitDragZone(e.clientX, e.clientY);
       if (paths.length) {
         if (zone === "sidebar") void addProjectsFromPaths(paths);

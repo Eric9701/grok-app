@@ -214,9 +214,15 @@ This covers load failure, wiped agent dirs, or agent version mismatches.
 
 ### 3. Soft-respawn
 
-Permission / mode soft-respawn **keeps** `agentSessionId` so the next connect prefers `session/load`. Bootstrap runs only if load fails.
+Permission and mode restarts preserve the agent ID. A provider, effort or spawn-flag change requires a fresh agent. The host saves preferences immediately and merges restart requests by App session. A later settings-only change preserves an earlier request for a fresh agent.
 
-Changing **one chat's provider** (official ↔ custom, or another custom section) clears that chat's `agentSessionId` before the soft-respawn, so `session/load` cannot restore the previous route. Other chats are not recycled. SSH cold start is always the official route.
+Keep the old ID in memory and on disk while the prompt, tools, final journal writes or history reconciliation are outstanding. Match each completion against its own turn. Before detaching, recheck the chat under its journal lock. Other tenants of a shared agent process stay connected. Only the next connection uses the replacement settings. SSH cold start always uses the official route.
+
+If the journal write fails, retain the latest version of each unsaved row in process memory. The desktop offers retry and copy. Automatic retries back off for 1, 4 and 12 seconds. A failed save is recoverable only while the process remains open. Long journals use a minimum stream flush interval of 2 seconds at 4 MiB and 5 seconds at 16 MiB. Turn boundaries always force a flush.
+
+The diagnostic bundle includes per-session routing timestamps (Unix milliseconds), drop count and reason, pending restart, journal status and disk space in bytes. A missing current binding allows export from the last observed valid agent ID, labeled `previous_agent` in the manifest. The fallback is diagnostic only.
+
+See [turn continuity release checks](../testing/turn-continuity.md).
 
 ### 3a. Move chat to another project
 

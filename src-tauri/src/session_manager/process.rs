@@ -510,6 +510,7 @@ impl SessionManager {
         s.stream_attachments.clear();
         s.open_tool_ids.clear();
         s.open_tool_seen_at.clear();
+        s.child_waits.clear();
         s.terminal_tool_ids.clear();
         s.deferred_prompt_complete = None;
         s.pending_plan_rpc_id = None;
@@ -799,6 +800,7 @@ impl SessionManager {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,
@@ -1504,6 +1506,16 @@ impl SessionManager {
     /// within budget, record which lock was busy instead of hanging the export
     /// forever behind the very deadlock it is meant to diagnose.
     pub fn diagnostic_runtime_for(&self, app_session_id: &str) -> Option<serde_json::Value> {
+        let mut snapshot = self.runtime_slot_snapshot(app_session_id)
+            .unwrap_or_else(|| serde_json::json!({"slot":"detached"}));
+        if let Some(map) = super::continuity::diagnostic(app_session_id).as_object() {
+            if let Some(snap) = snapshot.as_object_mut() {snap.extend(map.clone());}
+        }
+        snapshot["pendingSoftRespawn"] = serde_json::json!(self.pending_soft_respawn.lock().get(app_session_id));
+        Some(snapshot)
+    }
+
+    fn runtime_slot_snapshot(&self, app_session_id: &str) -> Option<serde_json::Value> {
         const LOCK_BUDGET: Duration = Duration::from_secs(2);
         {
             let Some(guard) = self.inner.try_lock_for(LOCK_BUDGET) else {
@@ -1712,7 +1724,6 @@ impl SessionManager {
                 attachments: None,
                 marker: None,
             },
-            meta: s.meta.clone(),
             emit_event: "session://turn_error",
             emit_payload: serde_json::json!({
                 "sessionId": s.app_session_id,

@@ -217,6 +217,11 @@ pub fn load(
     around: Option<String>,
     after: Option<String>,
 ) -> Result<Page, String> {
+    if crate::session_manager::continuity::dirty(id) {
+        let mut rows = store::load_messages(id);
+        crate::session_manager::continuity::overlay(id,&mut rows);
+        return select(rows, before, around, after);
+    }
     if let Ok(file) = File::open(crate::paths::session_dir(id).join("messages.json")) {
         if around.is_none() && after.is_none() {
             if let Some(page) = tail(&file, before.as_ref()) {

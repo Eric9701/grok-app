@@ -289,6 +289,11 @@ impl SessionManager {
         self.sweep_dead_parked();
         if let Some(ref sid) = app_session_id {
             self.sweep_pending_for_session(sid).await;
+            // Resolve deferred settings before reading the stored CLI binding.
+            // A dirty journal must still be viewable so the user can recover it.
+            if !continuity::dirty(sid) {
+                self.settle_respawn(&app, sid).await?;
+            }
         }
 
         // Ensure app session meta — never panic on disk/index races.
@@ -387,13 +392,6 @@ impl SessionManager {
             cwd = %cwd.display(),
             "connect open_start"
         );
-
-        // Mid-turn policy / effort / proxy changes queue a respawn. If this
-        // chat is now idle, drop the old process before the no-op / unpark
-        // paths reuse spawn flags (P0-5 / #598).
-        if self.pending_soft_respawn.lock().contains_key(&meta.id) {
-            self.flush_pending_soft_respawn(&app, &meta.id).await;
-        }
 
         // Resolve model / effort / permission / mode for this project+session scope.
         let prefs =
@@ -821,6 +819,7 @@ impl SessionManager {
                 journal_throttle: JournalWriteThrottle::with_default_interval(),
                 open_tool_ids: HashSet::new(),
                 open_tool_seen_at: HashMap::new(),
+                child_waits: Default::default(),
                 terminal_tool_ids: HashSet::new(),
                 deferred_prompt_complete: None,
                 tools_this_turn: 0,
@@ -1916,6 +1915,7 @@ impl SessionManager {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,
@@ -2830,6 +2830,7 @@ mod connect_preserve_tests {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: Some("error".into()),
             tools_this_turn: 0,
@@ -2933,6 +2934,7 @@ mod connect_preserve_tests {
             journal_throttle: JournalWriteThrottle::with_default_interval(),
             open_tool_ids: HashSet::new(),
             open_tool_seen_at: HashMap::new(),
+            child_waits: Default::default(),
             terminal_tool_ids: HashSet::new(),
             deferred_prompt_complete: None,
             tools_this_turn: 0,

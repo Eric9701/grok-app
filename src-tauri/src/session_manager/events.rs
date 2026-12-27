@@ -104,7 +104,6 @@ impl SessionManager {
                 .map(|(id, _)| id.clone())
                 .collect();
             for bg_id in bg_ids {
-                self.pending_soft_respawn.lock().remove(&bg_id);
                 self.handle_acp_event_on_background(
                     app,
                     &bg_id,
@@ -122,9 +121,6 @@ impl SessionManager {
                 .map(|s| s.app_session_id.clone());
             if live_sid.is_none() {
                 return;
-            }
-            if let Some(sid) = live_sid {
-                self.pending_soft_respawn.lock().remove(&sid);
             }
             // Fall through to live ProcessExited handling below.
         } else {
@@ -180,6 +176,7 @@ impl SessionManager {
                 &parked_hints,
             ) {
                 TurnEventRoute::Background(bg_sid) => {
+                    super::continuity::route(&bg_sid, None);
                     self.handle_acp_event_on_background(app, &bg_sid, process_id, session_id, ev)
                         .await;
                     return;
@@ -188,6 +185,15 @@ impl SessionManager {
                     if !self.try_adopt_parked_followup(app, process_id, session_id, &ev)
                         && Self::event_carries_turn_output(&ev)
                     {
+                        // Attribute a dropped event only to a known owner or a unique
+                        // process tenant. Never guess across multiple conversations.
+                        let mut tenants = live_hint.iter().chain(bg_hints.iter()).chain(parked_hints.iter())
+                            .filter(|h| h.process_id == process_id);
+                        if let Some(owner) = tenants.next() {
+                            if tenants.next().is_none() {
+                                super::continuity::route(&owner.app_session_id, Some("no_matching_agent"));
+                            }
+                        }
                         tracing::debug!(
                             "acp event dropped: no apply target process={process_id} agent_sid={session_id:?} ev={}",
                             Self::event_kind_name(&ev)
@@ -216,6 +222,11 @@ impl SessionManager {
                         || s.meta.agent_session_id.as_deref() == Some(sid)
                 })
         });
+        if live_route_matches {
+            if let Some(s) = self.inner.lock().as_ref().filter(|s| s.process_id == process_id) {
+                super::continuity::route(&s.app_session_id, None);
+            }
+        }
         if !live_route_matches {
             // The snapshot said Live, then focus moved. A parked follow-up
             // still has to be requeued; dropping it here lost the result.
@@ -760,6 +771,11 @@ impl SessionManager {
                         } else {
                             false
                         };
+                        if s.open_tool_ids.contains(&tool_call_id) {
+                            s.child_waits.register(&tool_call_id, &raw);
+                        } else {
+                            s.child_waits.remove(&tool_call_id);
+                        }
                         s.tools_this_turn = s.tools_this_turn.saturating_add(1);
                         // CLI timeout / failure finishes the tool without an
                         // answer. Drop the bar before deferred turn-complete
@@ -1141,6 +1157,7 @@ impl SessionManager {
                         s.open_tool_ids.clear();
                         s.terminal_tool_ids.clear();
                         s.open_tool_seen_at.clear();
+                        s.child_waits.clear();
                         s.deferred_prompt_complete = None;
                         s.streaming_message_id = None;
                         crate::browser_automation::revoke_session(&s.app_session_id);
@@ -1252,15 +1269,11 @@ impl SessionManager {
                 );
             }
             AcpEvent::Subagent(sub) => {
-                let app_sid = {
-                    let guard = self.inner.lock();
-                    guard
-                        .as_ref()
-                        .map(|s| s.app_session_id.clone())
-                        .unwrap_or_default()
-                };
-                if !app_sid.is_empty() {
-                    let _ = app.emit("session://subagent", sub.to_payload(&app_sid));
+                let payload = self.inner.lock().as_mut().and_then(|s| {
+                    Self::child_payload(s, process_id, session_id, &sub)
+                });
+                if let Some(payload) = payload {
+                    let _ = app.emit("session://subagent", payload);
                 }
             }
             AcpEvent::WorkflowScoped { prompt_id, event } => {

@@ -108,6 +108,7 @@ export const zhChat = {
   "chat.worked": "工作了",
   "chat.phaseErrorsMore": "还有 {n} 个失败",
   /** 进行中工作阶段 + 计时。 */
+  "chat.waitingForChild": "等待子代理 · {tools} 次工具调用 · {errors} 次错误 · {duration} · {name}",
   "chat.workingFor": "工作中 {duration}",
   "chat.working": "工作中",
   "chat.duration.seconds": "{n}秒",

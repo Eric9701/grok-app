@@ -192,6 +192,7 @@ impl SessionManager {
                 s.last_stall_emit = None;
                 s.open_tool_ids.clear();
                 s.open_tool_seen_at.clear();
+                s.child_waits.clear();
                 s.terminal_tool_ids.clear();
                 s.deferred_prompt_complete = None;
                 s.stall_soft_emits = 0;
@@ -278,6 +279,7 @@ impl SessionManager {
         s.journal_throttle.reset();
         s.open_tool_ids.clear();
         s.open_tool_seen_at.clear();
+        s.child_waits.clear();
         s.terminal_tool_ids.clear();
         s.deferred_prompt_complete = None;
         s.saw_model_output = false;

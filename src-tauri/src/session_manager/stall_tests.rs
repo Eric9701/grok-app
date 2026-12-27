@@ -113,6 +113,7 @@ fn streaming_session(now: Instant, mut patch: impl FnMut(&mut LiveSession)) -> L
         journal_throttle: JournalWriteThrottle::with_default_interval(),
         open_tool_ids: HashSet::new(),
         open_tool_seen_at: HashMap::new(),
+        child_waits: Default::default(),
         terminal_tool_ids: HashSet::new(),
         deferred_prompt_complete: None,
         tools_this_turn: 0,
@@ -581,4 +582,126 @@ fn silent_open_tool_stops_rearming_and_soft_stalls_as_working_tools() {
         assert!(SessionManager::maybe_tool_heartbeat_on_session(&mut s, soon, 600).is_some());
         assert!(s.last_stall_emit.is_none(), "fresh tool age rearms again");
     });
+}
+
+fn child_frame(
+    kind: &str,
+    child: &str,
+    tools: u64,
+    elapsed: u64,
+) -> crate::acp_client::SubagentUpdate {
+    let Some(crate::acp_client::AcpEvent::Subagent(sub)) = crate::acp_client::parse_subagent_update(
+        kind,
+        &json!({"parent_session_id":"agent-1","subagent_id":child,"description":"design",
+            "tool_call_count":tools,"duration_ms":elapsed}),
+    ) else {
+        panic!("expected a child event")
+    };
+    sub
+}
+
+#[test]
+fn child_wait_renews_only_matching_tools_and_heartbeat_does_not_hide_stall() {
+    with_temp_app_home(|| {
+        let now = Instant::now();
+        let old = now - Duration::from_secs(700);
+        let mut s = streaming_session(now, |s| {
+            s.last_stream_progress = old;
+            s.tools_this_turn = 2;
+            for id in ["wait", "unrelated"] {
+                s.open_tool_ids.insert(id.into());
+                s.open_tool_seen_at.insert(id.into(), old);
+            }
+        });
+        s.child_waits.register(
+            "wait",
+            &json!({"title":"get_command_or_subagent_output",
+            "rawInput":{"task_ids":["a","b"],"timeout_ms":3600000}}),
+        );
+        let frame = child_frame("subagent_progress", "a", 192, 4100000);
+        assert!(
+            SessionManager::child_payload(&mut s, "process-stall", Some("other"), &frame).is_none()
+        );
+        let foreign = child_frame("subagent_progress", "x", 1, 2);
+        SessionManager::child_payload(&mut s, "process-stall", None, &foreign);
+        assert_eq!(s.last_stream_progress, old);
+        let payload = SessionManager::child_payload(&mut s, "process-stall", None, &frame).unwrap();
+        assert_eq!(payload["waitingToolIds"], json!(["wait"]));
+        assert!(s.last_stream_progress >= now);
+        assert_eq!(
+            SessionManager::prune_orphan_open_tools(&mut s, Instant::now()),
+            1
+        );
+        assert!(s.open_tool_ids.contains("wait"));
+        s.last_stream_progress = old;
+        s.open_tool_seen_at.insert("wait".into(), old);
+        let idle = child_frame("subagent_progress", "a", 192, 4170000);
+        SessionManager::child_payload(&mut s, "process-stall", None, &idle);
+        assert_eq!(s.last_stream_progress, old);
+        let action =
+            SessionManager::tick_stream_stall_on_session(&mut s, None, None, 600, Instant::now());
+        assert!(matches!(action, Some(StallTickAction::SoftStall { .. })));
+        assert!(s.open_tool_ids.contains("wait"));
+        assert!(s.prompt_in_flight);
+        let late = Instant::now() + Duration::from_secs(100);
+        assert_eq!(SessionManager::prune_orphan_open_tools(&mut s, late), 1);
+        SessionManager::child_payload(&mut s, "process-stall", None, &frame);
+        assert!(s.open_tool_ids.is_empty());
+    });
+}
+
+#[test]
+fn child_wait_handoff_does_not_revive_finished_spawn_or_cross_turns() {
+    let mut s = streaming_session(Instant::now(), |_| {});
+    s.open_tool_ids.insert("spawn".into());
+    s.child_waits.register(
+        "spawn",
+        &json!({"title":"spawn_subagent",
+        "rawInput":{"background":false,"description":"design"}}),
+    );
+    let start = child_frame("subagent_spawned", "a", 0, 0);
+    let event = SessionManager::child_payload(&mut s, "process-stall", None, &start).unwrap();
+    assert_eq!(event["waitingToolIds"], json!(["spawn"]));
+    SessionManager::release_tool_open_on_session(&mut s, "spawn");
+    let progress = child_frame("subagent_progress", "a", 2, 4);
+    let event = SessionManager::child_payload(&mut s, "process-stall", None, &progress).unwrap();
+    assert_eq!(event["waitingToolIds"], json!([]));
+    s.prompt_in_flight = false;
+    let before = s.last_stream_progress;
+    let done = child_frame("subagent_finished", "a", 3, 5);
+    let event = SessionManager::child_payload(&mut s, "process-stall", None, &done).unwrap();
+    assert_eq!(event["phase"], "finished");
+    assert!(event.get("waitingToolIds").is_none());
+    assert_eq!(s.last_stream_progress, before);
+}
+
+#[test]
+fn child_wait_sparse_updates_do_not_rebind_or_refresh_on_elapsed_time() {
+    let now = Instant::now();
+    let mut s = streaming_session(now, |_| {});
+    let raw = json!({
+        "title":"Get task output: a",
+        "_meta":{"x.ai/tool":{"name":"get_command_or_subagent_output"}},
+        "rawInput":{"variant":"TaskOutput","task_ids":["a"],"timeout_ms":3600000}
+    });
+    SessionManager::note_tool_status_on_session(&mut s, "wait", "in_progress");
+    s.child_waits.register("wait", &raw);
+    let frame = child_frame("subagent_progress", "a", 1, 2000);
+    SessionManager::child_payload(&mut s, "process-stall", None, &frame);
+    let seen = s.last_stream_progress;
+    s.child_waits.register("wait", &raw);
+    let idle = child_frame("subagent_progress", "a", 1, 10000);
+    SessionManager::child_payload(&mut s, "process-stall", None, &idle);
+    SessionManager::maybe_tool_heartbeat_on_session(&mut s, seen + Duration::from_secs(30), 600);
+    assert_eq!(s.last_stream_progress, seen);
+    s.last_stall_emit = Some(seen);
+    let mut error = child_frame("subagent_progress", "a", 1, 20000);
+    error.error_count = Some(1);
+    let payload = SessionManager::child_payload(&mut s, "process-stall", None, &error).unwrap();
+    assert_eq!(payload["errorCount"], 1);
+    assert_eq!(payload["waitingToolIds"], json!(["wait"]));
+    assert!(s.last_stall_emit.is_none());
+    let stale = child_frame("subagent_progress", "a", 10, 15000);
+    let stale = SessionManager::child_payload(&mut s, "process-stall", None, &stale).unwrap();
+    assert_eq!(stale["waitingToolIds"], json!([]));
 }

@@ -27,6 +27,7 @@ import {
   type SubagentEventPayload,
 } from "@/lib/subagentStore";
 import * as api from "@/lib/api";
+import { journalStatus } from "@/lib/journalRecovery";
 import { registerGateAndMetaSubscriptions } from "./sessionHostGateSubscriptions";
 import { alignReportedContextWindow } from "@/lib/catalogContextWindowSync";
 import { isMirrorClient } from "@/lib/mirrorTransport";
@@ -700,12 +701,18 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                   c.notifyPrefsRef.current,
                 )
               ) {
-                showDesktopNotification({
-                  title: c.trRef.current("notify.turnDoneTitle"),
-                  body: c.trRef.current("notify.turnDoneBody"),
-                  tag: `turn-done-${s.sessionId}`,
-                  sessionId: s.sessionId,
-                  force: background,
+                const id = s.sessionId;
+                if (id) void journalStatus(id).then((status) => {
+                  if (cancelled) return;
+                  showDesktopNotification({
+                    title: c.trRef.current(status?.dirty ? "journal.unsaved" : "notify.turnDoneTitle"),
+                    body: c.trRef.current(status?.dirty
+                      ? status.diskFull ? "journal.diskFull" : "journal.keepOpen"
+                      : "notify.turnDoneBody"),
+                    tag: `turn-done-${id}`,
+                    sessionId: id,
+                    force: background,
+                  });
                 });
               }
             }
@@ -845,12 +852,18 @@ export function useSessionHostEvents(ctx: SessionHostEventsCtx) {
                   c.notifyPrefsRef.current,
                 )
               ) {
-                showDesktopNotification({
-                  title: c.trRef.current("notify.turnDoneTitle"),
-                  body: c.trRef.current("notify.turnDoneBody"),
-                  tag: `turn-done-${s.sessionId}`,
-                  sessionId: s.sessionId,
-                  force: background,
+                const id = s.sessionId;
+                if (id) void journalStatus(id).then((status) => {
+                  if (cancelled) return;
+                  showDesktopNotification({
+                    title: c.trRef.current(status?.dirty ? "journal.unsaved" : "notify.turnDoneTitle"),
+                    body: c.trRef.current(status?.dirty
+                      ? status.diskFull ? "journal.diskFull" : "journal.keepOpen"
+                      : "notify.turnDoneBody"),
+                    tag: `turn-done-${id}`,
+                    sessionId: id,
+                    force: background,
+                  });
                 });
               }
             }

@@ -131,6 +131,7 @@ fn interjection_starts_host_owned_stream_segment() {
         journal_throttle: JournalWriteThrottle::with_default_interval(),
         open_tool_ids: HashSet::new(),
         open_tool_seen_at: HashMap::new(),
+        child_waits: Default::default(),
         terminal_tool_ids: HashSet::new(),
         deferred_prompt_complete: None,
         tools_this_turn: 0,
@@ -260,6 +261,7 @@ fn pick_interjection_target_rejects_non_streaming_session() {
         journal_throttle: JournalWriteThrottle::with_default_interval(),
         open_tool_ids: HashSet::new(),
         open_tool_seen_at: HashMap::new(),
+        child_waits: Default::default(),
         terminal_tool_ids: HashSet::new(),
         deferred_prompt_complete: None,
         tools_this_turn: 0,
@@ -356,6 +358,7 @@ fn bare_live_session(id: &str, process_id: &str) -> LiveSession {
         journal_throttle: JournalWriteThrottle::with_default_interval(),
         open_tool_ids: HashSet::new(),
         open_tool_seen_at: HashMap::new(),
+        child_waits: Default::default(),
         terminal_tool_ids: HashSet::new(),
         deferred_prompt_complete: None,
         tools_this_turn: 0,
@@ -535,7 +538,7 @@ fn stream_journal_prepare_snapshots_and_throttles_without_disk_io() {
     assert_eq!(final_pending.message.id, mid);
     assert_eq!(final_pending.message.content, "hello world");
     assert!(final_pending.message.created_at >= pending.message.created_at);
-    assert!(final_pending.meta.updated_at >= pending.meta.updated_at);
+    assert!(s.meta.updated_at >= final_pending.message.created_at);
 }
 
 /// Regression: `rewind_to_prompt_index` read busy state from the live slot

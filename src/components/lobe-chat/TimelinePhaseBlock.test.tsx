@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelinePhase } from "@/lib/timelinePhases";
 import type { MessageToolSegment } from "@/lib/session";
 import { TimelinePhaseBlock } from "./TimelinePhaseBlock";
+import { subagentStore } from "@/lib/subagentStore";
+import { sessionTranscriptStore } from "@/lib/sessionTranscriptStore";
 import { resetEntranceLedger } from "@/lib/entranceLedger";
 
 beforeEach(() => {
@@ -511,4 +513,31 @@ describe("TimelinePhaseBlock history excerpt", () => {
     expect(rails(rows[2]!)).toBe(1); // last row: top half only
     expect(topRails(rows[2]!)).toBe(1);
   });
+});
+
+it("shows only the current chat's waiting child and drops the label on completion", () => {
+  const owner = vi.spyOn(sessionTranscriptStore, "getMessagesOwnerSessionId").mockReturnValue("parent");
+  const event = { sessionId: "parent", subagentId: "child", waitingToolIds: ["wait"],
+    phase: "progress", durationMs: 4173000, toolCallCount: 192, errorCount: 13 };
+  try {
+    subagentStore.apply({ ...event, sessionId: "other", toolCallCount: 777 });
+    subagentStore.apply({ ...event, subagentId: "x", waitingToolIds: ["other"], toolCallCount: 999 });
+    const { container } = render(
+      <TimelinePhaseBlock
+        phase={phaseWith([tool("wait", "Get task output", "running", { streaming: true })],
+          { live: true, runningCount: 1 })}
+        locale="zh" messageStreaming autoCollapse
+      />,
+    );
+    const label = () => container.querySelector(".grok-act__now")?.textContent;
+    expect(label()).not.toContain("等待子代理");
+    act(() => subagentStore.apply(event));
+    expect(label()).toContain("等待子代理 · 192 次工具调用 · 13 次错误");
+    expect(label()).not.toMatch(/777|999/);
+    act(() => subagentStore.apply({ ...event, phase: "finished" }));
+    expect(label()).not.toContain("等待子代理");
+  } finally {
+    owner.mockRestore();
+    subagentStore.resetForTests();
+  }
 });
